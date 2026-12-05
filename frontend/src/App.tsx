@@ -1,7 +1,7 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { readInventory, safeFood, saveInventory, type FoodItem, type Location } from './inventoryApi';
 import { readShopping, saveShopping } from './shoppingApi';
-import { useListSync } from './useListSync';
+import { useListSync, type ListFeedback } from './useListSync';
 
 type Filter = 'all' | Location;
 
@@ -36,10 +36,10 @@ export function HouseholdLists({ householdId }: { householdId: string }) {
 function FridgeLists({ householdId }: { householdId?: string }) {
   const [code, setCode] = useState(() => householdId ? '' : sessionStorage.getItem('fresh-days-household-code') || '');
   const [codeInput, setCodeInput] = useState(code);
-  const [message, setMessage] = useState('');
+  const [listFeedback, setListFeedback] = useState<ListFeedback | null>(null);
   const scope = { householdId, code };
-  const inventorySync = useListSync(scope, readInventory, saveInventory, '庫存已儲存', setMessage);
-  const shoppingSync = useListSync(scope, readShopping, saveShopping, '採買清單已儲存', setMessage);
+  const inventorySync = useListSync(scope, readInventory, saveInventory, '庫存已儲存', setListFeedback);
+  const shoppingSync = useListSync(scope, readShopping, saveShopping, '採買清單已儲存', setListFeedback);
   const { entries: items, pending: inventoryPending, update: updateItems } = inventorySync;
   const { entries: shopping, pending: shoppingPending, update: updateShopping } = shoppingSync;
   const connected = inventorySync.ready && shoppingSync.ready;
@@ -54,7 +54,7 @@ function FridgeLists({ householdId }: { householdId?: string }) {
 
   function connect(event: FormEvent) {
     event.preventDefault();
-    setMessage('');
+    setListFeedback(null);
     sessionStorage.setItem('fresh-days-household-code', codeInput.trim());
     setCode(codeInput.trim());
   }
@@ -119,9 +119,17 @@ function FridgeLists({ householdId }: { householdId?: string }) {
         <section className="panel"><p className="eyebrow">SHOPPING LIST</p><h2>採買清單</h2>{shopping.length ? <ul className="list">{shopping.map((item) => <li className="item" key={item.id}><label><input className="check" type="checkbox" disabled={shoppingPending} checked={item.completed} onChange={() => void updateShopping(shopping.map((entry) => entry.id === item.id ? { ...entry, completed: !entry.completed } : entry))} />{item.name}</label><button className="secondary" disabled={shoppingPending} onClick={() => void updateShopping(shopping.filter((entry) => entry.id !== item.id))}>移除</button></li>)}</ul> : <p className="empty">料理缺少的材料會出現在這裡。</p>}</section></div>
   </>;
 
+  const conflict = listFeedback?.conflict;
+  const message = conflict ? '' : listFeedback?.message;
   const status = inventorySync.loadError || shoppingSync.loadError ||
     (connected ? message || '已連線到家庭冰箱' : householdId ? '正在載入清單…' : '');
-  const feedback = <p role="status" className={connected ? 'success' : 'error'}>{status}</p>;
+  const feedback = <>
+    <p role="status" className={connected ? 'success' : 'error'}>{status}</p>
+    {conflict && <div className="conflict-notice">
+      <p role="alert"><strong>儲存衝突</strong><br />{listFeedback.message}</p>
+      <button type="button" className="secondary" aria-label="關閉儲存衝突提示" onClick={() => setListFeedback(null)}>關閉</button>
+    </div>}
+  </>;
   if (householdId) return <>{feedback}{contents}</>;
 
   return <main className="app-shell">

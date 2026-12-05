@@ -68,6 +68,34 @@ test('a conflict reloads inventory and the user can act on the current version',
   expect(screen.queryByRole('button', { name: '刪除 鮮奶' })).not.toBeInTheDocument();
 });
 
+test('saving an older food edit alerts the editor and shows the other member’s saved quantity', async () => {
+  let records = [milk];
+  const fetcher = vi.fn(async (path: string, options?: RequestInit) => {
+    if (path === inventory) return json(records);
+    if (path === shopping) return json([]);
+    if (path === item && options?.method === 'PUT') {
+      const submitted = JSON.parse(options.body as string);
+      if (submitted.version !== records[0].version) return json({}, 409);
+      records = [{ ...milk, quantity: submitted.quantity, version: 3 }];
+      return json(records[0]);
+    }
+    throw new Error(path);
+  });
+  vi.stubGlobal('fetch', fetcher);
+  render(<HouseholdLists householdId="home" />);
+  fireEvent.click(await screen.findByRole('button', { name: '編輯 鮮奶' }));
+  fireEvent.change(screen.getByLabelText('數量'), { target: { value: '3' } });
+
+  records = [{ ...milk, quantity: 2, version: 2 }];
+  fireEvent.click(screen.getByRole('button', { name: '儲存變更' }));
+
+  expect(await screen.findByRole('alert')).toHaveTextContent('儲存衝突');
+  expect(screen.getByText('2 瓶 · 冷藏 · 乳製品 · 未設定到期日')).toBeInTheDocument();
+  expect(records[0].quantity).toBe(2);
+  fireEvent.click(screen.getByRole('button', { name: '關閉儲存衝突提示' }));
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});
+
 test('creating and editing food saves one item and uses the version opened in the form', async () => {
   vi.useFakeTimers();
   let records = [milk];

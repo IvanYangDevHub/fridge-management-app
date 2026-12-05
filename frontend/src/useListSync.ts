@@ -3,6 +3,7 @@ import { ListConflict, ListRequestError, type ListScope } from './listRequest';
 
 type ListRead<T> = (scope: ListScope, signal: AbortSignal) => Promise<T[]>;
 type ListSave<T> = (scope: ListScope, previous: T[], next: T[], signal: AbortSignal) => Promise<T[]>;
+export type ListFeedback = { message: string; conflict?: boolean };
 
 type Requests = {
   controller: AbortController;
@@ -17,7 +18,7 @@ const readDenied = (error: unknown) =>
   error instanceof ListRequestError && (error.status === 401 || error.status === 403);
 
 export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<T>, save: ListSave<T>,
-  savedMessage: string, report: (message: string) => void) {
+  savedMessage: string, report: (feedback: ListFeedback) => void) {
   const [entries, setEntries] = useState<T[]>([]);
   const [ready, setReady] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -84,25 +85,25 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
       const result = await save(scope, entries, next, signal);
       if (signal.aborted) return;
       setEntries(result);
-      report(savedMessage);
+      report({ message: savedMessage });
     } catch (error) {
       if (signal.aborted) return;
       const conflict = error instanceof ListConflict;
-      report(conflict ? '清單已被其他成員更新，正在重新載入…' : (error as Error).message);
+      report({ message: conflict ? '清單已被其他成員更新，正在重新載入…' : (error as Error).message, conflict });
       if (!householdId) return;
 
       try {
         const latest = await read(scope, signal);
         if (signal.aborted) return;
         setEntries(latest);
-        if (conflict) report('清單已被其他成員更新，已重新載入。請確認後再操作。');
+        if (conflict) report({ message: '清單已被其他成員更新，已重新載入。請確認後再操作。', conflict });
       } catch (reloadError) {
         if (signal.aborted) return;
         if (readDenied(reloadError)) {
           setReady(false);
           setLoadError((reloadError as Error).message);
         }
-        if (conflict) report('清單已被其他成員更新。暫時無法載入，請稍後再試。');
+        if (conflict) report({ message: '清單已被其他成員更新。暫時無法載入，請稍後再試。', conflict });
       }
     } finally {
       state.saving = false;

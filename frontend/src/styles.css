@@ -41,5 +41,7 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid #35694a; ou
 .empty { color: #718177; text-align: center; padding: 22px 0; }
 .error { color: #a23c30; }
 .success { color: #35694a; }
+.conflict-notice { position: fixed; z-index: 1; inset: 16px 16px auto auto; box-sizing: border-box; max-width: min(420px, calc(100% - 32px)); display: flex; align-items: center; gap: 12px; padding: 12px 16px; border: 1px solid #a23c30; border-radius: 12px; background: #fff7f3; color: #8b2f25; box-shadow: 0 8px 24px #41201826; }
+.conflict-notice p { margin: 0; }
 .check { width: 18px; min-height: 18px; }
 @media(max-width: 650px) { .summary, .two-columns { grid-template-columns: 1fr; } .form-grid { grid-template-columns: repeat(2, 1fr); } .panel { padding: 18px; } .item { align-items: flex-start; } }
