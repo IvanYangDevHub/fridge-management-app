@@ -27,3 +27,15 @@ test('queue retries failed writes after reload, avoids a duplicate already on th
   expect(settled).toHaveBeenCalledWith(expect.objectContaining({ status: 'added' }));
   act(() => result.current.discardFailed());
 });
+
+test('retry without a key retries every failed entry and leaves active entries unchanged', async () => {
+  const update = vi.fn().mockResolvedValueOnce('failed').mockResolvedValueOnce('failed').mockResolvedValueOnce('saved').mockResolvedValueOnce('saved');
+  const settled = vi.fn();
+  const { result } = renderHook(() => useAddQueue(() => ({ update, current: () => [], reload: async () => {} }), settled));
+  await act(async () => { result.current.add(food); result.current.add({ ...food, name: '麵包' }); });
+  expect(result.current.entries.map(({ status }) => status)).toEqual(['failed', 'failed']);
+  await act(async () => result.current.retry());
+  expect(result.current.entries.map(({ status }) => status)).toEqual(['added', 'added']);
+  expect(update).toHaveBeenCalledTimes(4);
+  expect(settled).toHaveBeenCalledTimes(4);
+});

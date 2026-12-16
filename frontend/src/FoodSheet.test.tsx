@@ -168,3 +168,16 @@ test('custom date uses native picker when available and retry button can be clic
   fireEvent.click(screen.getByRole('button', { name: '再試一次' }));
   expect(queue.retry).toHaveBeenCalled();
 });
+
+test('an untouched failed entry returns directly to the form and recent pills count hidden entries', () => {
+  const entries: QueuedFood[] = Array.from({ length: 8 }, (_, index) => ({
+    key: `k${index}`, item: { ...item, id: `i${index}`, name: `食材${index}` }, status: index === 7 ? 'failed' : 'added', retried: false,
+  }));
+  const { queue } = setup('add', 'saved', entries);
+  expect(screen.getByText('…還有 2 項')).toBeInTheDocument();
+  expect(screen.getByRole('status')).toHaveTextContent('已加入 食材6');
+  fireEvent.click(screen.getByRole('button', { name: '食材7 沒加入' }));
+  expect(screen.getByLabelText('食材名稱')).toHaveValue('食材7');
+  expect(queue.remove).toHaveBeenCalledWith('k7');
+  expect(screen.queryByText('目前輸入的內容會被取代')).not.toBeInTheDocument();
+});
