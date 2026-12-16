@@ -756,3 +756,56 @@ test('a delete toast that was hovered disappears when its deletion is sent, not 
   expect(screen.queryByText('已刪除 鮮奶')).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '復原' })).not.toBeInTheDocument();
 });
+
+test('opening use over the non-modal add panel replaces it, and one close leaves no panel behind', async () => {
+  renderInventory();
+  await screen.findByText('鮮奶', { selector: 'strong' });
+  fireEvent.click(document.querySelector<HTMLButtonElement>('.fab')!);
+  expect(screen.getByRole('dialog', { name: '加入食材' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '用掉 鮮奶' }));
+  await act(async () => {});
+  expect(screen.getAllByRole('dialog')).toHaveLength(1);
+  expect(screen.getByRole('dialog', { name: '用掉 鮮奶' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '全部用完' })).toHaveFocus();
+  fireEvent.click(screen.getByRole('button', { name: '取消' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(screen.getByTestId('route')).toHaveTextContent('/inventory');
+});
+
+test.each([['加入食材', () => fireEvent.click(document.querySelector<HTMLButtonElement>('.fab')!)], ['編輯食材', () => {
+  fireEvent.click(screen.getByRole('button', { name: '更多操作：白米' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '編輯 白米' }));
+}]])('opening %s over the non-modal use panel replaces it', async (title, open) => {
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => { callback(0); return 0; });
+  renderInventory();
+  await screen.findByText('鮮奶', { selector: 'strong' });
+  fireEvent.click(screen.getByRole('button', { name: '用掉 鮮奶' }));
+  expect(screen.getByRole('dialog', { name: '用掉 鮮奶' })).toBeInTheDocument();
+  open();
+  await act(async () => {});
+  expect(screen.getAllByRole('dialog')).toHaveLength(1);
+  expect(screen.getByRole('dialog', { name: title })).toBeInTheDocument();
+  expect(screen.getByLabelText('食材名稱')).toHaveFocus();
+  fireEvent.click(screen.getByRole('button', { name: '關閉' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+});
+
+test.each([['用掉', () => fireEvent.click(screen.getByRole('button', { name: '用掉 鮮奶' }))], ['編輯', () => {
+  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '編輯 鮮奶' }));
+}]])('%s over an add panel with an unsent name asks before throwing the name away', async (_label, open) => {
+  renderInventory();
+  await screen.findByText('鮮奶', { selector: 'strong' });
+  fireEvent.click(document.querySelector<HTMLButtonElement>('.fab')!);
+  fireEvent.change(screen.getByLabelText('食材名稱'), { target: { value: '豆腐' } });
+  open();
+  await act(async () => {});
+  expect(screen.getAllByRole('dialog')).toHaveLength(1);
+  expect(screen.getByText('剛剛輸入的「豆腐」還沒加入，要放棄嗎？')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '留下' }));
+  expect(screen.getByLabelText('食材名稱')).toHaveValue('豆腐');
+  open();
+  fireEvent.click(screen.getByRole('button', { name: '放棄並關閉' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(screen.getByTestId('route')).toHaveTextContent('/inventory');
+});

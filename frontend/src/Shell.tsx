@@ -122,11 +122,22 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
   }
 
   const sameAddress = { pathname, search: here.search, hash: here.hash };
+  /**
+   * Where <dialog> is not modal, a panel can be opened over another one; the new panel replaces it.
+   * Replacing the add panel throws its form away, so it asks first, exactly as closing it would (§5.5).
+   */
+  function keepsAddPanel(next: SheetRequest['mode'] | 'use') {
+    return sheet?.mode === 'add' && next !== 'add' && guard.current();
+  }
   function openSheet(request: SheetRequest) {
+    if (keepsAddPanel(request.mode)) return;
     returnFocus.current = request.trigger;
     if (request.mode === 'add') queue.forgetAdded();
     setSheet(request);
-    // A panel opened over another one (possible where <dialog> is not modal) takes over its history entry, so one back press closes it.
+    // The replaced use panel must not pull focus back to its own trigger.
+    useReturnFocus.current = null;
+    setUseItem(null);
+    // A panel opened over another one takes over its history entry, so one back press closes it.
     navigate(sameAddress, { replace: sheetEntry.current !== null, state: { sheet: request.mode } });
   }
   function openAdd(trigger: HTMLElement | null = null, name?: string) {
@@ -135,8 +146,12 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
   }
   const openEdit = (item: FoodItem, trigger: HTMLElement | null) => openSheet({ mode: 'edit', item, trigger });
   function openUse(item: FoodItem, trigger: HTMLElement | null) {
+    if (keepsAddPanel('use')) return;
     useReturnFocus.current = trigger;
     setUseItem({ item, trigger });
+    // The replaced add or edit panel must not pull focus back to its own trigger.
+    returnFocus.current = null;
+    setSheet(null);
     navigate(sameAddress, { replace: sheetEntry.current !== null, state: { sheet: 'use' } });
   }
   function focusFoodAction(id: string | null) {

@@ -257,7 +257,7 @@ test('after discarding typed content, the back button still closes a use panel o
   expect(router.state.location.state).toBeNull();
 });
 
-test('with unsent content in the non-modal add panel, back over a use panel opened on top asks and keeps both open', async () => {
+test('with unsent content in the non-modal add panel, use asks instead of opening, and back still asks and keeps the add panel', async () => {
   household();
   const user = userEvent.setup();
   const router = renderAt('/inventory');
@@ -266,23 +266,24 @@ test('with unsent content in the non-modal add panel, back over a use panel open
   await user.click(fab());
   await user.type(nameField(), '未送出的牛奶');
   await user.click(screen.getByRole('button', { name: '用掉 白米' }));
-  expect(screen.getByRole('dialog', { name: '用掉 白米' })).toBeInTheDocument();
+  expect(screen.getByText('剛剛輸入的「未送出的牛奶」還沒加入，要放棄嗎？')).toBeInTheDocument();
+  expect(screen.queryByRole('dialog', { name: '用掉 白米' })).not.toBeInTheDocument();
+  expect(router.state.location.state).toEqual({ sheet: 'add' });
 
   await router.navigate(-1);
 
   expect(await screen.findByText('剛剛輸入的「未送出的牛奶」還沒加入，要放棄嗎？')).toBeInTheDocument();
   expect(panel()).toBeInTheDocument();
-  expect(screen.getByRole('dialog', { name: '用掉 白米' })).toBeInTheDocument();
+  expect(nameField()).toHaveValue('未送出的牛奶');
   await waitFor(() => expect(router.state.location.state).toEqual({ sheet: 'add' }));
 });
 
-test('after the non-modal add panel switches to editing, back closes the edit panel without asking about the add form', async () => {
+test('after the empty non-modal add panel switches to editing, back closes the edit panel and leaves no add panel behind', async () => {
   household();
   const user = userEvent.setup();
   const router = renderAt('/inventory');
   await screen.findByText('白米', { selector: 'strong' });
   await user.click(fab());
-  await user.type(nameField(), '未送出的牛奶');
   await user.click(screen.getByRole('button', { name: '更多操作：白米' }));
   await user.click(screen.getByRole('menuitem', { name: '編輯 白米' }));
   expect(screen.getByRole('dialog', { name: '編輯食材' })).toBeInTheDocument();
@@ -290,6 +291,6 @@ test('after the non-modal add panel switches to editing, back closes the edit pa
   await router.navigate(-1);
 
   await waitFor(() => expect(screen.queryByRole('dialog', { name: '編輯食材' })).not.toBeInTheDocument());
-  expect(screen.queryByText('剛剛輸入的「未送出的牛奶」還沒加入，要放棄嗎？')).not.toBeInTheDocument();
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(router.state.location.state).toBeNull();
 });
