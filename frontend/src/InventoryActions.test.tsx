@@ -13,8 +13,8 @@ const foods = [
   { id: 'rice', name: '白米', quantity: 3, unit: '包', location: 'pantry', category: 'staple', expiresAt: null, status: 'active', version: 1, createdAt: '2026-12-02' },
 ];
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
-function renderInventory() {
-  let records = [...foods];
+function renderInventory(path = '/inventory', initial = foods) {
+  let records = [...initial];
   const fetcher = vi.fn(async (path: string, options?: RequestInit) => {
     if (path.startsWith(inventory) && options?.method === 'PUT') {
       const body = JSON.parse(options.body as string);
@@ -32,7 +32,7 @@ function renderInventory() {
   });
   vi.stubGlobal('fetch', fetcher);
   function App() { const location = useLocation(); return <><Shell lists={useLists({ householdId: 'home', code: '' })} householdName="家" unset={null} household={null} /><span data-testid="route">{location.pathname}</span></>; }
-  render(<RouterProvider router={createMemoryRouter([{ path: '*', element: <App /> }], { initialEntries: ['/inventory'] })} />);
+  render(<RouterProvider router={createMemoryRouter([{ path: '*', element: <App /> }], { initialEntries: [path] })} />);
   return fetcher;
 }
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -111,6 +111,19 @@ test('partial use updates quantity, with zero treated as fully consumed', async 
   fireEvent.change(screen.getByLabelText('剩下多少？'), { target: { value: '0' } });
   fireEvent.click(screen.getByRole('button', { name: '全部用完' }));
   expect(await screen.findByText('鮮奶 已用完')).toBeInTheDocument();
+});
+
+test('today lets the user consume an urgent food directly from its row', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-12-17T04:00:00Z'));
+  const fetcher = renderInventory('/today', [{ ...foods[0], expiresAt: '2026-12-17' }]);
+  await act(async () => {});
+  expect(screen.getByRole('heading', { name: '需要優先處理' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '用掉 鮮奶' }));
+  fireEvent.click(screen.getByRole('button', { name: '全部用完' }));
+  await act(async () => {});
+  expect(screen.getByText('鮮奶 已用完')).toBeInTheDocument();
+  expect(fetcher.mock.calls.some(([, options]) => (options as RequestInit | undefined)?.method === 'PUT')).toBe(true);
 });
 
 test('closing the use panel returns to the same inventory location', async () => {
