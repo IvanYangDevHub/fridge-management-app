@@ -163,3 +163,29 @@ test('a failed addition keeps its values and can be retried', async () => {
   await waitFor(() => expect(within(panel()).getByText('青江菜')).toBeInTheDocument());
   expect(attempts).toBe(2);
 });
+
+test('retry reloads inventory and does not post again when the first response was lost', async () => {
+  let storeFood!: (item: object) => void;
+  let attempts = 0;
+  const server = household([rice], (item) => {
+    attempts++;
+    storeFood({ ...item, id: 'committed-by-server', version: 1 });
+    return json({ message: 'response lost after commit' }, 500);
+  });
+  storeFood = server.store;
+  const { fetcher } = server;
+  const user = userEvent.setup();
+  renderAt('/today');
+  await screen.findByText('今天沒有快到期的食材。');
+  const add = async () => {
+    await user.click(fab());
+    await user.type(nameField(), '青江菜');
+    await user.click(screen.getByRole('button', { name: '加入清單' }));
+  };
+  await add();
+  expect(await screen.findByText('「青江菜」沒有加入')).toBeInTheDocument();
+  // Retry uses the refreshed list and keeps the already committed row instead of duplicating it.
+  await user.click(screen.getByRole('button', { name: '再試一次' }));
+  await waitFor(() => expect(attempts).toBe(1));
+  expect(posts(fetcher)).toHaveLength(1);
+});

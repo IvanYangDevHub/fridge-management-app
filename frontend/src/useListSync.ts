@@ -139,10 +139,10 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
     }
   }
 
-  function reload() {
+  async function reload() {
     const state = requests.current!;
     state.refreshDue = true;
-    void state.refresh();
+    await state.refresh();
   }
 
   /** The newest entries, including a save that finished after the last render. */

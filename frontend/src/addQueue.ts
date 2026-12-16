@@ -8,6 +8,7 @@ export type QueuedFood = { key: string; item: FoodItem; status: 'sending' | 'add
 type Inventory = {
   update: (next: (current: FoodItem[]) => FoodItem[], options: SaveOptions) => Promise<SaveOutcome>;
   current: () => FoodItem[];
+  reload: () => Promise<void>;
 };
 
 /** The item is already in the list: an earlier attempt reached the server but its answer got lost. */
@@ -35,9 +36,9 @@ export function useAddQueue(inventory: () => Inventory, settled: (entry: QueuedF
       for (let entry = findNextPending(); entry; entry = findNextPending()) {
         const { key, item } = entry;
         const target = inventory();
+        if (entry.retried) await target.reload();
         const outcome = entry.retried && alreadyAdded(target.current(), item)
-          ? 'saved'
-          : await target.update((current) => [item, ...current], { wait: true, silent: true });
+          ? 'saved' : await target.update((current) => [item, ...current], { wait: true, silent: true });
         const status = outcome === 'saved' ? 'added' : 'failed';
         updateEntries(queue.current.map((queued) => queued.key === key ? { ...queued, status } : queued));
         settled({ ...entry, status });

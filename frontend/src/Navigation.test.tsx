@@ -64,7 +64,7 @@ test('tabs change the address, mark the current page, move focus to its title an
   vi.stubGlobal('fetch', fetcher);
   const user = userEvent.setup();
   render(<AuthApp />);
-  expect(await screen.findByRole('button', { name: '已用完 鮮奶' })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: '用掉 鮮奶' })).toBeInTheDocument();
   expect(document.title).toBe('今天 · 鮮日子');
   expect(heading('今天')).not.toHaveFocus();
   expect(link('今天')).toHaveAttribute('aria-current', 'page');
@@ -127,13 +127,14 @@ test('a save conflict stays visible when the family switches pages until it is d
   }));
   const user = userEvent.setup();
   renderAt('/inventory');
-  await user.click(await screen.findByRole('button', { name: '已用完 白米' }));
-  expect(await screen.findByRole('alert')).toHaveTextContent('儲存衝突清單已被其他成員更新，已重新載入。請確認後再操作。');
+  await user.click(await screen.findByRole('button', { name: '用掉 白米' }));
+  await user.click(await screen.findByRole('button', { name: '全部用完' }));
+  expect((await screen.findAllByRole('alert')).some((a) => a.textContent?.includes('「白米」已經換成最新內容'))).toBe(true);
 
   await user.click(link('採買'));
-  expect(screen.getByRole('alert')).toHaveTextContent('儲存衝突');
+  expect(screen.getByRole('alert')).toHaveTextContent('家人剛更新了這筆，請重新確認');
   await user.click(link('今天'));
-  expect(screen.getByRole('alert')).toHaveTextContent('儲存衝突');
+  expect(screen.getByRole('alert')).toHaveTextContent('家人剛更新了這筆，請重新確認');
   await user.click(screen.getByRole('button', { name: '關閉儲存衝突提示' }));
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
@@ -153,7 +154,7 @@ test.each([inventoryPath, shoppingPath])('when %s cannot load, retry reads the l
   expect(screen.queryByRole('button', { name: '加入食材' })).not.toBeInTheDocument();
 
   await user.click(within(banner).getByRole('button', { name: '重試' }));
-  expect(await screen.findByRole('button', { name: '已用完 鮮奶' })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: '用掉 鮮奶' })).toBeInTheDocument();
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   expect(fetcher.mock.calls.filter(([path]) => path === failing)).toHaveLength(2);
 });
@@ -287,15 +288,15 @@ test('today lists at most five urgent foods and hands the rest to the inventory 
   ])));
   const user = userEvent.setup();
   renderAt('/today');
-  expect(await screen.findByRole('button', { name: '已用完 甲' })).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: '已用完 己' })).not.toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: '用掉 甲' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '用掉 己' })).not.toBeInTheDocument();
   expect(screen.getByText('6', { selector: '.stat.alert strong' })).toBeInTheDocument();
   expect(screen.getByText('優先使用').nextSibling).toHaveTextContent('甲、乙、丙');
   expect(screen.getByRole('button', { name: '已在採買清單' })).toBeDisabled();
 
   await user.click(screen.getByRole('link', { name: '還有 1 項，到庫存查看' }));
   expect(heading('庫存')).toHaveFocus();
-  expect(screen.getByRole('button', { name: '已用完 己' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '用掉 己' })).toBeInTheDocument();
 });
 
 test('the add-food button opens the shared panel on the current page', async () => {

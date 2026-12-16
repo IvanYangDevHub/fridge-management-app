@@ -1,5 +1,5 @@
 import { Link } from 'react-router';
-import { activeFood, ConsumeButton, expiry, FoodRow, suggestRecipe } from './food';
+import { activeFood, expiry, FoodRow, suggestRecipe } from './food';
 import type { ShellApp } from './Shell';
 import { AddFoodButton, Empty, Gate, icons, PageHeader } from './ui';
 
@@ -8,7 +8,7 @@ const dateLabel = () => new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipe
 export default function TodayPage({ app }: { app: ShellApp }) {
   const { lists } = app;
   const { shopping } = lists;
-  const active = activeFood(lists.inventory.entries);
+  const active = activeFood(lists.inventory.entries).filter((item) => !app.hiddenDeleteIds.includes(item.id));
   const urgent = active.filter((item) => expiry(item).rank <= 2);
   const recipe = suggestRecipe(active, urgent);
   const toBuy = recipe.missing.filter((ingredient) => !shopping.entries.some((item) => item.name === ingredient));
@@ -35,8 +35,9 @@ export default function TodayPage({ app }: { app: ShellApp }) {
           <section className="section" aria-labelledby="urgent-title">
             <div className="section-title"><h2 id="urgent-title">需要優先處理</h2><Link to="/inventory">看全部庫存</Link></div>
             <div className="card">{urgent.length ? <>
-              <ul className="list">{urgent.slice(0, 5).map((item) => <FoodRow className="row" item={item} key={item.id}>
-                <ConsumeButton lists={lists} item={item} />
+              <ul className="list">{urgent.slice(0, 5).map((item) => <FoodRow className={`row${app.conflictFoodId === item.id ? ' food-conflict' : ''}`} item={item} key={item.id}>
+                {app.conflictFoodId === item.id && <p className="food-conflict-message" role="alert">家人剛更新了這筆，請重新確認<button type="button" className="btn ghost" onClick={app.clearFoodConflict}>知道了</button></p>}
+                <button type="button" className="btn secondary" disabled={lists.inventory.pending} aria-label={`用掉 ${item.name}`} aria-haspopup="dialog" onClick={(event) => { app.clearFoodConflict(); app.openUse(item, event.currentTarget); }}>用掉</button>
               </FoodRow>)}</ul>
               {urgent.length > 5 && <Link className="more-link" to="/inventory">還有 {urgent.length - 5} 項，到庫存查看</Link>}
             </> : <p className="all-clear">{icons.check}今天沒有快到期的食材。</p>}</div>

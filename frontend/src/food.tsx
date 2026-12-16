@@ -34,7 +34,7 @@ export function suggestRecipe(active: FoodItem[], urgent: FoodItem[]) {
 
 export function FoodRow({ item, className, children }: { item: FoodItem; className: string; children: ReactNode }) {
   const status = expiry(item);
-  return <li className={className}>
+  return <li className={className} data-food-id={item.id}>
     <div className="body">
       <div className="name"><strong>{item.name}</strong><span className={`status ${status.className}`}>{status.label}</span></div>
       <p className="meta">{item.quantity} {item.unit} · {locationNames[item.location]} · {Object.hasOwn(categoryNames, item.category) ? categoryNames[item.category] : '其他'} · {item.expiresAt ? <span className="nowrap">{item.expiresAt}</span> : '未設定到期日'}</p>

@@ -1,0 +1,111 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+import { afterEach, expect, test, vi } from 'vitest';
+import { Shell, useLists } from './Shell';
+
+const inventory = '/api/households/home/inventory';
+const shopping = '/api/households/home/shopping';
+const foods = [
+  { id: 'milk', name: '鮮奶', quantity: 2, unit: '瓶', location: 'fridge', category: 'dairy', expiresAt: null, status: 'active', version: 1, createdAt: '2026-12-01' },
+  { id: 'rice', name: '白米', quantity: 3, unit: '包', location: 'pantry', category: 'staple', expiresAt: null, status: 'active', version: 1, createdAt: '2026-12-02' },
+];
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+function renderInventory() {
+  let records = [...foods];
+  const fetcher = vi.fn(async (path: string, options?: RequestInit) => {
+    if (path.startsWith(inventory) && options?.method === 'PUT') {
+      const body = JSON.parse(options.body as string);
+      records = records.map((food) => food.id === body.id ? { ...body, version: Number(body.version ?? 1) + 1 } : food);
+      return json(records.find((food) => food.id === body.id));
+    }
+    if (path.startsWith(inventory) && options?.method === 'DELETE') {
+      const id = new URL(path, 'http://local').searchParams.get('id');
+      records = records.filter((food) => food.id !== id);
+      return new Response(null, { status: 204 });
+    }
+    if (path === inventory) return json(records);
+    if (path === shopping) return json([]);
+    throw new Error(path);
+  });
+  vi.stubGlobal('fetch', fetcher);
+  function App() { return <Shell lists={useLists({ householdId: 'home', code: '' })} householdName="家" unset={null} household={null} />; }
+  render(<RouterProvider router={createMemoryRouter([{ path: '*', element: <App /> }], { initialEntries: ['/inventory'] })} />);
+  return fetcher;
+}
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+test('search and location filters combine, and clearing search restores matching rows', async () => {
+  renderInventory();
+  const search = await screen.findByRole('searchbox', { name: '搜尋食材' });
+  fireEvent.change(search, { target: { value: '米' } });
+  expect(screen.getByText('白米', { selector: 'strong' })).toBeInTheDocument();
+  expect(screen.queryByText('鮮奶', { selector: 'strong' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '冷藏' }));
+  expect(screen.getByText('冷藏裡找不到「米」')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '看全部位置' }));
+  fireEvent.click(screen.getByRole('button', { name: '清除搜尋' }));
+  expect(screen.getByText('鮮奶', { selector: 'strong' })).toBeInTheDocument();
+});
+
+test('partial use updates quantity, with zero treated as fully consumed', async () => {
+  renderInventory();
+  fireEvent.click(await screen.findByRole('button', { name: '用掉 鮮奶' }));
+  fireEvent.click(screen.getByRole('button', { name: '用掉一部分' }));
+  expect(screen.getByLabelText('剩下多少？')).toHaveValue(1);
+  fireEvent.change(screen.getByLabelText('剩下多少？'), { target: { value: '0' } });
+  fireEvent.click(screen.getByRole('button', { name: '全部用完' }));
+  expect(await screen.findByText('鮮奶 已用完')).toBeInTheDocument();
+});
+
+test('deleting a row can be undone within five seconds without sending a request', async () => {
+  vi.useFakeTimers();
+  const fetcher = renderInventory();
+  await act(async () => {});
+  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }));
+  expect(screen.queryByText('鮮奶', { selector: 'strong' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '復原' }));
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expect(fetcher.mock.calls.some(([, options]) => (options as RequestInit | undefined)?.method === 'DELETE')).toBe(false);
+  expect(screen.getByText('鮮奶', { selector: 'strong' })).toBeInTheDocument();
+});
+
+test('the more menu opens with ArrowDown and Escape restores focus to its trigger', async () => {
+  renderInventory();
+  const trigger = await screen.findByRole('button', { name: '更多操作：鮮奶' });
+  trigger.focus();
+  fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+  expect(screen.getByRole('menuitem', { name: '編輯 鮮奶' })).toHaveFocus();
+  fireEvent.keyDown(screen.getByRole('menuitem', { name: '編輯 鮮奶' }), { key: 'Escape' });
+  expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  expect(trigger).toHaveFocus();
+});
+
+test('starting a second delayed deletion immediately sends the first one', async () => {
+  vi.useFakeTimers();
+  const fetcher = renderInventory();
+  await act(async () => {});
+  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }));
+  fireEvent.click(screen.getByRole('button', { name: '更多操作：白米' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 白米' }));
+  expect(fetcher.mock.calls.some(([path, options]) => path.includes('id=milk') && (options as RequestInit | undefined)?.method === 'DELETE')).toBe(true);
+  expect(screen.getByRole('button', { name: '復原' })).toBeInTheDocument();
+});
+
+test('hovering over the delete toast pauses its five second countdown', async () => {
+  vi.useFakeTimers();
+  const fetcher = renderInventory();
+  await act(async () => {});
+  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }));
+  const toast = screen.getByRole('status');
+  fireEvent.mouseEnter(toast);
+  await act(async () => vi.advanceTimersByTimeAsync(6000));
+  expect(fetcher.mock.calls.some(([, options]) => (options as RequestInit | undefined)?.method === 'DELETE')).toBe(false);
+  fireEvent.mouseLeave(toast);
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expect(fetcher.mock.calls.some(([, options]) => (options as RequestInit | undefined)?.method === 'DELETE')).toBe(true);
+});

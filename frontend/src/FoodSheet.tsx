@@ -69,10 +69,13 @@ function Sheet({ title, className, onClose, children }: { title: string; classNa
   const titleId = useId();
   useLayoutEffect(() => {
     const element = dialog.current!;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     if (typeof element.showModal === 'function') element.showModal();
     else element.setAttribute('open', '');
     return () => {
       if (typeof element.close === 'function' && element.open) element.close();
+      document.body.style.overflow = previousOverflow;
     };
   }, []);
   return <dialog ref={dialog} className={`sheet ${className}`} aria-labelledby={titleId}
@@ -97,6 +100,7 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
   guard: RefObject<() => boolean>; close: () => void;
 }) {
   const editing = request.mode === 'edit' ? request.item : null;
+  const [baseItem, setBaseItem] = useState(editing);
   const today = localDate();
   const [form, setForm] = useState<Form>(() => editing ? fromItem(editing, editing.location, today)
     : rename(blank(request.mode === 'add' ? request.location : 'fridge'), request.mode === 'add' ? request.name ?? '' : '', today));
@@ -106,6 +110,8 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
   const [replacing, setReplacing] = useState<QueuedFood | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
+  const [editConflict, setEditConflict] = useState<FoodItem | null>(null);
+  const [editDeleted, setEditDeleted] = useState(false);
   const nameField = useRef<HTMLInputElement>(null);
   const quantityField = useRef<HTMLInputElement>(null);
   const dateField = useRef<HTMLInputElement>(null);
@@ -177,21 +183,59 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
       nameField.current!.focus();
       return;
     }
-    const next = { ...editing, ...fields };
-    setSaving(true);
-    setSaveFailed(false);
+    await persistEdit(baseItem ?? editing, fields);
+  }
+
+  async function persistEdit(base: FoodItem, fields: Pick<FoodItem, 'name' | 'quantity' | 'unit' | 'location' | 'category' | 'expiresAt'>) {
+    const next = { ...base, ...fields };
+    setSaving(true); setSaveFailed(false);
     const outcome = await lists.inventory.update((current) => [next, ...current.filter((item) => item.id !== next.id)], { wait: true, silent: true });
     if (!mounted.current) return;
     setSaving(false);
-    if (outcome === 'saved') lists.setToast({ message: '庫存已儲存' });
-    if (outcome === 'failed') setSaveFailed(true);
-    // A conflict is explained by the Shell's notice above the refreshed list, so the panel gets out of the way.
-    else close();
+    if (outcome === 'saved') { lists.setToast({ message: '庫存已儲存' }); close(); }
+    else if (outcome === 'failed') setSaveFailed(true);
+    else if (outcome === 'conflict') {
+      const latest = lists.inventory.current().find((item) => item.id === base.id);
+      if (latest) setEditConflict(latest); else setEditDeleted(true);
+    }
+  }
+  function currentFields(): Pick<FoodItem, 'name' | 'quantity' | 'unit' | 'location' | 'category' | 'expiresAt'> {
+    return { name: form.name.trim(), quantity: amount, unit: form.unit, location: form.location, category: form.category, expiresAt: form.expiresAt || null };
+  }
+  function acceptFamilyVersion() {
+    if (!editConflict) return;
+    setBaseItem(editConflict); setForm(fromItem(editConflict, form.home, today)); setEditConflict(null);
+  }
+  function resaveMyVersion() {
+    if (!editConflict) return;
+    const latest = editConflict; setBaseItem(latest); setEditConflict(null);
+    void persistEdit(latest, currentFields());
+  }
+  async function readdMyVersion() {
+    const item: FoodItem = { id: crypto.randomUUID(), createdAt: new Date().toISOString(), status: 'active', ...currentFields() };
+    setSaving(true);
+    const outcome = await lists.inventory.update((current) => [item, ...current], { wait: true, silent: true });
+    if (outcome === 'saved') { lists.setToast({ message: '庫存已儲存' }); close(); }
+    else { setSaving(false); setSaveFailed(true); }
+  }
+  function comparisonRows(latest: FoodItem) {
+    const values: [string, keyof FoodItem, unknown][] = [['名稱', 'name', latest.name], ['數量', 'quantity', latest.quantity], ['單位', 'unit', latest.unit],
+      ['保存位置', 'location', latest.location], ['分類', 'category', latest.category], ['到期日', 'expiresAt', latest.expiresAt]];
+    const mine = currentFields();
+    const display = (key: keyof FoodItem, value: unknown) => {
+      if (value == null || value === '') return '未設定';
+      if (key === 'location' && typeof value === 'string') return locationNames[value as keyof typeof locationNames] ?? value;
+      if (key === 'category' && typeof value === 'string') return categoryNames[value] ?? value;
+      return String(value);
+    };
+    return values.filter(([, key]) => baseItem?.[key] !== latest[key])
+      .map(([label, key, family]) => [label, display(key, family), display(key, mine[key as keyof typeof mine])] as const);
   }
 
   /** Puts a failed item back in the form, asking first when that would replace what is typed there. */
   function putBack(entry: QueuedFood, confirmed = false) {
-    if (form.name.trim() && !confirmed) {
+    const hasFormContent = form.name.trim() || form.quantity !== '1' || form.unit !== '份' || form.location !== form.home || form.category !== 'other' || form.expiresAt || Object.values(form.sources).some((source) => source === 'user');
+    if (hasFormContent && !confirmed) {
       setReplacing(entry);
       return;
     }
@@ -213,6 +257,11 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
   return <Sheet title={editing ? '編輯食材' : '加入食材'} className={editing ? 'edit' : 'add'} onClose={requestClose}>
     <form className="sheet-form" onSubmit={(event) => void submit(event)} noValidate>
       <div className="sheet-body">
+        {editConflict && <div className="edit-conflict" role="alert"><strong>家人剛更新了這筆，請重新確認</strong><p>你的修改還沒有存。家人改過的地方：</p>
+          <table><thead><tr><th>欄位</th><th>家人的版本</th><th>你的修改</th></tr></thead><tbody>{comparisonRows(editConflict).map(([label, family, mine]) => <tr key={label}><th>{label}</th><td>{String(family ?? '未設定')}</td><td>{String(mine ?? '未設定')}</td></tr>)}</tbody></table>
+          <div className="sheet-error-actions"><button type="button" className="btn secondary" onClick={acceptFamilyVersion}>改用家人的版本</button><button type="button" className="btn primary" onClick={resaveMyVersion}>用我的修改再存一次</button></div>
+        </div>}
+        {editDeleted && <div className="edit-conflict" role="alert"><strong>這筆已經被家人刪除</strong><div className="sheet-error-actions"><button type="button" className="btn secondary" onClick={close}>關閉</button><button type="button" className="btn primary" onClick={() => void readdMyVersion()}>用我的內容重新加入</button></div></div>}
         {saveFailed && <div className="sheet-error" role="alert"><strong>沒有儲存成功，請再試一次。</strong></div>}
         {failed.length > 0 && <div className="sheet-error" role="alert">
           <strong>{failed.length === 1 ? `「${failed[0].item.name}」沒有加入` : `有 ${failed.length} 筆沒有加入`}</strong>
