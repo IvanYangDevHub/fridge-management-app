@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { useLocation } from 'react-router';
+import { PAIRING_CODE_REJECTED } from './listRequest';
 import type { ShellApp } from './Shell';
 
 const svg = (strokeWidth: number, children: ReactNode) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -55,7 +56,7 @@ export function Section({ title, className, children }: { title: string; classNa
 }
 
 /** Page title block. After the first page, arriving on a page moves focus to its h1. */
-export function PageHeader({ app, title, sub, children }: { app: ShellApp; title: string; sub: string; children?: ReactNode }) {
+export function PageHeader({ app, title, sub, children }: { app: ShellApp; title: string; sub?: string; children?: ReactNode }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const { pathname } = useLocation();
   useEffect(() => {
@@ -77,7 +78,8 @@ export function AddFoodButton({ app }: { app: ShellApp }) {
 export function Gate({ app, rows, children }: { app: ShellApp; rows: number; children: ReactNode }) {
   const { lists } = app;
   if (!lists.configured) return app.unset;
-  if (lists.loadError) return <Banner className="banner" title="無法載入清單" text="請確認網路連線後再試一次。" detail={lists.loadError}>
+  if (lists.loadError) return <Banner className="banner" title="無法載入清單" text="請確認網路連線後再試一次。"
+    detail={lists.loadError === PAIRING_CODE_REJECTED ? lists.loadError : undefined}>
     <button type="button" className="btn danger" onClick={lists.reload}>重試</button>
   </Banner>;
   if (!lists.ready) return <Skeleton rows={rows} label="正在載入清單…" />;

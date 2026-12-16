@@ -6,7 +6,8 @@ import { Empty, Gate, icons, PageHeader } from './ui';
 export default function ShoppingPage({ app }: { app: ShellApp }) {
   const todo = app.lists.shopping.entries.filter((item) => !item.completed);
   return <>
-    <PageHeader app={app} title="採買清單" sub={todo.length ? `${todo.length} 項待買` : '沒有待買項目'} />
+    <PageHeader app={app} title="採買清單"
+      sub={app.lists.ready ? (todo.length ? `${todo.length} 項待買` : '沒有待買項目') : undefined} />
     <Gate app={app} rows={4}><Shopping app={app} todo={todo} /></Gate>
   </>;
 }

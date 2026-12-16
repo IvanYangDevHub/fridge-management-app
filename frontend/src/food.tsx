@@ -43,7 +43,7 @@ export function FoodRow({ item, className, children }: { item: FoodItem; classNa
   return <li className={className}>
     <div className="body">
       <div className="name"><strong>{item.name}</strong><span className={`status ${status.className}`}>{status.label}</span></div>
-      <p className="meta">{item.quantity} {item.unit} · {locationNames[item.location]} · {Object.hasOwn(categoryNames, item.category) ? categoryNames[item.category] : '其他'} · {item.expiresAt || '未設定到期日'}</p>
+      <p className="meta">{item.quantity} {item.unit} · {locationNames[item.location]} · {Object.hasOwn(categoryNames, item.category) ? categoryNames[item.category] : '其他'} · {item.expiresAt ? <span className="nowrap">{item.expiresAt}</span> : '未設定到期日'}</p>
     </div>
     {children}
   </li>;

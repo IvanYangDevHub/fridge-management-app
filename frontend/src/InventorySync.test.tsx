@@ -280,7 +280,8 @@ test.each([401, 403])('a transient poll failure preserves the display and %s cle
 
   status = denied;
   await act(async () => vi.advanceTimersByTimeAsync(15_000));
-  expect(screen.getByText(`伺服器錯誤 ${denied}`)).toBeInTheDocument();
+  expect(screen.getByRole('alert')).toHaveTextContent('無法載入清單');
+  expect(screen.queryByText(`伺服器錯誤 ${denied}`)).not.toBeInTheDocument();
   expect(screen.queryByText('鮮奶', { selector: 'strong' })).not.toBeInTheDocument();
 });
 
@@ -295,7 +296,7 @@ test.each([[409, 503], [409, 403], [503, 503]])('a %s save reports the result of
   const consumed = await screen.findByRole('button', { name: '已用完 鮮奶' });
   await act(async () => fireEvent.click(consumed));
   if (reloadStatus === 403) {
-    expect(screen.getByText('伺服器錯誤 403')).toBeInTheDocument();
+    expect(screen.getAllByRole('alert').some((alert) => alert.textContent!.includes('無法載入清單'))).toBe(true);
     expect(consumed).not.toBeInTheDocument();
   } else {
     expect(screen.getByText(saveStatus === 409 ? /暫時無法載入/ : '伺服器錯誤 503')).toBeInTheDocument();

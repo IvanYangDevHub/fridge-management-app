@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+/// <reference types="vite/client" />
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -9,6 +10,7 @@ import LegacyApp from './App';
 import AuthApp from './AuthApp';
 import HouseholdApp from './HouseholdApp';
 import { Shell, useLists } from './Shell';
+import styles from './styles.css?raw';
 
 const inventoryPath = '/api/households/home/inventory';
 const shoppingPath = '/api/households/home/shopping';
@@ -147,13 +149,75 @@ test.each([inventoryPath, shoppingPath])('when %s cannot load, retry reads the l
   renderAt('/today');
   const banner = await screen.findByRole('alert');
   expect(banner).toHaveTextContent('無法載入清單');
-  expect(banner).toHaveTextContent('伺服器錯誤 503');
+  expect(banner).not.toHaveTextContent('伺服器錯誤');
   expect(screen.queryByRole('button', { name: '加入食材' })).not.toBeInTheDocument();
 
   await user.click(within(banner).getByRole('button', { name: '重試' }));
   expect(await screen.findByRole('button', { name: '已用完 鮮奶' })).toBeInTheDocument();
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   expect(fetcher.mock.calls.filter(([path]) => path === failing)).toHaveLength(2);
+});
+
+test('a rejected pairing code is the one load error the banner spells out', async () => {
+  sessionStorage.setItem('fresh-days-household-code', 'wrong');
+  vi.stubGlobal('fetch', vi.fn(async () => json({}, 401)));
+  renderAt('/today', <LegacyApp />);
+  const banner = await screen.findByRole('alert');
+  expect(banner).toHaveTextContent('無法載入清單');
+  expect(within(banner).getByText('配對碼不正確')).toBeInTheDocument();
+});
+
+test('the shopping header only counts items once the lists have loaded', async () => {
+  let respond!: () => void;
+  const loaded = new Promise<void>((resolve) => { respond = resolve; });
+  vi.stubGlobal('fetch', vi.fn(async () => {
+    await loaded;
+    return json([]);
+  }));
+  renderAt('/shopping');
+  expect(screen.getByText('正在載入清單…')).toBeInTheDocument();
+  expect(heading('採買清單')).toBeInTheDocument();
+  expect(screen.queryByText('沒有待買項目')).not.toBeInTheDocument();
+
+  await act(async () => respond());
+  expect(await screen.findByRole('heading', { name: '採買清單是空的' })).toBeInTheDocument();
+  expect(screen.getByText('沒有待買項目')).toBeInTheDocument();
+});
+
+test('the shopping header stays quiet when the lists cannot load', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => json({}, 500)));
+  renderAt('/shopping');
+  const banner = await screen.findByRole('alert');
+  expect(banner).toHaveTextContent('無法載入清單');
+  expect(banner).not.toHaveTextContent('伺服器錯誤 500');
+  expect(screen.queryByText('沒有待買項目')).not.toBeInTheDocument();
+});
+
+test('the add-food form starts collapsed and the disclosure reveals it', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => json(path === inventoryPath ? [food('rice', '白米', '2026-12-15')] : [])));
+  const user = userEvent.setup();
+  renderAt('/inventory');
+  const toggle = await screen.findByRole('button', { name: '加入食材', expanded: false });
+  const form = document.getElementById('food-form')!;
+  expect(toggle).toHaveAttribute('aria-controls', 'food-form');
+  expect(form).not.toBeVisible();
+  expect(screen.queryByRole('textbox', { name: '食材名稱' })).not.toBeInTheDocument();
+  expect(screen.getByText('2026-12-15')).toHaveClass('nowrap');
+
+  await user.click(toggle);
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  expect(form).toBeVisible();
+  expect(screen.getByRole('textbox', { name: '食材名稱' })).toBeVisible();
+
+  await user.click(toggle);
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  expect(form).not.toBeVisible();
+});
+
+test('the stylesheet lets the hidden attribute win over component display rules', () => {
+  expect(styles).toMatch(/\[hidden\]\s*\{\s*display:\s*none\s*!important;?\s*\}/);
+  expect(styles).toMatch(/\.nowrap\s*\{\s*white-space:\s*nowrap;?\s*\}/);
+  expect(styles).toMatch(/\.row \.meta\s*\{[^}]*word-break:\s*keep-all/);
 });
 
 test('the shopping list adds typed items once, ignores blanks and open duplicates, and restores text that fails to save', async () => {
