@@ -13,7 +13,8 @@ import { Banner, icons, PageHeader } from './ui';
 import { useListSync, type ListFeedback } from './useListSync';
 import type { SaveOutcome } from './useListSync';
 
-type Toast = { message: string; link?: ReactNode; duration?: number; pause?: boolean };
+/** `deleteId` marks the undo toast of a delayed deletion, so it can be taken away once that deletion is sent. */
+type Toast = { message: string; link?: ReactNode; duration?: number; pause?: boolean; deleteId?: string };
 type PendingDelete = { item: FoodItem; scope: ListScope; nextId: string | null; timer?: ReturnType<typeof setTimeout>; startedAt: number; remaining: number };
 
 /** Both family lists, read once for the whole app so every page shares them. */
@@ -151,6 +152,8 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
     clearTimeout(pending.timer);
     pendingDelete.current = null;
     if (send) {
+      // Once the deletion is on its way to the server, its undo could only pretend to restore the food.
+      listsNow.current.setToast((toast) => toast?.deleteId === pending.item.id ? null : toast);
       const currentScope = listsNow.current.scope;
       const changedHousehold = currentScope.householdId !== pending.scope.householdId || currentScope.code !== pending.scope.code;
       if (changedHousehold) {
@@ -229,7 +232,7 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
     const pending: PendingDelete = { item, scope: lists.scope, nextId, startedAt: 0, remaining: 5000 };
     pendingDelete.current = pending;
     startPendingDeleteTimer(pending);
-    lists.setToast({ message: `已刪除 ${item.name}`, duration: 5000, link: <button ref={undoDeleteButton} type="button" className="toast-action" onClick={() => {
+    lists.setToast({ message: `已刪除 ${item.name}`, duration: 5000, deleteId: item.id, link: <button ref={undoDeleteButton} type="button" className="toast-action" onClick={() => {
       if (pendingDelete.current?.item.id === item.id) clearPendingDelete(false);
       setHiddenDeletes((hidden) => hidden.filter((id) => id !== item.id));
       lists.setToast({ message: `已復原 ${item.name}` });

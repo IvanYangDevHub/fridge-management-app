@@ -697,3 +697,62 @@ test('choosing edit while the non-modal add panel is open shows that food and sa
   const put = fetcher.mock.calls.find(([path, options]) => path.startsWith(inventory) && (options as RequestInit | undefined)?.method === 'PUT')!;
   expect(JSON.parse((put[1] as RequestInit).body as string)).toMatchObject({ id: 'milk', name: '鮮奶', quantity: 3, unit: '瓶', location: 'fridge', category: 'dairy', version: 1 });
 });
+
+const deleteSent = (fetcher: ReturnType<typeof vi.fn>) => fetcher.mock.calls.some(([path, options]) => String(path).includes('id=milk') && (options as RequestInit | undefined)?.method === 'DELETE');
+
+test('switching household sends the pending deletion and takes its undo away', async () => {
+  const fetcher = vi.fn(async (path: string, options?: RequestInit) => {
+    if (path.includes('/inventory/item?') && options?.method === 'DELETE') return new Response(null, { status: 204 });
+    if (path.endsWith('/inventory')) return json(path.includes('/households/other/') ? [] : foods);
+    if (path.endsWith('/shopping')) return json([]);
+    throw new Error(path);
+  });
+  vi.stubGlobal('fetch', fetcher);
+  function App() {
+    const [household, setHousehold] = useState('home');
+    return <><button onClick={() => setHousehold(household === 'home' ? 'other' : 'home')}>切換家庭</button>
+      <Shell lists={useLists({ householdId: household, code: '' })} householdName={household} unset={null} household={null} /></>;
+  }
+  render(<RouterProvider router={createMemoryRouter([{ path: '*', element: <App /> }], { initialEntries: ['/inventory'] })} />);
+  fireEvent.click(await screen.findByRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
+  expect(screen.getByRole('button', { name: '復原' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '切換家庭' }));
+  await act(async () => {});
+  expect(deleteSent(fetcher)).toBe(true);
+  expect(screen.queryByText('已刪除 鮮奶')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '復原' })).not.toBeInTheDocument();
+  expect(screen.queryByText('已復原 鮮奶')).not.toBeInTheDocument();
+});
+
+test('a failed use of another food sends the pending deletion and takes its undo away', async () => {
+  vi.useFakeTimers();
+  const fetcher = renderInventory('/inventory', foods, false, [], null, [1]);
+  await act(async () => {});
+  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
+  fireEvent.click(screen.getByRole('button', { name: '用掉 白米' }));
+  fireEvent.click(screen.getByRole('button', { name: '全部用完' }));
+  await act(async () => {});
+  expect(deleteSent(fetcher)).toBe(true);
+  expect(screen.getAllByText('沒有儲存成功，請再試一次。').length).toBeGreaterThan(0);
+  expect(screen.queryByText('已刪除 鮮奶')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '復原' })).not.toBeInTheDocument();
+});
+
+test('a delete toast that was hovered disappears when its deletion is sent, not five seconds after the hover', async () => {
+  vi.useFakeTimers();
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 0);
+  const fetcher = renderInventory();
+  await act(async () => {});
+  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
+  const toast = screen.getByRole('status');
+  await act(async () => vi.advanceTimersByTimeAsync(2000));
+  fireEvent.mouseEnter(toast);
+  fireEvent.mouseLeave(toast);
+  await act(async () => vi.advanceTimersByTimeAsync(3000));
+  expect(deleteSent(fetcher)).toBe(true);
+  expect(screen.queryByText('已刪除 鮮奶')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '復原' })).not.toBeInTheDocument();
+});
