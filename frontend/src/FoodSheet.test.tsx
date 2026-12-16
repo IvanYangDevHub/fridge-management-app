@@ -7,7 +7,7 @@ import type { FoodItem } from './inventoryApi';
 import type { QueuedFood } from './addQueue';
 
 const item: FoodItem = { id: 'milk', name: '鮮奶', quantity: 2, unit: '瓶', location: 'fridge', category: 'dairy', expiresAt: null, createdAt: '2026-01-01', status: 'active', version: 1 };
-function setup(mode: 'add' | 'edit' = 'add', outcome: string = 'saved', failed: QueuedFood[] = [], current: FoodItem[] = [item], name?: string) {
+function setup(mode: 'add' | 'edit' = 'add', outcome: string = 'saved', failed: QueuedFood[] = [], current: FoodItem[] = [item], name?: string, editItem: FoodItem = item) {
   const close = vi.fn();
   const update = vi.fn(async (change: (items: FoodItem[]) => FoodItem[]) => {
     if (typeof change === 'function') change([item]);
@@ -17,7 +17,7 @@ function setup(mode: 'add' | 'edit' = 'add', outcome: string = 'saved', failed: 
   const lists = { inventory: { update, current: () => current }, setToast: vi.fn() };
   const moreOpen = { current: false };
   const guard = { current: () => false };
-  render(<FoodSheet request={mode === 'edit' ? { mode, item, trigger: null } : { mode, name, location: 'fridge', trigger: null }} lists={lists as never} queue={queue as never} moreOpen={moreOpen} guard={guard} close={close} />);
+  render(<FoodSheet request={mode === 'edit' ? { mode, item: editItem, trigger: null } : { mode, name, location: 'fridge', trigger: null }} lists={lists as never} queue={queue as never} moreOpen={moreOpen} guard={guard} close={close} />);
   return { close, update, queue, lists, moreOpen, guard };
 }
 const submit = () => fireEvent.submit(document.querySelector('form')!);
@@ -284,4 +284,16 @@ test('comparison table displays missing fields in the latest family version', as
   update.mockImplementation(async () => 'conflict');
   submit();
   expect(await screen.findByRole('table')).toHaveTextContent('未設定');
+});
+
+test('comparison fallback handles a cleared expiry on both saved versions', async () => {
+  const original = { ...item, expiresAt: '2026-12-25' };
+  const latest = { ...item, expiresAt: null };
+  const { update } = setup('edit', 'conflict', [], [latest], undefined, original);
+  update.mockImplementation(async () => 'conflict');
+  fireEvent.change(screen.getByLabelText('到期日', { selector: 'input' }), { target: { value: '' } });
+  submit();
+  const table = await screen.findByRole('table');
+  expect(table).toHaveTextContent('到期日');
+  expect(table).toHaveTextContent('未設定');
 });
