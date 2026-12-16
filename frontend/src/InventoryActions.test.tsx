@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useEffect, useState } from 'react';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
 import { afterEach, expect, test, vi } from 'vitest';
@@ -159,6 +159,29 @@ test('a delete response arriving after switching back reloads the original house
   expect(fetcher.mock.calls.filter(([path]) => path.endsWith('/inventory'))).toHaveLength(4);
 });
 
+test('a changed pairing code deletes with the original code in its request header', async () => {
+  const fetcher = vi.fn(async (path: string, options?: RequestInit) => {
+    if (path === '/api/inventory/item?id=milk&version=1' && options?.method === 'DELETE') return new Response(null, { status: 204 });
+    if (path === '/api/inventory') return json(foods);
+    if (path === '/api/shopping') return json([]);
+    throw new Error(path);
+  });
+  vi.stubGlobal('fetch', fetcher);
+  function App() {
+    const [code, setCode] = useState('123456');
+    return <><button onClick={() => setCode(code === '123456' ? '654321' : '123456')}>切換配對碼</button>
+      <Shell lists={useLists({ code })} householdName="家" unset={null} household={null} /></>;
+  }
+  render(<RouterProvider router={createMemoryRouter([{ path: '*', element: <App /> }], { initialEntries: ['/inventory'] })} />);
+  await screen.findByRole('button', { name: '更多操作：鮮奶' });
+  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }));
+  fireEvent.click(screen.getByRole('button', { name: '切換配對碼' }));
+  await waitFor(() => expect(fetcher.mock.calls.some(([path, options]) => path === '/api/inventory/item?id=milk&version=1' && (options as RequestInit | undefined)?.method === 'DELETE')).toBe(true));
+  const deletion = fetcher.mock.calls.find(([path, options]) => path === '/api/inventory/item?id=milk&version=1' && (options as RequestInit | undefined)?.method === 'DELETE');
+  expect(new Headers(deletion?.[1]?.headers).get('x-household-code')).toBe('123456');
+});
+
 test.each([[409, '被家人改過'], [500, '沒有刪除成功']])('switching household reports delayed delete response %i', async (status, message) => {
   const fetcher = vi.fn(async (path: string) => {
     if (path.includes('/inventory/item?')) return json({}, status);
@@ -303,6 +326,13 @@ test('clicking an open more-menu trigger closes it', async () => {
   expect(screen.queryByRole('menu')).not.toBeInTheDocument();
 });
 
+test('a non-arrow key on the more trigger leaves its menu closed', async () => {
+  renderInventory();
+  const trigger = await screen.findByRole('button', { name: '更多操作：鮮奶' });
+  fireEvent.keyDown(trigger, { key: 'Enter' });
+  expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+});
+
 test('moving focus between toast actions keeps focus inside the toast', async () => {
   vi.stubGlobal('fetch', vi.fn(async (path: string) => path === inventory ? json(foods) : json([])));
   function App() {
@@ -342,6 +372,22 @@ test('an empty location filter explains that other locations still have items', 
   expect(screen.getByText('冷凍裡沒有食材。')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: '看全部' }));
   expect(screen.getByText('鮮奶', { selector: 'strong' })).toBeInTheDocument();
+});
+
+test('quick add inherits the selected inventory location and defaults to fridge on Today', async () => {
+  renderInventory();
+  await screen.findByRole('searchbox', { name: '搜尋食材' });
+  fireEvent.click(screen.getByRole('button', { name: '常溫' }));
+  fireEvent.click(document.querySelector('.fab')!);
+  fireEvent.click(screen.getByRole('button', { name: /更多欄位/ }));
+  expect(screen.getByRole('radio', { name: '常溫' })).toBeChecked();
+  cleanup();
+
+  renderInventory('/today');
+  await act(async () => {});
+  fireEvent.click(document.querySelector('.fab')!);
+  fireEvent.click(screen.getByRole('button', { name: /更多欄位/ }));
+  expect(screen.getByRole('radio', { name: '冷藏' })).toBeChecked();
 });
 
 test.each([[375, 667, 339, 630, 8, 41], [320, 700, 282, 640, 10, 64]])(
