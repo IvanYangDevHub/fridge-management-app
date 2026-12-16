@@ -809,3 +809,21 @@ test.each([['用掉', () => fireEvent.click(screen.getByRole('button', { name: '
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   expect(screen.getByTestId('route')).toHaveTextContent('/inventory');
 });
+
+test('sending a pending deletion leaves a newer, unrelated toast in place', async () => {
+  vi.useFakeTimers();
+  const fetcher = renderInventory();
+  await act(async () => {});
+  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
+  await act(async () => vi.advanceTimersByTimeAsync(3000));
+  fireEvent.click(screen.getByRole('button', { name: '更多操作：白米' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '編輯 白米' }));
+  fireEvent.click(screen.getByRole('button', { name: '增加數量' }));
+  fireEvent.click(screen.getByRole('button', { name: '儲存變更' }));
+  await act(async () => {});
+  expect(screen.getByText('庫存已儲存')).toBeInTheDocument();
+  await act(async () => vi.advanceTimersByTimeAsync(2000));
+  expect(deleteSent(fetcher)).toBe(true);
+  expect(screen.getByText('庫存已儲存')).toBeInTheDocument();
+});
