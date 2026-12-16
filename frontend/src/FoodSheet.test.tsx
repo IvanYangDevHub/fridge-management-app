@@ -256,3 +256,9 @@ test('quick add starts with its supplied search name and an empty sheet handles 
   fireEvent(document.querySelector('dialog')!, new Event('cancel', { bubbles: true, cancelable: true }));
   expect(close).toHaveBeenCalledOnce();
 });
+
+test('clicking inside the dialog frame does not act like a backdrop click', () => {
+  const { close } = setup();
+  fireEvent.click(document.querySelector('.sheet-frame')!);
+  expect(close).not.toHaveBeenCalled();
+});

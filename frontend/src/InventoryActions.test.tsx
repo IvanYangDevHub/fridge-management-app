@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
 import { afterEach, expect, test, vi } from 'vitest';
 import { Shell, useLists } from './Shell';
@@ -13,13 +13,14 @@ const foods = [
   { id: 'rice', name: '白米', quantity: 3, unit: '包', location: 'pantry', category: 'staple', expiresAt: null, status: 'active', version: 1, createdAt: '2026-12-02' },
 ];
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
-function renderInventory(path = '/inventory', initial = foods, conflictOnPut = false, conflictOnPutCalls: number[] = [], deleteConflict: 'keep' | 'remove' | null = null) {
+function renderInventory(path = '/inventory', initial = foods, conflictOnPut = false, conflictOnPutCalls: number[] = [], deleteConflict: 'keep' | 'remove' | null = null, failOnPutCalls: number[] = []) {
   let records = [...initial];
   let putCount = 0;
   const fetcher = vi.fn(async (path: string, options?: RequestInit) => {
     if (path.startsWith(inventory) && options?.method === 'PUT') {
       putCount += 1;
       if (conflictOnPut || conflictOnPutCalls.includes(putCount)) return json({}, 409);
+      if (failOnPutCalls.includes(putCount)) return json({}, 500);
       const body = JSON.parse(options.body as string);
       records = records.map((food) => food.id === body.id ? { ...body, version: Number(body.version ?? 1) + 1 } : food);
       return json(records.find((food) => food.id === body.id));
@@ -189,6 +190,18 @@ test('a consumed food can be restored from the success toast', async () => {
   expect(fetcher.mock.calls.filter(([, options]) => (options as RequestInit | undefined)?.method === 'PUT')).toHaveLength(2);
 });
 
+test('a failed request to restore consumed food reports an error', async () => {
+  const fetcher = renderInventory('/inventory', foods, false, [], null, [2]);
+  await act(async () => {});
+  fireEvent.click(await screen.findByRole('button', { name: '用掉 鮮奶' }));
+  fireEvent.click(screen.getByRole('button', { name: '全部用完' }));
+  await act(async () => {});
+  fireEvent.click(screen.getByRole('button', { name: '復原' }));
+  await act(async () => {});
+  expect(screen.getByText('沒有復原成功，請再試一次。')).toBeInTheDocument();
+  expect(fetcher.mock.calls.filter(([, options]) => (options as RequestInit | undefined)?.method === 'PUT')).toHaveLength(2);
+});
+
 test.each([[false, '家人剛更新了這筆'], [true, '已經被家人刪除了']])('undoing a consumed food handles a conflict after reload (deleted=%s)', async (deleted, message) => {
   const fetcher = renderInventory('/inventory', foods, false, [2]);
   await act(async () => {});
@@ -240,6 +253,32 @@ test('the more menu opens with ArrowDown and Escape restores focus to its trigge
   fireEvent.keyDown(screen.getByRole('menuitem', { name: '編輯 鮮奶' }), { key: 'Escape' });
   expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   expect(trigger).toHaveFocus();
+});
+
+test('clicking an open more-menu trigger closes it', async () => {
+  renderInventory();
+  const trigger = await screen.findByRole('button', { name: '更多操作：鮮奶' });
+  fireEvent.click(trigger);
+  expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  fireEvent.click(trigger);
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+});
+
+test('moving focus between toast actions keeps focus inside the toast', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => path === inventory ? json(foods) : json([])));
+  function App() {
+    const lists = useLists({ householdId: 'home', code: '' });
+    useEffect(() => lists.setToast({ message: '操作完成', link: <><button type="button">第一個動作</button><button type="button">第二個動作</button></> }), []);
+    return <Shell lists={lists} householdName="家" unset={null} household={null} />;
+  }
+  render(<RouterProvider router={createMemoryRouter([{ path: '*', element: <App /> }], { initialEntries: ['/inventory'] })} />);
+  const first = await screen.findByRole('button', { name: '第一個動作' });
+  const second = screen.getByRole('button', { name: '第二個動作' });
+  first.focus();
+  second.focus();
+  expect(second).toHaveFocus();
+  expect(screen.getByRole('status')).toHaveTextContent('操作完成');
 });
 
 test('the more menu supports ArrowUp, Home, End and closes on Tab', async () => {

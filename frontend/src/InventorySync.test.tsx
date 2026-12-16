@@ -195,7 +195,10 @@ test.each([[201, '已加入 牛奶'], [500, '「牛奶」沒有加入']])('a que
   fireEvent.click(screen.getByRole('button', { name: '關閉' }));
   await act(async () => { releasePost(); await Promise.resolve(); });
   expect(await screen.findByText(message)).toBeInTheDocument();
-  if (status === 500) expect(screen.getByRole('button', { name: '開啟' })).toBeInTheDocument();
+  if (status === 500) {
+    fireEvent.click(screen.getByRole('button', { name: '開啟' }));
+    expect(await screen.findByLabelText('食材名稱')).toHaveValue('');
+  }
 });
 
 function deferredResponse() {
