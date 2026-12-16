@@ -13,7 +13,7 @@ const foods = [
   { id: 'rice', name: '白米', quantity: 3, unit: '包', location: 'pantry', category: 'staple', expiresAt: null, status: 'active', version: 1, createdAt: '2026-12-02' },
 ];
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
-function renderInventory(path = '/inventory', initial = foods, conflictOnPut = false, conflictOnPutCalls: number[] = [], deleteConflict: 'keep' | 'remove' | null = null, failOnPutCalls: number[] = []) {
+function renderInventory(path = '/inventory', initial = foods, conflictOnPut = false, conflictOnPutCalls: number[] = [], deleteConflict: 'keep' | 'remove' | null = null, failOnPutCalls: number[] = [], failDelete = false) {
   let records = [...initial];
   let putCount = 0;
   const fetcher = vi.fn(async (path: string, options?: RequestInit) => {
@@ -26,6 +26,7 @@ function renderInventory(path = '/inventory', initial = foods, conflictOnPut = f
       return json(records.find((food) => food.id === body.id));
     }
     if (path.startsWith(inventory) && options?.method === 'DELETE') {
+      if (failDelete) return json({}, 500);
       if (deleteConflict) {
         if (deleteConflict === 'remove') records = [];
         return json({}, 409);
@@ -214,6 +215,19 @@ test('partial use updates quantity, with zero treated as fully consumed', async 
   expect(await screen.findByText('鮮奶 已用完')).toBeInTheDocument();
 });
 
+test('using a different food flushes an already pending deletion', async () => {
+  vi.useFakeTimers();
+  const fetcher = renderInventory();
+  await act(async () => {});
+  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
+  fireEvent.click(screen.getByRole('button', { name: '用掉 白米' }));
+  fireEvent.click(screen.getByRole('button', { name: '全部用完' }));
+  await act(async () => {});
+  expect(fetcher.mock.calls.some(([, options]) => (options as RequestInit | undefined)?.method === 'DELETE')).toBe(true);
+  expect(screen.getByText('白米 已用完')).toBeInTheDocument();
+});
+
 test('today lets the user consume an urgent food directly from its row', async () => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date('2026-12-17T04:00:00Z'));
@@ -349,6 +363,16 @@ test('moving focus between toast actions keeps focus inside the toast', async ()
   expect(screen.getByRole('status')).toHaveTextContent('操作完成');
 });
 
+test('hovering the empty toast does not create toast state', async () => {
+  renderInventory();
+  await screen.findByRole('searchbox', { name: '搜尋食材' });
+  const toast = screen.getByRole('status');
+  expect(toast).toBeEmptyDOMElement();
+  fireEvent.mouseEnter(toast);
+  expect(toast).toBeEmptyDOMElement();
+  fireEvent(window, new Event('pagehide'));
+});
+
 test('the more menu supports ArrowUp, Home, End and closes on Tab', async () => {
   renderInventory();
   const trigger = await screen.findByRole('button', { name: '更多操作：鮮奶' });
@@ -428,6 +452,19 @@ test('delayed deletion reports a conflict when the refreshed item still exists',
   await act(async () => vi.advanceTimersByTimeAsync(5000));
   await act(async () => {});
   expect(document.body).toHaveTextContent('被家人改過');
+  expect(fetcher.mock.calls.some(([, options]) => (options as RequestInit | undefined)?.method === 'DELETE')).toBe(true);
+});
+
+test('a failed delayed deletion shows an error and restores the row', async () => {
+  vi.useFakeTimers();
+  const fetcher = renderInventory('/inventory', foods, false, [], null, [], true);
+  await act(async () => {});
+  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  await act(async () => {});
+  expect(screen.getByRole('alert')).toHaveTextContent('沒有刪除成功，請再試一次。');
+  expect(screen.getByText('鮮奶', { selector: 'strong' })).toBeInTheDocument();
   expect(fetcher.mock.calls.some(([, options]) => (options as RequestInit | undefined)?.method === 'DELETE')).toBe(true);
 });
 

@@ -102,3 +102,10 @@ test('remaining quantity step buttons handle finite and empty values, and backdr
   fireEvent.click(screen.getByRole('dialog', { name: '用掉 白米' }));
   expect(close).toHaveBeenCalledOnce();
 });
+
+test('cancel events close the use dialog', () => {
+  const close = vi.fn();
+  render(<UseFoodSheet item={food} submit={vi.fn()} close={close} />);
+  fireEvent(document.querySelector('dialog')!, new Event('cancel', { bubbles: true, cancelable: true }));
+  expect(close).toHaveBeenCalledOnce();
+});
