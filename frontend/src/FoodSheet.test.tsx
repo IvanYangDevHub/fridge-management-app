@@ -100,3 +100,29 @@ test('edit conflicts distinguish deleted items and allow readding the user versi
   await waitFor(() => expect(lists.setToast).toHaveBeenCalledWith({ message: '庫存已儲存' }));
   expect(close).toHaveBeenCalled();
 });
+
+test('custom expiry tolerates a rejected native picker and clearing the date submits null', () => {
+  const { queue } = setup();
+  const date = document.querySelector('input[type="date"]') as HTMLInputElement;
+  Object.defineProperty(date, 'showPicker', { configurable: true, value: () => { throw new Error('picker unavailable'); } });
+  fireEvent.click(screen.getByRole('button', { name: '自訂' }));
+  fireEvent.change(screen.getByLabelText('食材名稱'), { target: { value: '不建議日期的食品' } });
+  fireEvent.change(date, { target: { value: '2026-12-20' } });
+  fireEvent.change(date, { target: { value: '' } });
+  submit();
+  expect(queue.add).toHaveBeenCalledWith(expect.objectContaining({ name: '不建議日期的食品', expiresAt: null }));
+  expect(screen.queryByText(/帶入建議/)).not.toBeInTheDocument();
+});
+
+test('edit conflict can be resaved and unknown family location and category remain readable', async () => {
+  const latest = { ...item, name: '家人改的名稱', location: 'unknown' as never, category: 'unknown-category', expiresAt: '' };
+  const { update, close } = setup('edit', 'conflict', [], [latest]);
+  update.mockImplementation(async () => 'conflict');
+  fireEvent.change(screen.getByLabelText('食材名稱'), { target: { value: '我的名稱' } });
+  submit();
+  expect(await screen.findByRole('alert')).toHaveTextContent('家人剛更新了這筆');
+  expect(screen.getByRole('alert')).toHaveTextContent('unknown');
+  update.mockImplementationOnce(async () => 'saved');
+  fireEvent.click(screen.getByRole('button', { name: '用我的修改再存一次' }));
+  await waitFor(() => expect(close).toHaveBeenCalled());
+});
