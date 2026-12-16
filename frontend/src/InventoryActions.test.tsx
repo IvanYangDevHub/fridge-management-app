@@ -13,11 +13,13 @@ const foods = [
   { id: 'rice', name: '白米', quantity: 3, unit: '包', location: 'pantry', category: 'staple', expiresAt: null, status: 'active', version: 1, createdAt: '2026-12-02' },
 ];
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
-function renderInventory(path = '/inventory', initial = foods, conflictOnPut = false) {
+function renderInventory(path = '/inventory', initial = foods, conflictOnPut = false, conflictOnPutCalls: number[] = []) {
   let records = [...initial];
+  let putCount = 0;
   const fetcher = vi.fn(async (path: string, options?: RequestInit) => {
     if (path.startsWith(inventory) && options?.method === 'PUT') {
-      if (conflictOnPut) return json({}, 409);
+      putCount += 1;
+      if (conflictOnPut || conflictOnPutCalls.includes(putCount)) return json({}, 409);
       const body = JSON.parse(options.body as string);
       records = records.map((food) => food.id === body.id ? { ...body, version: Number(body.version ?? 1) + 1 } : food);
       return json(records.find((food) => food.id === body.id));
@@ -181,6 +183,26 @@ test('a consumed food can be restored from the success toast', async () => {
   await act(async () => {});
   expect(screen.getByText('已復原 鮮奶')).toBeInTheDocument();
   expect(fetcher.mock.calls.filter(([, options]) => (options as RequestInit | undefined)?.method === 'PUT')).toHaveLength(2);
+});
+
+test.each([[false, '家人剛更新了這筆'], [true, '已經被家人刪除了']])('undoing a consumed food handles a conflict after reload (deleted=%s)', async (deleted, message) => {
+  const fetcher = renderInventory('/inventory', foods, false, [2]);
+  await act(async () => {});
+  fireEvent.click(await screen.findByRole('button', { name: '用掉 鮮奶' }));
+  fireEvent.click(screen.getByRole('button', { name: '全部用完' }));
+  await act(async () => {});
+  if (deleted) {
+    // The next conflict reload sees the item missing from the family list.
+    fetcher.mockImplementation(async (path: string, options?: RequestInit) => {
+      if (path.startsWith(inventory) && options?.method === 'PUT') return json({}, 409);
+      if (path === inventory) return json([]);
+      if (path === shopping) return json([]);
+      throw new Error(path);
+    });
+  }
+  fireEvent.click(screen.getByRole('button', { name: '復原' }));
+  await act(async () => {});
+  expect(document.body).toHaveTextContent(message);
 });
 
 test('closing the use panel returns to the same inventory location', async () => {

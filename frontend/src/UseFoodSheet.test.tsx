@@ -86,3 +86,19 @@ test('native modal methods are used and closing the mounted dialog restores over
   expect(close).toHaveBeenCalledOnce();
   expect(document.body.style.overflow).toBe('auto');
 });
+
+test('remaining quantity step buttons handle finite and empty values, and backdrop closes', () => {
+  const close = vi.fn();
+  render(<UseFoodSheet item={food} submit={vi.fn()} close={close} />);
+  fireEvent.click(screen.getByRole('button', { name: '用掉一部分' }));
+  const input = screen.getByLabelText('剩下多少？');
+  fireEvent.click(screen.getByRole('button', { name: '增加剩餘數量' }));
+  expect(input).toHaveValue(3);
+  fireEvent.click(screen.getByRole('button', { name: '減少剩餘數量' }));
+  expect(input).toHaveValue(2);
+  fireEvent.change(input, { target: { value: '' } });
+  fireEvent.click(screen.getByRole('button', { name: '增加剩餘數量' }));
+  expect(input).toHaveValue(1);
+  fireEvent.click(screen.getByRole('dialog', { name: '用掉 白米' }));
+  expect(close).toHaveBeenCalledOnce();
+});
