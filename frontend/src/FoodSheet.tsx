@@ -102,8 +102,8 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
   const editing = request.mode === 'edit' ? request.item : null;
   const [baseItem, setBaseItem] = useState(editing);
   const today = localDate();
-  const [form, setForm] = useState<Form>(() => editing ? fromItem(editing, editing.location, today)
-    : rename(blank(request.mode === 'add' ? request.location : 'fridge'), request.mode === 'add' ? request.name ?? '' : '', today));
+  const [form, setForm] = useState<Form>(() => request.mode === 'edit' ? fromItem(request.item, request.item.location, today)
+    : rename(blank(request.location), request.name ?? '', today));
   const [more, setMore] = useState(editing ? true : moreOpen.current);
   const [nameError, setNameError] = useState(false);
   const [confirming, setConfirming] = useState<string | null>(null);
@@ -192,7 +192,8 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
       nameField.current!.focus();
       return;
     }
-    await persistEdit(baseItem ?? editing, fields);
+    // An edit panel starts from its item and only ever replaces it with the family's newer version.
+    await persistEdit(baseItem!, fields);
   }
 
   async function persistEdit(base: FoodItem, fields: Pick<FoodItem, 'name' | 'quantity' | 'unit' | 'location' | 'category' | 'expiresAt'>) {
@@ -211,13 +212,11 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
   function currentFields(): Pick<FoodItem, 'name' | 'quantity' | 'unit' | 'location' | 'category' | 'expiresAt'> {
     return { name: form.name.trim(), quantity: amount, unit: form.unit, location: form.location, category: form.category, expiresAt: selectedExpiry() };
   }
-  function acceptFamilyVersion() {
-    if (!editConflict) return;
-    setBaseItem(editConflict); setForm(fromItem(editConflict, form.home, today)); setEditConflict(null);
+  function acceptFamilyVersion(latest: FoodItem) {
+    setBaseItem(latest); setForm(fromItem(latest, form.home, today)); setEditConflict(null);
   }
-  function resaveMyVersion() {
-    if (!editConflict) return;
-    const latest = editConflict; setBaseItem(latest); setEditConflict(null);
+  function resaveMyVersion(latest: FoodItem) {
+    setBaseItem(latest); setEditConflict(null);
     void persistEdit(latest, currentFields());
   }
   async function readdMyVersion() {
@@ -267,8 +266,8 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
     <form className="sheet-form" onSubmit={(event) => void submit(event)} noValidate>
       <div className="sheet-body">
         {editConflict && <div className="edit-conflict" role="alert"><strong>家人剛更新了這筆，請重新確認</strong><p>你的修改還沒有存。家人改過的地方：</p>
-          <table><thead><tr><th>欄位</th><th>家人的版本</th><th>你的修改</th></tr></thead><tbody>{comparisonRows(editConflict).map(([label, family, mine]) => <tr key={label}><th>{label}</th><td>{String(family ?? '未設定')}</td><td>{String(mine ?? '未設定')}</td></tr>)}</tbody></table>
-          <div className="sheet-error-actions"><button type="button" className="btn secondary" onClick={acceptFamilyVersion}>改用家人的版本</button><button type="button" className="btn primary" onClick={resaveMyVersion}>用我的修改再存一次</button></div>
+          <table><thead><tr><th>欄位</th><th>家人的版本</th><th>你的修改</th></tr></thead><tbody>{comparisonRows(editConflict).map(([label, family, mine]) => <tr key={label}><th>{label}</th><td>{family}</td><td>{mine}</td></tr>)}</tbody></table>
+          <div className="sheet-error-actions"><button type="button" className="btn secondary" onClick={() => acceptFamilyVersion(editConflict)}>改用家人的版本</button><button type="button" className="btn primary" onClick={() => resaveMyVersion(editConflict)}>用我的修改再存一次</button></div>
         </div>}
         {editDeleted && <div className="edit-conflict" role="alert"><strong>這筆已經被家人刪除</strong><div className="sheet-error-actions"><button type="button" className="btn secondary" onClick={close}>關閉</button><button type="button" className="btn primary" onClick={() => void readdMyVersion()}>用我的內容重新加入</button></div></div>}
         {saveFailed && <div className="sheet-error" role="alert"><strong>沒有儲存成功，請再試一次。</strong></div>}

@@ -14,7 +14,7 @@ import { useListSync, type ListFeedback } from './useListSync';
 import type { SaveOutcome } from './useListSync';
 
 type Toast = { message: string; link?: ReactNode; duration?: number; pause?: boolean };
-type PendingDelete = { item: FoodItem; scope: ListScope; nextId: string | null; timer: ReturnType<typeof setTimeout>; startedAt: number; remaining: number };
+type PendingDelete = { item: FoodItem; scope: ListScope; nextId: string | null; timer?: ReturnType<typeof setTimeout>; startedAt: number; remaining: number };
 
 /** Both family lists, read once for the whole app so every page shares them. */
 export function useLists(scope: ListScope) {
@@ -186,14 +186,18 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
     clearTimeout(pending.timer);
     pending.startedAt = 0;
   }
-  function resumePendingDelete() {
-    const pending = pendingDelete.current;
-    if (!pending || pending.startedAt !== 0) return;
+  /** Sends the pending deletion when its remaining time runs out; a replaced or cleared deletion has already cleared this timer. */
+  function startPendingDeleteTimer(pending: PendingDelete) {
     pending.startedAt = Date.now();
     pending.timer = setTimeout(() => {
       setHiddenDeletes((hidden) => hidden.filter((id) => id !== pending.item.id));
-      if (pendingDelete.current?.item.id === pending.item.id) clearPendingDelete(true, true);
+      clearPendingDelete(true, true);
     }, pending.remaining);
+  }
+  function resumePendingDelete() {
+    const pending = pendingDelete.current;
+    if (!pending || pending.startedAt !== 0) return;
+    startPendingDeleteTimer(pending);
   }
   function syncToastInteraction() {
     const pause = toastHovered.current || toastFocused.current;
@@ -201,10 +205,10 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
     if (pause) pausePendingDelete(); else resumePendingDelete();
   }
   useEffect(() => {
-    const toastNode = toastElement.current;
-    if (toastNode === null) return;
+    // The toast region is always rendered, so it exists once effects run.
+    const toastNode = toastElement.current!;
     function reconcileFocus() {
-      if (toastFocused.current && !toastNode!.contains(document.activeElement)) {
+      if (toastFocused.current && !toastNode.contains(document.activeElement)) {
         toastFocused.current = false;
         syncToastInteraction();
       }
@@ -222,19 +226,9 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
     const rows = lists.inventory.current().filter((entry) => entry.status !== 'consumed');
     const index = rows.findIndex((entry) => entry.id === item.id);
     const nextId = rows[index + 1]?.id ?? rows[index - 1]?.id ?? null;
-    function scheduleDelete(remaining: number) {
-      const pending = pendingDelete.current;
-      if (!pending || pending.item.id !== item.id) return;
-      clearTimeout(pending.timer);
-      pending.remaining = remaining;
-      pending.startedAt = Date.now();
-      pending.timer = setTimeout(() => {
-        setHiddenDeletes((hidden) => hidden.filter((id) => id !== item.id));
-        if (pendingDelete.current?.item.id === item.id) clearPendingDelete(true, true);
-      }, remaining);
-    }
-    pendingDelete.current = { item, scope: lists.scope, nextId, timer: setTimeout(() => {}, 5000), startedAt: Date.now(), remaining: 5000 };
-    scheduleDelete(5000);
+    const pending: PendingDelete = { item, scope: lists.scope, nextId, startedAt: 0, remaining: 5000 };
+    pendingDelete.current = pending;
+    startPendingDeleteTimer(pending);
     lists.setToast({ message: `已刪除 ${item.name}`, duration: 5000, link: <button ref={undoDeleteButton} type="button" className="toast-action" onClick={() => {
       if (pendingDelete.current?.item.id === item.id) clearPendingDelete(false);
       setHiddenDeletes((hidden) => hidden.filter((id) => id !== item.id));
@@ -285,12 +279,11 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
     window.addEventListener('pagehide', abandon);
     return () => { window.removeEventListener('pagehide', abandon); clearPendingDelete(false); };
   }, []);
-  function closeSheetEntry(clearIfUntracked: () => void) {
-    if (!sheetEntry.current) return clearIfUntracked();
+  /** Leaves the open panel's history entry; the location effect below then closes the panel. */
+  function closeSheetEntry() {
     closing.current = true;
     navigate(-1);
   }
-  function closeSheet() { closeSheetEntry(() => setSheet(null)); }
 
   // The open panel owns one history entry, so the phone's back button closes the panel before leaving the page.
   useEffect(() => {
@@ -304,7 +297,8 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
       if (ask) {
         // Keep the back guard armed immediately; a second pop can arrive before the pushed entry renders.
         sheetEntry.current = 'pending';
-        navigate(sameAddress, { state: { sheet: sheet?.mode ?? 'use' } });
+        // Only a mounted FoodSheet can ask, so `sheet` is set here.
+        navigate(sameAddress, { state: { sheet: sheet!.mode } });
       }
       else { setSheet(null); setUseItem(null); }
     }
@@ -344,8 +338,8 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
     {fab && <button type="button" className="fab" aria-label="加入食材" hidden={sheet !== null}
       onClick={(event) => openAdd(event.currentTarget)}>{icons.plus}</button>}
     {sheet && <FoodSheet key={sheet.mode === 'edit' ? `edit:${sheet.item.id}` : 'add'} request={sheet} lists={lists} queue={queue}
-      moreOpen={moreOpen} guard={guard} close={closeSheet} />}
-    {useItem && <UseFoodSheet item={useItem.item} close={() => closeSheetEntry(() => setUseItem(null))} submit={(quantity) => useFood(useItem.item, quantity)} />}
+      moreOpen={moreOpen} guard={guard} close={closeSheetEntry} />}
+    {useItem && <UseFoodSheet item={useItem.item} close={closeSheetEntry} submit={(quantity) => useFood(useItem.item, quantity)} />}
     <aside className="sidebar">
       <p className="brand">鮮日子</p>
       <nav className="tabbar" aria-label="主要導覽">

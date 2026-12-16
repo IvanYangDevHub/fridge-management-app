@@ -19,7 +19,7 @@ export function UseFoodSheet({ item, close, submit }: { item: FoodItem; close: (
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     if (element.showModal) element.showModal(); else element.setAttribute('open', '');
-    (usePartial.current ?? element.querySelector<HTMLButtonElement>('[data-all]'))?.focus();
+    usePartial.current!.focus();
     return () => { if (element.open) element.close?.(); document.body.style.overflow = previousOverflow; };
   }, []);
   async function save(next?: number) {
