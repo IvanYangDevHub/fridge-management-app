@@ -220,6 +220,15 @@ test('partial use updates quantity, with zero treated as fully consumed', async 
   expect(await screen.findByText('鮮奶 已用完')).toBeInTheDocument();
 });
 
+test('partial use keeps a positive remaining quantity and reports it in the toast', async () => {
+  renderInventory();
+  fireEvent.click(await screen.findByRole('button', { name: '用掉 鮮奶' }));
+  fireEvent.click(screen.getByRole('button', { name: '用掉一部分' }));
+  expect(screen.getByLabelText('剩下多少？')).toHaveValue(1);
+  fireEvent.click(screen.getByRole('button', { name: '更新為 1 瓶' }));
+  expect(await screen.findByText('鮮奶 剩 1 瓶')).toBeInTheDocument();
+});
+
 test('using a different food flushes an already pending deletion', async () => {
   vi.useFakeTimers();
   const fetcher = renderInventory();
@@ -393,6 +402,7 @@ test('hovering the empty toast does not create toast state', async () => {
   const toast = screen.getByRole('status');
   expect(toast).toBeEmptyDOMElement();
   fireEvent.mouseEnter(toast);
+  fireEvent.mouseLeave(toast);
   expect(toast).toBeEmptyDOMElement();
   fireEvent(window, new Event('pagehide'));
 });
