@@ -6,6 +6,7 @@ import type { SaveOutcome } from './useListSync';
 
 export function UseFoodSheet({ item, close, submit }: { item: FoodItem; close: () => void; submit: (quantity?: number) => Promise<SaveOutcome> }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const useAll = useRef<HTMLButtonElement>(null);
   const usePartial = useRef<HTMLButtonElement>(null);
   const quantityField = useRef<HTMLInputElement>(null);
   const [partial, setPartial] = useState(false);
@@ -19,7 +20,7 @@ export function UseFoodSheet({ item, close, submit }: { item: FoodItem; close: (
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     if (element.showModal) element.showModal(); else element.setAttribute('open', '');
-    usePartial.current!.focus();
+    useAll.current!.focus();
     return () => { if (element.open) element.close?.(); document.body.style.overflow = previousOverflow; };
   }, []);
   async function save(next?: number) {
@@ -38,7 +39,7 @@ export function UseFoodSheet({ item, close, submit }: { item: FoodItem; close: (
         {saveFailed && <div className="sheet-error" role="alert">沒有儲存成功，請再試一次。</div>}
         <p>目前 {item.quantity} {item.unit} · {locationNames[item.location]}</p>
         {!partial ? <div className="use-options">
-          <button data-all aria-label="全部用完" type="button" className="use-option" disabled={saving} onClick={() => void save()}><span>{saving && <i className="spinner" aria-hidden="true" />}{icons.check}<strong>全部用完</strong></span><small>從庫存移到已用完，可以復原</small></button>
+          <button ref={useAll} aria-label="全部用完" type="button" className="use-option" disabled={saving} onClick={() => void save()}><span>{saving && <i className="spinner" aria-hidden="true" />}{icons.check}<strong>全部用完</strong></span><small>從庫存移到已用完，可以復原</small></button>
           <button ref={usePartial} aria-label="用掉一部分" type="button" className="use-option" onClick={() => { setPartial(true); requestAnimationFrame(() => quantityField.current?.focus()); }}><span>{icons.partial}<strong>用掉一部分</strong></span><small>更新剩下的數量</small></button>
         </div> : <>
           <div className="field-block"><label htmlFor="remaining-quantity">剩下多少？</label><div className="stepper-row">

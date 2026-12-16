@@ -10,6 +10,7 @@ let dialogShowModal: PropertyDescriptor | undefined;
 let dialogClose: PropertyDescriptor | undefined;
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   if (dialogShowModal) Object.defineProperty(HTMLDialogElement.prototype, 'showModal', dialogShowModal);
   else delete (HTMLDialogElement.prototype as Partial<HTMLDialogElement>).showModal;
   if (dialogClose) Object.defineProperty(HTMLDialogElement.prototype, 'close', dialogClose);
@@ -94,7 +95,7 @@ test('native modal methods are used and closing the mounted dialog restores over
   document.body.style.overflow = 'auto';
   const view = render(<UseFoodSheet item={food} submit={vi.fn()} close={vi.fn()} />);
   expect(showModal).toHaveBeenCalledOnce();
-  expect(screen.getByRole('button', { name: '用掉一部分' })).toHaveFocus();
+  expect(screen.getByRole('button', { name: '全部用完' })).toHaveFocus();
   view.unmount();
   expect(close).toHaveBeenCalledOnce();
   expect(document.body.style.overflow).toBe('auto');
@@ -121,4 +122,18 @@ test('cancel events close the use dialog', () => {
   render(<UseFoodSheet item={food} submit={vi.fn()} close={close} />);
   fireEvent(document.querySelector('dialog')!, new Event('cancel', { bubbles: true, cancelable: true }));
   expect(close).toHaveBeenCalledOnce();
+});
+
+test('the use panel opens on full use, moves to the quantity for partial use, and back returns to partial use', () => {
+  const frames: FrameRequestCallback[] = [];
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => frames.push(callback));
+  const nextFrame = () => frames.splice(0).forEach((callback) => callback(0));
+  render(<UseFoodSheet item={food} submit={vi.fn()} close={vi.fn()} />);
+  expect(screen.getByRole('button', { name: '全部用完' })).toHaveFocus();
+  fireEvent.click(screen.getByRole('button', { name: '用掉一部分' }));
+  nextFrame();
+  expect(screen.getByLabelText('剩下多少？')).toHaveFocus();
+  fireEvent.click(screen.getByRole('button', { name: '返回' }));
+  nextFrame();
+  expect(screen.getByRole('button', { name: '用掉一部分' })).toHaveFocus();
 });
