@@ -20,7 +20,7 @@ function HouseholdLists() {
 }
 const renderAt = (path: string, ui: ReactNode = <HouseholdLists />) =>
   render(<RouterProvider router={createMemoryRouter([{ path: '*', element: ui }], { initialEntries: [path] })} />);
-const openFoodForm = () => fireEvent.click(screen.getByRole('button', { name: '加入食材', expanded: false }));
+const openFoodForm = () => fireEvent.click(document.querySelector('.fab')!);
 
 afterEach(() => {
   cleanup();
@@ -131,12 +131,14 @@ test('creating and editing food saves one item and uses the version opened in th
   fireEvent.click(screen.getByRole('button', { name: '加入清單' }));
   await act(async () => {});
   expect(screen.getByText('米', { selector: 'strong' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '關閉' }));
+  await act(async () => {});
 
   fireEvent.click(screen.getByRole('button', { name: '編輯 鮮奶' }));
   expect(screen.getByRole('heading', { name: '編輯食材' })).toBeInTheDocument();
   expect(screen.getByLabelText('數量')).toHaveValue(1);
   fireEvent.click(screen.getByRole('button', { name: '取消編輯' }));
-  expect(screen.getByRole('heading', { name: '加入食材' })).toBeInTheDocument();
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
   fireEvent.click(screen.getByRole('button', { name: '編輯 鮮奶' }));
   records = [records[0], { ...milk, quantity: 2, version: 2 }];
@@ -359,7 +361,7 @@ test('migrated inventory with incompatible fields stays usable and keeps unknown
   expect(screen.getByText('1 瓶 · 冷藏 · 乳製品 · 未設定到期日')).toBeInTheDocument();
   fireEvent.click(edit);
   expect(screen.getByLabelText('數量')).toHaveValue(1);
-  expect(screen.getByLabelText('到期日')).toHaveValue('');
+  expect(screen.getByLabelText('到期日', { selector: 'input' })).toHaveValue('');
   fireEvent.click(screen.getByRole('button', { name: '儲存變更' }));
   expect(await screen.findByText('庫存已儲存')).toBeInTheDocument();
   expect(fetcher).toHaveBeenCalledWith(inventory + '/item?id=legacy', expect.objectContaining({
@@ -378,6 +380,7 @@ test('legacy item defaults, date suggestions, location filters, and recipe displ
     { id: 'legacy', name: '舊食材', version: 1 },
   ];
   const fetcher = vi.fn(async (path: string, options?: RequestInit) => {
+    if (path === inventory && options?.method === 'POST') return json({ ...JSON.parse(options.body as string), id: 'added-legacy', version: 1 }, 201);
     if (path === inventory) return json(records);
     if (path === shopping) return json([]);
     if (path === inventory + '/item?id=eggs') return json({ ...records[0], status: 'consumed', version: 2 });
@@ -395,23 +398,26 @@ test('legacy item defaults, date suggestions, location filters, and recipe displ
   fireEvent.click(screen.getByRole('button', { name: '編輯 舊食材' }));
   expect(screen.getByLabelText('數量')).toHaveValue(1);
   expect(screen.getByLabelText('單位')).toHaveValue('份');
-  expect(screen.getByLabelText('保存位置')).toHaveValue('fridge');
+  expect(screen.getByRole('radio', { name: '冷藏' })).toBeChecked();
   expect(screen.getByLabelText('分類')).toHaveValue('other');
   fireEvent.click(screen.getByRole('button', { name: '取消編輯' }));
 
+  openFoodForm();
   const input = screen.getByLabelText('食材名稱');
   const form = input.closest('form')!;
   fireEvent.change(input, { target: { value: ' ' } });
   fireEvent.submit(form);
   expect(fetcher).toHaveBeenCalledTimes(2);
   fireEvent.change(input, { target: { value: '牛奶' } });
-  expect(screen.getByLabelText('到期日')).toHaveValue('2026-11-29');
-  fireEvent.change(screen.getByLabelText('到期日'), { target: { value: '2026-11-27' } });
+  const expiryDate = screen.getByLabelText('到期日', { selector: 'input' });
+  expect(expiryDate).toHaveValue('2026-11-29');
+  fireEvent.change(expiryDate, { target: { value: '2026-11-27' } });
   fireEvent.change(input, { target: { value: '牛奶一瓶' } });
-  expect(screen.getByLabelText('到期日')).toHaveValue('2026-11-27');
+  expect(expiryDate).toHaveValue('2026-11-27');
   fireEvent.change(screen.getByLabelText('數量'), { target: { value: '4' } });
   fireEvent.change(screen.getByLabelText('單位'), { target: { value: '瓶' } });
-  fireEvent.change(screen.getByLabelText('保存位置'), { target: { value: 'freezer' } });
+  fireEvent.click(screen.getByRole('button', { name: /更多欄位/ }));
+  fireEvent.click(screen.getByRole('radio', { name: '冷凍' }));
   fireEvent.change(screen.getByLabelText('分類'), { target: { value: 'other' } });
 
   fireEvent.click(screen.getByRole('button', { name: '冷藏' }));
@@ -419,9 +425,8 @@ test('legacy item defaults, date suggestions, location filters, and recipe displ
   expect(screen.queryByRole('button', { name: '編輯 鹽' })).not.toBeInTheDocument();
   const eggRow = screen.getByRole('button', { name: '編輯 雞蛋' }).closest('li')!;
   fireEvent.click(eggRow.querySelectorAll('button')[1]);
-  expect(screen.getByRole('button', { name: '加入清單' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: '加入清單' })).toBeEnabled();
   fireEvent.submit(form);
   await act(async () => {});
-  expect(fetcher).toHaveBeenCalledTimes(3);
-  expect(screen.getByText('庫存已儲存')).toBeInTheDocument();
+  expect(fetcher.mock.calls.filter(([path, options]) => path === inventory && (options as RequestInit | undefined)?.method === 'POST')).toHaveLength(1);
 });

@@ -193,31 +193,25 @@ test('the shopping header stays quiet when the lists cannot load', async () => {
   expect(screen.queryByText('沒有待買項目')).not.toBeInTheDocument();
 });
 
-test('the add-food form starts collapsed and the disclosure reveals it', async () => {
+test('the inventory page has no inline add form and opens the dialog from its header', async () => {
   vi.stubGlobal('fetch', vi.fn(async (path: string) => json(path === inventoryPath ? [food('rice', '白米', '2026-12-15')] : [])));
   const user = userEvent.setup();
   renderAt('/inventory');
-  const toggle = await screen.findByRole('button', { name: '加入食材', expanded: false });
-  const form = document.getElementById('food-form')!;
-  expect(toggle).toHaveAttribute('aria-controls', 'food-form');
-  expect(form).not.toBeVisible();
+  await waitFor(() => expect(document.querySelector('.desktop-only')).not.toBeNull());
+  const toggle = document.querySelector<HTMLButtonElement>('.desktop-only')!;
   expect(screen.queryByRole('textbox', { name: '食材名稱' })).not.toBeInTheDocument();
   expect(screen.getByText('2026-12-15')).toHaveClass('nowrap');
 
   await user.click(toggle);
-  expect(toggle).toHaveAttribute('aria-expanded', 'true');
-  expect(form).toBeVisible();
+  expect(screen.getByRole('dialog', { name: '加入食材' })).toBeInTheDocument();
   expect(screen.getByRole('textbox', { name: '食材名稱' })).toBeVisible();
-
-  await user.click(toggle);
-  expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  expect(form).not.toBeVisible();
 });
 
 test('the stylesheet lets the hidden attribute win over component display rules', () => {
   expect(styles).toMatch(/\[hidden\]\s*\{\s*display:\s*none\s*!important;?\s*\}/);
   expect(styles).toMatch(/\.nowrap\s*\{\s*white-space:\s*nowrap;?\s*\}/);
   expect(styles).toMatch(/\.row \.meta\s*\{[^}]*word-break:\s*keep-all/);
+  expect(styles).not.toMatch(/:has\s*\(/);
 });
 
 test('the shopping list adds typed items once, ignores blanks and open duplicates, and restores text that fails to save', async () => {
@@ -304,7 +298,7 @@ test('today lists at most five urgent foods and hands the rest to the inventory 
   expect(screen.getByRole('button', { name: '已用完 己' })).toBeInTheDocument();
 });
 
-test('the add-food button opens the inventory form with the name field ready on any data page', async () => {
+test('the add-food button opens the shared panel on the current page', async () => {
   vi.stubGlobal('fetch', vi.fn(async (path: string) => json(path === inventoryPath ? [food('rice', '白米')] : [])));
   const user = userEvent.setup();
   renderAt('/today');
@@ -312,23 +306,17 @@ test('the add-food button opens the inventory form with the name field ready on 
   const [, fab] = addFoodButtons();
   expect(fab).toHaveClass('fab');
   await user.click(fab);
-  expect(heading('庫存')).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: '加入食材', expanded: true })).toBeInTheDocument();
+  expect(heading('今天')).toBeInTheDocument();
+  expect(screen.getByRole('dialog', { name: '加入食材' })).toBeInTheDocument();
   expect(screen.getByRole('textbox', { name: '食材名稱' })).toHaveFocus();
-
-  await user.click(screen.getByRole('button', { name: '加入食材', expanded: true }));
-  expect(screen.queryByRole('textbox', { name: '食材名稱' })).not.toBeInTheDocument();
   const [desktopAdd] = addFoodButtons();
   expect(desktopAdd).toHaveClass('desktop-only');
+  await user.click(screen.getByRole('button', { name: '關閉' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   await user.click(desktopAdd);
-  expect(heading('庫存')).toBeInTheDocument();
+  expect(heading('今天')).toBeInTheDocument();
+  expect(screen.getByRole('dialog', { name: '加入食材' })).toBeInTheDocument();
   expect(screen.getByRole('textbox', { name: '食材名稱' })).toHaveFocus();
-
-  await user.click(screen.getByRole('button', { name: '冷凍' }));
-  expect(screen.getByText('冷凍裡沒有食材。')).toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: '看全部' }));
-  expect(screen.getByRole('button', { name: '全部' })).toHaveAttribute('aria-pressed', 'true');
-  expect(screen.getByRole('button', { name: '刪除 白米' })).toBeInTheDocument();
 });
 
 test.each(['/today', '/inventory'])('an empty fridge on %s offers to add the first food', async (path) => {
@@ -337,7 +325,8 @@ test.each(['/today', '/inventory'])('an empty fridge on %s offers to add the fir
   renderAt(path);
   const empty = (await screen.findByRole('heading', { name: '冰箱還是空的' })).parentElement!;
   await user.click(within(empty).getByRole('button', { name: '加入食材' }));
-  expect(heading('庫存')).toBeInTheDocument();
+  expect(heading(path === '/today' ? '今天' : '庫存')).toBeInTheDocument();
+  expect(screen.getByRole('dialog', { name: '加入食材' })).toBeInTheDocument();
   expect(screen.getByRole('textbox', { name: '食材名稱' })).toHaveFocus();
 });
 

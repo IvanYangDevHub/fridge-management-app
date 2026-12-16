@@ -16,6 +16,8 @@ export const icons = {
   alert: svg(1.75, <><circle cx="12" cy="12" r="9" /><path d="M12 7.5v5.5M12 16.5v.01" /></>),
   down: svg(1.75, <path d="m6 9 6 6 6-6" />),
   check: svg(2, <path d="m5 12.5 4.5 4.5L19 7.5" />),
+  minus: svg(2, <path d="M5 12h14" />),
+  bulb: svg(1.75, <><path d="M9 18h6M10 21h4M8 14a6 6 0 1 1 8 0c-.8.7-1 1.5-1 2H9c0-.5-.2-1.3-1-2Z" /></>),
 };
 
 export function Banner({ className, title, text, detail, children }: {
@@ -71,7 +73,7 @@ export function PageHeader({ app, title, sub, children }: { app: ShellApp; title
 }
 
 export function AddFoodButton({ app }: { app: ShellApp }) {
-  return app.lists.ready && <button type="button" className="btn primary desktop-only" onClick={app.openAdd}>{icons.plus}加入食材</button>;
+  return app.lists.ready && <button type="button" className="btn primary desktop-only" onClick={(event) => app.openAdd(event.currentTarget)}>{icons.plus}加入食材</button>;
 }
 
 /** Shows list content only once both family lists are available. */

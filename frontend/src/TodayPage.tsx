@@ -15,7 +15,7 @@ export default function TodayPage({ app }: { app: ShellApp }) {
 
   async function addMissing() {
     const added = toBuy.map((name) => ({ id: crypto.randomUUID(), name, completed: false }));
-    if (await shopping.update([...shopping.entries, ...added])) {
+    if (await shopping.update([...shopping.entries, ...added]) === 'saved') {
       lists.setToast({ message: `已把 ${added.length} 項加入採買清單`, link: <Link to="/shopping">查看</Link> });
     }
   }
@@ -24,7 +24,7 @@ export default function TodayPage({ app }: { app: ShellApp }) {
     <PageHeader app={app} title="今天" sub={dateLabel()}><AddFoodButton app={app} /></PageHeader>
     <Gate app={app} rows={3}>{active.length === 0
       ? <Empty icon={icons.inventory} title="冰箱還是空的" text="按右下角的「＋」加入第一項食材，快到期的東西會出現在這裡。">
-        <button type="button" className="btn primary" onClick={app.openAdd}>{icons.plus}加入食材</button>
+          <button type="button" className="btn primary" onClick={(event) => app.openAdd(event.currentTarget)}>{icons.plus}加入食材</button>
       </Empty>
       : <>
         <div className="summary-line">
