@@ -47,7 +47,7 @@ test.each([
   render(<AuthApp />);
   expect(await screen.findByRole('heading', { name: '先連線家庭冰箱' })).toBeInTheDocument();
   expect(location.pathname + location.search + location.hash).toBe(landing);
-  expect(document.title).toBe('今天 · 鮮日子');
+  await waitFor(() => expect(document.title).toBe('今天 · 鮮日子'));
 
   await userEvent.click(screen.getByRole('link', { name: '前往家庭頁' }));
   expect(location.pathname).toBe('/household');
@@ -65,7 +65,7 @@ test('tabs change the address, mark the current page, move focus to its title an
   const user = userEvent.setup();
   render(<AuthApp />);
   expect(await screen.findByRole('button', { name: '用掉 鮮奶' })).toBeInTheDocument();
-  expect(document.title).toBe('今天 · 鮮日子');
+  await waitFor(() => expect(document.title).toBe('今天 · 鮮日子'));
   expect(heading('今天')).not.toHaveFocus();
   expect(link('今天')).toHaveAttribute('aria-current', 'page');
 
@@ -111,7 +111,7 @@ test('a shared shopping link opens the shopping list directly', async () => {
   expect(await screen.findByRole('checkbox', { name: '蒜頭' })).toBeInTheDocument();
   expect(heading('採買清單')).toBeInTheDocument();
   expect(screen.getByText('1 項待買')).toBeInTheDocument();
-  expect(document.title).toBe('採買清單 · 鮮日子');
+  await waitFor(() => expect(document.title).toBe('採買清單 · 鮮日子'));
   expect(location.pathname).toBe('/shopping');
 });
 
