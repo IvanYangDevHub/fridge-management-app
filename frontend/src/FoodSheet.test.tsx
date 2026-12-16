@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
 import { act, fireEvent, render, screen, cleanup, waitFor } from '@testing-library/react';
+import { StrictMode } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { FoodSheet } from './FoodSheet';
 import type { FoodItem } from './inventoryApi';
 import type { QueuedFood } from './addQueue';
 
 const item: FoodItem = { id: 'milk', name: '鮮奶', quantity: 2, unit: '瓶', location: 'fridge', category: 'dairy', expiresAt: null, createdAt: '2026-01-01', status: 'active', version: 1 };
-function setup(mode: 'add' | 'edit' = 'add', outcome: string = 'saved', failed: QueuedFood[] = [], current: FoodItem[] = [item], name?: string, editItem: FoodItem = item) {
+function setup(mode: 'add' | 'edit' = 'add', outcome: string = 'saved', failed: QueuedFood[] = [], current: FoodItem[] = [item], name?: string, editItem: FoodItem = item, strict = false) {
   const close = vi.fn();
   const update = vi.fn(async (change: (items: FoodItem[]) => FoodItem[]) => {
     if (typeof change === 'function') change([item]);
@@ -17,7 +18,8 @@ function setup(mode: 'add' | 'edit' = 'add', outcome: string = 'saved', failed: 
   const lists = { inventory: { update, current: () => current }, setToast: vi.fn() };
   const moreOpen = { current: false };
   const guard = { current: () => false };
-  render(<FoodSheet request={mode === 'edit' ? { mode, item: editItem, trigger: null } : { mode, name, location: 'fridge', trigger: null }} lists={lists as never} queue={queue as never} moreOpen={moreOpen} guard={guard} close={close} />);
+  const sheet = <FoodSheet request={mode === 'edit' ? { mode, item: editItem, trigger: null } : { mode, name, location: 'fridge', trigger: null }} lists={lists as never} queue={queue as never} moreOpen={moreOpen} guard={guard} close={close} />;
+  render(strict ? <StrictMode>{sheet}</StrictMode> : sheet);
   return { close, update, queue, lists, moreOpen, guard };
 }
 const submit = () => fireEvent.submit(document.querySelector('form')!);
@@ -296,4 +298,13 @@ test('comparison fallback handles a cleared expiry on both saved versions', asyn
   const table = await screen.findByRole('table');
   expect(table).toHaveTextContent('到期日');
   expect(table).toHaveTextContent('未設定');
+});
+
+test('under StrictMode, whose effects mount, clean up and mount again, saving an edit still finishes and closes the panel', async () => {
+  const { close, lists } = setup('edit', 'saved', [], [item], undefined, item, true);
+  fireEvent.click(screen.getByRole('button', { name: '增加數量' }));
+  submit();
+  await waitFor(() => expect(close).toHaveBeenCalled());
+  expect(lists.setToast).toHaveBeenCalledWith({ message: '庫存已儲存' });
+  expect(screen.getByRole('button', { name: '儲存變更' })).not.toBeDisabled();
 });

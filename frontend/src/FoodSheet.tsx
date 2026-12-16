@@ -119,6 +119,8 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
   const ids = useId();
 
   useEffect(() => {
+    // StrictMode mounts, cleans up and mounts again, so a remount must undo the cleanup.
+    mounted.current = true;
     nameField.current!.focus();
     return () => { mounted.current = false; };
   }, []);
