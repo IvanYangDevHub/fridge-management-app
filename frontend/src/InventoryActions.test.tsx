@@ -62,6 +62,16 @@ test('search offers a quick add for missing foods and Escape clears the query', 
   expect(search).toHaveValue('');
 });
 
+test('search result count appears after the debounce delay', async () => {
+  vi.useFakeTimers();
+  renderInventory();
+  await act(async () => {});
+  fireEvent.change(screen.getByRole('searchbox', { name: '搜尋食材' }), { target: { value: '米' } });
+  expect(document.querySelector('.search-count')).toHaveTextContent('');
+  await act(async () => vi.advanceTimersByTimeAsync(500));
+  expect(document.querySelector('.search-count')).toHaveTextContent('找到 1 項');
+});
+
 test('a whitespace q parameter keeps the search controls available when inventory is empty', async () => {
   vi.stubGlobal('fetch', vi.fn(async (path: string) => path === inventory ? json([]) : path === shopping ? json([]) : json(null)));
   function App() { return <Shell lists={useLists({ householdId: 'home', code: '' })} householdName="家" unset={null} household={null} />; }
@@ -124,6 +134,18 @@ test('today lets the user consume an urgent food directly from its row', async (
   await act(async () => {});
   expect(screen.getByText('鮮奶 已用完')).toBeInTheDocument();
   expect(fetcher.mock.calls.some(([, options]) => (options as RequestInit | undefined)?.method === 'PUT')).toBe(true);
+});
+
+test('a consumed food can be restored from the success toast', async () => {
+  const fetcher = renderInventory();
+  await act(async () => {});
+  fireEvent.click(await screen.findByRole('button', { name: '用掉 鮮奶' }));
+  fireEvent.click(screen.getByRole('button', { name: '全部用完' }));
+  await act(async () => {});
+  fireEvent.click(screen.getByRole('button', { name: '復原' }));
+  await act(async () => {});
+  expect(screen.getByText('已復原 鮮奶')).toBeInTheDocument();
+  expect(fetcher.mock.calls.filter(([, options]) => (options as RequestInit | undefined)?.method === 'PUT')).toHaveLength(2);
 });
 
 test('closing the use panel returns to the same inventory location', async () => {

@@ -21,7 +21,18 @@ function setup(mode: 'add' | 'edit' = 'add', outcome: string = 'saved', failed: 
   return { close, update, queue, lists, moreOpen, guard };
 }
 const submit = () => fireEvent.submit(document.querySelector('form')!);
-afterEach(cleanup);
+let dialogMethods: [PropertyDescriptor | undefined, PropertyDescriptor | undefined] | undefined;
+afterEach(() => {
+  cleanup();
+  if (dialogMethods) {
+    const [showModal, close] = dialogMethods;
+    if (showModal) Object.defineProperty(HTMLDialogElement.prototype, 'showModal', showModal);
+    else delete (HTMLDialogElement.prototype as Partial<HTMLDialogElement>).showModal;
+    if (close) Object.defineProperty(HTMLDialogElement.prototype, 'close', close);
+    else delete (HTMLDialogElement.prototype as Partial<HTMLDialogElement>).close;
+  }
+  dialogMethods = undefined;
+});
 
 test('add form validates name and quantity, suggests known foods, honors user choices, and queues valid entries', () => {
   const { queue, moreOpen } = setup();
@@ -180,4 +191,31 @@ test('an untouched failed entry returns directly to the form and recent pills co
   expect(screen.getByLabelText('食材名稱')).toHaveValue('食材7');
   expect(queue.remove).toHaveBeenCalledWith('k7');
   expect(screen.queryByText('目前輸入的內容會被取代')).not.toBeInTheDocument();
+});
+
+test('dialog uses native modal methods and restores body overflow on unmount', () => {
+  dialogMethods = [Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal'), Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'close')];
+  const showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  const close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: showModal });
+  Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value: close });
+  document.body.style.overflow = 'auto';
+  const rendered = render(<FoodSheet request={{ mode: 'add', location: 'fridge', trigger: null }} lists={{ inventory: { update: vi.fn(), current: () => [] }, setToast: vi.fn() } as never} queue={{ entries: [], add: vi.fn(), retry: vi.fn(), remove: vi.fn(), discardFailed: vi.fn(), forgetAdded: vi.fn() } as never} moreOpen={{ current: false }} guard={{ current: () => false }} close={vi.fn()} />);
+  expect(showModal).toHaveBeenCalledOnce();
+  expect(document.body.style.overflow).toBe('hidden');
+  rendered.unmount();
+  expect(close).toHaveBeenCalledOnce();
+  expect(document.body.style.overflow).toBe('auto');
+});
+
+test('readding a deleted edit reports failure and keeps the editor open for retry', async () => {
+  const { update, close } = setup('edit', 'conflict', [], []);
+  update.mockImplementation(async () => 'conflict');
+  fireEvent.change(screen.getByLabelText('食材名稱'), { target: { value: '保留牛奶' } });
+  submit();
+  expect(await screen.findByText('這筆已經被家人刪除')).toBeInTheDocument();
+  update.mockImplementationOnce(async () => 'failed');
+  fireEvent.click(screen.getByRole('button', { name: '用我的內容重新加入' }));
+  expect(await screen.findByText('沒有儲存成功，請再試一次。')).toBeInTheDocument();
+  expect(close).not.toHaveBeenCalled();
 });
