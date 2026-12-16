@@ -538,3 +538,26 @@ test('list sync skips concurrent non-waiting saves and reports pairing-code conf
   await act(async () => expect(await hook.result.current.update([milk])).toBe('conflict'));
   expect(report).toHaveBeenCalledWith(expect.objectContaining({ conflict: true }));
 });
+
+test('a waiting update is skipped when its household closes before the prior save ends', async () => {
+  let release!: () => void;
+  const read = async () => [milk];
+  const save = async (_scope: unknown, _previous: typeof milk[], next: typeof milk[]) => {
+    await new Promise<void>((resolve) => { release = resolve; });
+    return next;
+  };
+  let scope = { householdId: 'home', code: '' };
+  const hook = renderHook(() => useListSync(scope, read, save, 'saved', () => {}));
+  await act(async () => {});
+  let first!: Promise<string>;
+  let second!: Promise<string>;
+  act(() => {
+    first = hook.result.current.update([milk], { wait: true });
+    second = hook.result.current.update([milk], { wait: true });
+  });
+  scope = { householdId: 'other', code: '' };
+  hook.rerender();
+  await act(async () => { release(); await Promise.resolve(); });
+  expect(await first).toBe('skipped');
+  expect(await second).toBe('skipped');
+});

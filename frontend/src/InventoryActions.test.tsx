@@ -13,10 +13,11 @@ const foods = [
   { id: 'rice', name: '白米', quantity: 3, unit: '包', location: 'pantry', category: 'staple', expiresAt: null, status: 'active', version: 1, createdAt: '2026-12-02' },
 ];
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
-function renderInventory(path = '/inventory', initial = foods) {
+function renderInventory(path = '/inventory', initial = foods, conflictOnPut = false) {
   let records = [...initial];
   const fetcher = vi.fn(async (path: string, options?: RequestInit) => {
     if (path.startsWith(inventory) && options?.method === 'PUT') {
+      if (conflictOnPut) return json({}, 409);
       const body = JSON.parse(options.body as string);
       records = records.map((food) => food.id === body.id ? { ...body, version: Number(body.version ?? 1) + 1 } : food);
       return json(records.find((food) => food.id === body.id));
@@ -113,6 +114,28 @@ test('switching back to a household after flushing its delayed delete reloads it
   expect(records.get('home')?.some((food) => food.id === 'milk')).toBe(false);
 });
 
+test.each([[409, '被家人改過'], [500, '沒有刪除成功']])('switching household reports delayed delete response %i', async (status, message) => {
+  const fetcher = vi.fn(async (path: string) => {
+    if (path.includes('/inventory/item?')) return json({}, status);
+    if (path.endsWith('/inventory')) return json(foods);
+    if (path.endsWith('/shopping')) return json([]);
+    throw new Error(path);
+  });
+  vi.stubGlobal('fetch', fetcher);
+  function App() {
+    const [household, setHousehold] = useState('home');
+    return <><button onClick={() => setHousehold(household === 'home' ? 'other' : 'home')}>切換家庭</button>
+      <Shell lists={useLists({ householdId: household, code: '' })} householdName={household} unset={null} household={null} /></>;
+  }
+  render(<RouterProvider router={createMemoryRouter([{ path: '*', element: <App /> }], { initialEntries: ['/inventory'] })} />);
+  await screen.findByRole('button', { name: '更多操作：鮮奶' });
+  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }));
+  fireEvent.click(screen.getByRole('button', { name: '切換家庭' }));
+  expect((await screen.findByRole('alert')).textContent).toContain(message);
+  expect(fetcher.mock.calls.some(([path, options]) => path.includes('id=milk') && (options as RequestInit | undefined)?.method === 'DELETE')).toBe(true);
+});
+
 test('partial use updates quantity, with zero treated as fully consumed', async () => {
   renderInventory();
   fireEvent.click(await screen.findByRole('button', { name: '用掉 鮮奶' }));
@@ -133,6 +156,18 @@ test('today lets the user consume an urgent food directly from its row', async (
   fireEvent.click(screen.getByRole('button', { name: '全部用完' }));
   await act(async () => {});
   expect(screen.getByText('鮮奶 已用完')).toBeInTheDocument();
+  expect(fetcher.mock.calls.some(([, options]) => (options as RequestInit | undefined)?.method === 'PUT')).toBe(true);
+});
+
+test('today identifies a food changed by a family member after a failed use action', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-12-17T04:00:00Z'));
+  const fetcher = renderInventory('/today', [{ ...foods[0], expiresAt: '2026-12-17' }], true);
+  await act(async () => {});
+  fireEvent.click(screen.getByRole('button', { name: '用掉 鮮奶' }));
+  fireEvent.click(screen.getByRole('button', { name: '全部用完' }));
+  await act(async () => {});
+  expect(screen.getAllByRole('alert').some((alert) => alert.textContent?.includes('家人剛更新了這筆'))).toBe(true);
   expect(fetcher.mock.calls.some(([, options]) => (options as RequestInit | undefined)?.method === 'PUT')).toBe(true);
 });
 
@@ -195,6 +230,15 @@ test('the more menu supports ArrowUp, Home, End and closes on Tab', async () => 
   expect(remove).toHaveFocus();
   fireEvent.keyDown(remove, { key: 'Tab' });
   expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+});
+
+test('an empty location filter explains that other locations still have items', async () => {
+  renderInventory();
+  await screen.findByRole('searchbox', { name: '搜尋食材' });
+  fireEvent.click(screen.getByRole('button', { name: '冷凍' }));
+  expect(screen.getByText('冷凍裡沒有食材。')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '看全部' }));
+  expect(screen.getByText('鮮奶', { selector: 'strong' })).toBeInTheDocument();
 });
 
 test.each([[375, 667, 339, 630, 8, 41], [320, 700, 282, 640, 10, 64]])(
