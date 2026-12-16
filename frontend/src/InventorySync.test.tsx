@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, expect, test, vi } from 'vitest';
 import LegacyApp from './App';
 import { Shell, useLists } from './Shell';
 import { useListSync } from './useListSync';
+import { ListConflict } from './listRequest';
 
 const inventory = '/api/households/home/inventory';
 const shopping = '/api/households/home/shopping';
@@ -515,4 +516,25 @@ test('a queued inventory update and a waiting use action both apply to the lates
     expect(screen.getByText(/新食材/)).toHaveTextContent('"name":"新食材"');
     expect(screen.getByText(/新食材/)).toHaveTextContent('"status":"consumed"');
   });
+});
+
+test('list sync skips concurrent non-waiting saves and reports pairing-code conflicts', async () => {
+  let finish!: () => void;
+  const save = vi.fn((_scope: unknown, _previous: typeof milk[], next: typeof milk[]) => new Promise<typeof milk[]>((resolve) => { finish = () => resolve(next); }));
+  const read = async () => [milk];
+  const report = vi.fn();
+  const scope = { code: '123456' };
+  const hook = renderHook(() => useListSync(scope, read, save, '已存', report));
+  await act(async () => {});
+  let first!: string;
+  act(() => { void hook.result.current.update([milk]).then((value) => { first = value; }); });
+  await waitFor(() => expect(hook.result.current.pending).toBe(true));
+  await act(async () => expect(await hook.result.current.update([milk])).toBe('skipped'));
+  await act(async () => { finish(); await Promise.resolve(); });
+  expect(first).toBe('saved');
+  expect(save).toHaveBeenCalledTimes(1);
+
+  save.mockRejectedValueOnce(new ListConflict());
+  await act(async () => expect(await hook.result.current.update([milk])).toBe('conflict'));
+  expect(report).toHaveBeenCalledWith(expect.objectContaining({ conflict: true }));
 });
