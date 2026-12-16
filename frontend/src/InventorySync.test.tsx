@@ -170,6 +170,34 @@ test('creating and editing food saves one item and uses the version opened in th
   fireEvent.click(screen.getByRole('button', { name: '取消編輯' }));
 });
 
+test.each([[201, '已加入 牛奶'], [500, '「牛奶」沒有加入']])('a queued add finishing after its sheet closes reports status %i', async (status, message) => {
+  let releasePost!: () => void;
+  let postStarted!: () => void;
+  const started = new Promise<void>((resolve) => { postStarted = resolve; });
+  const delayed = new Promise<void>((resolve) => { releasePost = resolve; });
+  const fetcher = vi.fn(async (path: string, options?: RequestInit) => {
+    if (path === inventory && options?.method === 'POST') {
+      postStarted();
+      await delayed;
+      return status === 201 ? json({ ...JSON.parse(options.body as string), id: 'server-milk' }, 201) : json({}, status);
+    }
+    if (path === inventory) return json([]);
+    if (path === shopping) return json([]);
+    throw new Error(path);
+  });
+  vi.stubGlobal('fetch', fetcher);
+  renderAt('/inventory');
+  await act(async () => {});
+  openFoodForm();
+  fireEvent.change(screen.getByLabelText('食材名稱'), { target: { value: '牛奶' } });
+  fireEvent.click(screen.getByRole('button', { name: '加入清單' }));
+  await started;
+  fireEvent.click(screen.getByRole('button', { name: '關閉' }));
+  await act(async () => { releasePost(); await Promise.resolve(); });
+  expect(await screen.findByText(message)).toBeInTheDocument();
+  if (status === 500) expect(screen.getByRole('button', { name: '開啟' })).toBeInTheDocument();
+});
+
 function deferredResponse() {
   let resolve!: (value: Response) => void;
   let reject!: (reason: Error) => void;

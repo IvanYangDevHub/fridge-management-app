@@ -13,7 +13,7 @@ const foods = [
   { id: 'rice', name: '白米', quantity: 3, unit: '包', location: 'pantry', category: 'staple', expiresAt: null, status: 'active', version: 1, createdAt: '2026-12-02' },
 ];
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
-function renderInventory(path = '/inventory', initial = foods, conflictOnPut = false, conflictOnPutCalls: number[] = []) {
+function renderInventory(path = '/inventory', initial = foods, conflictOnPut = false, conflictOnPutCalls: number[] = [], deleteConflict: 'keep' | 'remove' | null = null) {
   let records = [...initial];
   let putCount = 0;
   const fetcher = vi.fn(async (path: string, options?: RequestInit) => {
@@ -25,6 +25,10 @@ function renderInventory(path = '/inventory', initial = foods, conflictOnPut = f
       return json(records.find((food) => food.id === body.id));
     }
     if (path.startsWith(inventory) && options?.method === 'DELETE') {
+      if (deleteConflict) {
+        if (deleteConflict === 'remove') records = [];
+        return json({}, 409);
+      }
       const id = new URL(path, 'http://local').searchParams.get('id');
       records = records.filter((food) => food.id !== id);
       return new Response(null, { status: 204 });
@@ -105,7 +109,7 @@ test('switching back to a household after flushing its delayed delete reloads it
   render(<RouterProvider router={createMemoryRouter([{ path: '*', element: <App /> }], { initialEntries: ['/inventory'] })} />);
   await screen.findByRole('button', { name: '更多操作：鮮奶' });
   fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
   fireEvent.click(screen.getByRole('button', { name: '切換家庭' }));
   await act(async () => {});
   expect(fetcher.mock.calls.some(([path, options]) => path.includes('/households/home/inventory/item?id=milk') && (options as RequestInit | undefined)?.method === 'DELETE')).toBe(true);
@@ -290,6 +294,18 @@ test('starting a second delayed deletion immediately sends the first one', async
   fireEvent.click(screen.getByRole('menuitem', { name: '刪除 白米' }));
   expect(fetcher.mock.calls.some(([path, options]) => path.includes('id=milk') && (options as RequestInit | undefined)?.method === 'DELETE')).toBe(true);
   expect(screen.getByRole('button', { name: '復原' })).toBeInTheDocument();
+});
+
+test('delayed deletion reports a conflict when the refreshed item still exists', async () => {
+  vi.useFakeTimers();
+  const fetcher = renderInventory('/inventory', foods, false, [], 'keep');
+  await act(async () => {});
+  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  await act(async () => {});
+  expect(document.body).toHaveTextContent('被家人改過');
+  expect(fetcher.mock.calls.some(([, options]) => (options as RequestInit | undefined)?.method === 'DELETE')).toBe(true);
 });
 
 test('hovering over the delete toast pauses its five second countdown', async () => {
