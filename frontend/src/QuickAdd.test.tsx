@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, expect, test, vi } from 'vitest';
 import { Shell, useLists } from './Shell';
+import styles from './styles.css?raw';
 
 const inventory = '/api/households/home/inventory';
 const shopping = '/api/households/home/shopping';
@@ -293,4 +294,41 @@ test('after the empty non-modal add panel switches to editing, back closes the e
   await waitFor(() => expect(screen.queryByRole('dialog', { name: '編輯食材' })).not.toBeInTheDocument());
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(router.state.location.state).toBeNull();
+});
+
+test('without showModal, a panel sits above the tab bar but below toasts, over a backdrop that closes it like the modal one', async () => {
+  household();
+  const sheet = document.createElement('style');
+  sheet.textContent = styles;
+  document.head.append(sheet);
+  try {
+    const user = userEvent.setup();
+    renderAt('/inventory');
+    await screen.findByText('白米', { selector: 'strong' });
+    // jsdom has no showModal, as in older browsers: the panel opens with the open attribute and no ::backdrop.
+    await user.click(fab());
+    const backdrop = document.querySelector<HTMLElement>('.sheet-backdrop')!;
+    expect(backdrop).toBeInTheDocument();
+    expect(backdrop.nextElementSibling).toBe(panel());
+    const z = (element: Element) => Number(getComputedStyle(element).zIndex);
+    expect(z(panel())).toBe(26);
+    expect(z(backdrop)).toBe(26);
+    expect(z(panel())).toBeGreaterThan(z(document.querySelector('.tabbar')!));
+    expect(z(panel())).toBeLessThan(z(document.querySelector('.toast')!));
+    expect(getComputedStyle(backdrop).backgroundColor).toBe('rgba(32, 52, 42, 0.4)');
+
+    // With unsent content, the backdrop asks first, like the modal backdrop.
+    await user.type(nameField(), '未送出的牛奶');
+    await user.click(backdrop);
+    expect(screen.getByText('剛剛輸入的「未送出的牛奶」還沒加入，要放棄嗎？')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '放棄並關閉' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(document.querySelector('.sheet-backdrop')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '用掉 白米' }));
+    expect(screen.getByRole('dialog', { name: '用掉 白米' })).toBeInTheDocument();
+    await user.click(document.querySelector<HTMLElement>('.sheet-backdrop')!);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(document.querySelector('.sheet-backdrop')).not.toBeInTheDocument();
+  } finally { sheet.remove(); }
 });

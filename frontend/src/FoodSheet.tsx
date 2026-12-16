@@ -5,7 +5,7 @@ import { categoryNames, localDate, locationNames, units } from './food';
 import type { FoodItem, Location } from './inventoryApi';
 import { suggestFor } from './shelfLifeRules';
 import type { Lists } from './Shell';
-import { icons } from './ui';
+import { icons, SheetBackdrop } from './ui';
 
 export type SheetRequest =
   | { mode: 'add'; name?: string; location: Location; trigger: HTMLElement | null }
@@ -67,18 +67,19 @@ const Spinner = () => <span className="spinner" aria-hidden="true" />;
 function Sheet({ title, className, onClose, children }: { title: string; className: string; onClose: () => void; children: ReactNode }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  const [modal, setModal] = useState(true);
   useLayoutEffect(() => {
     const element = dialog.current!;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     if (typeof element.showModal === 'function') element.showModal();
-    else element.setAttribute('open', '');
+    else { element.setAttribute('open', ''); setModal(false); }
     return () => {
       if (typeof element.close === 'function' && element.open) element.close();
       document.body.style.overflow = previousOverflow;
     };
   }, []);
-  return <dialog ref={dialog} className={`sheet ${className}`} aria-labelledby={titleId}
+  return <>{!modal && <SheetBackdrop onClose={onClose} />}<dialog ref={dialog} className={`sheet ${className}`} aria-labelledby={titleId}
     onCancel={(event) => { event.preventDefault(); onClose(); }}
     onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <div className="sheet-frame">
@@ -88,7 +89,7 @@ function Sheet({ title, className, onClose, children }: { title: string; classNa
       </div>
       {children}
     </div>
-  </dialog>;
+  </dialog></>;
 }
 
 /**

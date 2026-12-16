@@ -172,6 +172,10 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; a
 .use-sheet .sheet-body { padding-bottom: var(--s5); }
 .toast-action { min-height: 44px; padding: 0 var(--s3); border: 0; background: transparent; color: #cfe8d5; font-weight: 700; }
 .sheet::backdrop { background: #20342a66; }
+/* Without showModal the panel is not in the top layer: it must sit above the tab bar (20), the "+" (21) and the
+   more menu (25), but below toasts and conflict notices (30); .sheet-backdrop stands in for ::backdrop. */
+.sheet { z-index: 26; }
+.sheet-backdrop { position: fixed; z-index: 26; inset: 0; background: #20342a66; }
 .sheet-frame, .sheet-form { display: flex; flex-direction: column; min-height: 0; max-height: 92dvh; }
 .sheet-head { display: flex; align-items: center; justify-content: space-between; flex: none; min-height: 60px; padding: 0 var(--s4); border-bottom: 1px solid var(--border); }
 .sheet-head h2 { font-size: var(--fs-lg); }
@@ -218,6 +222,7 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; a
 @media (min-width: 960px) {
   .sheet { inset: 0 0 0 auto; width: 440px; height: 100dvh; max-height: none; border-radius: 0; box-shadow: -6px 0 24px #20342a33; }
   .sheet::backdrop { background: #20342a33; }
+  .sheet-backdrop { background: #20342a33; }
   .sheet-frame, .sheet-form { max-height: 100dvh; }
   @keyframes sheet-up { from { transform: translateX(100%); } }
 }

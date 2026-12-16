@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FoodItem } from './inventoryApi';
 import { locationNames } from './food';
-import { icons } from './ui';
+import { icons, SheetBackdrop } from './ui';
 import type { SaveOutcome } from './useListSync';
 
 export function UseFoodSheet({ item, close, submit }: { item: FoodItem; close: () => void; submit: (quantity?: number) => Promise<SaveOutcome> }) {
@@ -13,13 +13,14 @@ export function UseFoodSheet({ item, close, submit }: { item: FoodItem; close: (
   const [quantity, setQuantity] = useState(String(item.quantity > 1 ? item.quantity - 1 : Math.round(item.quantity / 2 * 100) / 100));
   const [saving, setSaving] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
+  const [modal, setModal] = useState(true);
   const remaining = quantity.trim() === '' ? NaN : Number(quantity);
   const valid = Number.isFinite(remaining) && remaining >= 0 && remaining < item.quantity;
   useEffect(() => {
     const element = dialog.current!;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    if (element.showModal) element.showModal(); else element.setAttribute('open', '');
+    if (element.showModal) element.showModal(); else { element.setAttribute('open', ''); setModal(false); }
     useAll.current!.focus();
     return () => { if (element.open) element.close?.(); document.body.style.overflow = previousOverflow; };
   }, []);
@@ -30,7 +31,7 @@ export function UseFoodSheet({ item, close, submit }: { item: FoodItem; close: (
     if (outcome === 'saved' || outcome === 'conflict') close();
     else { setSaving(false); setSaveFailed(true); }
   }
-  return <dialog ref={dialog} className="sheet use-sheet" aria-labelledby="use-title"
+  return <>{!modal && <SheetBackdrop onClose={close} />}<dialog ref={dialog} className="sheet use-sheet" aria-labelledby="use-title"
     onCancel={(event) => { event.preventDefault(); close(); }}
     onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
     <div className="sheet-frame">
@@ -56,5 +57,5 @@ export function UseFoodSheet({ item, close, submit }: { item: FoodItem; close: (
         <button type="button" className="btn primary" disabled={!valid || saving} onClick={() => void save(remaining === 0 ? undefined : remaining)}>{saving && <i className="spinner" aria-hidden="true" />}{remaining === 0 ? '全部用完' : `更新為 ${Number.isFinite(remaining) ? remaining : ''} ${item.unit}`}</button>
       </div>}</div>
     </div>
-  </dialog>;
+  </dialog></>;
 }

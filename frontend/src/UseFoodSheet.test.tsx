@@ -96,6 +96,8 @@ test('native modal methods are used and closing the mounted dialog restores over
   const view = render(<UseFoodSheet item={food} submit={vi.fn()} close={vi.fn()} />);
   expect(showModal).toHaveBeenCalledOnce();
   expect(screen.getByRole('button', { name: '全部用完' })).toHaveFocus();
+  // The native ::backdrop covers the page; the fallback backdrop is only for the non-modal panel.
+  expect(document.querySelector('.sheet-backdrop')).not.toBeInTheDocument();
   view.unmount();
   expect(close).toHaveBeenCalledOnce();
   expect(document.body.style.overflow).toBe('auto');

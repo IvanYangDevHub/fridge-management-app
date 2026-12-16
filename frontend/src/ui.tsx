@@ -25,6 +25,12 @@ export const icons = {
   bulb: svg(1.75, <><path d="M9 18h6M10 21h4M8 14a6 6 0 1 1 8 0c-.8.7-1 1.5-1 2H9c0-.5-.2-1.3-1-2Z" /></>),
 };
 
+/**
+ * Stands in for ::backdrop where <dialog> has no showModal and the panel opens with the open attribute:
+ * it dims and blocks the page, and a click on it closes the panel as a click on the native backdrop would.
+ */
+export const SheetBackdrop = ({ onClose }: { onClose: () => void }) => <div className="sheet-backdrop" aria-hidden="true" onClick={onClose} />;
+
 export function Banner({ className, title, text, detail, children }: {
   className: string; title: string; text: string; detail?: string; children: ReactNode;
 }) {

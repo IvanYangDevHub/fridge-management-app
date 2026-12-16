@@ -205,6 +205,7 @@ test('dialog uses native modal methods and restores body overflow on unmount', (
   const rendered = render(<FoodSheet request={{ mode: 'add', location: 'fridge', trigger: null }} lists={{ inventory: { update: vi.fn(), current: () => [] }, setToast: vi.fn() } as never} queue={{ entries: [], add: vi.fn(), retry: vi.fn(), remove: vi.fn(), discardFailed: vi.fn(), forgetAdded: vi.fn() } as never} moreOpen={{ current: false }} guard={{ current: () => false }} close={vi.fn()} />);
   expect(showModal).toHaveBeenCalledOnce();
   expect(document.body.style.overflow).toBe('hidden');
+  expect(document.querySelector('.sheet-backdrop')).not.toBeInTheDocument();
   rendered.unmount();
   expect(close).toHaveBeenCalledOnce();
   expect(document.body.style.overflow).toBe('auto');
