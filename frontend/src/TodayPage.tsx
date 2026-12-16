@@ -36,8 +36,8 @@ export default function TodayPage({ app }: { app: ShellApp }) {
             <div className="section-title"><h2 id="urgent-title">需要優先處理</h2><Link to="/inventory">看全部庫存</Link></div>
             <div className="card">{urgent.length ? <>
               <ul className="list">{urgent.slice(0, 5).map((item) => <FoodRow className={`row${app.conflictFoodId === item.id ? ' food-conflict' : ''}`} item={item} key={item.id}>
-                {app.conflictFoodId === item.id && <p className="food-conflict-message" role="alert">家人剛更新了這筆，請重新確認<button type="button" className="btn ghost" onClick={app.clearFoodConflict}>知道了</button></p>}
                 <button type="button" className="btn secondary" disabled={lists.inventory.pending} aria-label={`用掉 ${item.name}`} aria-haspopup="dialog" onClick={(event) => { app.clearFoodConflict(); app.openUse(item, event.currentTarget); }}>用掉</button>
+                {app.conflictFoodId === item.id && <p className="food-conflict-message" role="alert">家人剛更新了這筆，請重新確認<button type="button" className="btn ghost" onClick={app.clearFoodConflict}>知道了</button></p>}
               </FoodRow>)}</ul>
               {urgent.length > 5 && <Link className="more-link" to="/inventory">還有 {urgent.length - 5} 項，到庫存查看</Link>}
             </> : <p className="all-clear">{icons.check}今天沒有快到期的食材。</p>}</div>

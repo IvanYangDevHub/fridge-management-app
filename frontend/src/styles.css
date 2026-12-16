@@ -140,6 +140,9 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; a
 .filter .count { margin-left: 3px; font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
 .filter-empty { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); color: var(--text-muted); }
 .food-conflict { margin: 8px -8px; padding: var(--s3) !important; border: 1px solid var(--warn-text) !important; border-radius: var(--r-md); background: var(--warn-bg); }
+/* The message takes a line of its own; the row must wrap (also on desktop, where .row.stack does not). */
+.list > .row.food-conflict { flex-wrap: wrap; }
+.food-conflict .actions { margin-left: auto; }
 .food-conflict-message { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); flex: 0 0 100%; color: var(--warn-text); font-size: var(--fs-sm); font-weight: 700; }
 .edit-conflict { margin-bottom: var(--s3); padding: var(--s3); border: 1px solid var(--warn-text); border-radius: var(--r-md); background: var(--warn-bg); color: var(--warn-text); }
 .edit-conflict table { width: 100%; margin-top: var(--s2); border-collapse: collapse; font-size: var(--fs-sm); }
@@ -270,6 +273,7 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; a
   .today-grid { display: grid; grid-template-columns: 1.25fr 1fr; gap: var(--s5); align-items: start; }
   .row.stack { flex-wrap: nowrap; }
   .row.stack .actions { width: auto; }
+  .food-conflict-message { order: 1; }
   .form-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .conflict-notice { inset: var(--s5) var(--s5) auto auto; max-width: 420px; }
   .toast { inset: auto var(--s5) var(--s5) auto; width: 420px; }

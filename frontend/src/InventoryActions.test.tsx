@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
 import { afterEach, expect, test, vi } from 'vitest';
 import { Shell, useLists } from './Shell';
+import styles from './styles.css?raw';
 import type { FoodItem } from './inventoryApi';
 
 const inventory = '/api/households/home/inventory';
@@ -265,6 +266,27 @@ test('today identifies a food changed by a family member after a failed use acti
   await act(async () => {});
   expect(screen.getAllByRole('alert').some((alert) => alert.textContent?.includes('家人剛更新了這筆'))).toBe(true);
   expect(fetcher.mock.calls.some(([, options]) => (options as RequestInit | undefined)?.method === 'PUT')).toBe(true);
+});
+
+test.each(['/today', '/inventory'])('the conflict row on %s wraps its message onto its own line instead of squeezing the food', async (path) => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-12-17T04:00:00Z'));
+  const sheet = document.createElement('style');
+  sheet.textContent = styles;
+  document.head.append(sheet);
+  try {
+    renderInventory(path, [{ ...foods[0], expiresAt: '2026-12-17' }], true);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name: '用掉 鮮奶' }));
+    fireEvent.click(screen.getByRole('button', { name: '全部用完' }));
+    await act(async () => {});
+    const row = document.querySelector<HTMLElement>('.food-conflict')!;
+    // The message takes a whole line (flex-basis 100%), so a row that does not wrap squeezes the name and overflows the page.
+    expect(getComputedStyle(row.querySelector('.food-conflict-message')!).flexBasis).toBe('100%');
+    expect(getComputedStyle(row).flexWrap).toBe('wrap');
+    // Today's row has a single button: the message follows it, so the name and the button keep their usual first line.
+    if (path === '/today') expect(row.lastElementChild).toHaveClass('food-conflict-message');
+  } finally { sheet.remove(); }
 });
 
 test('a consumed food can be restored from the success toast', async () => {
