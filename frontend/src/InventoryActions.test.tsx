@@ -620,7 +620,7 @@ test('undo still restores a row whose delayed deletion was abandoned when the pa
   expect(fetcher.mock.calls.some(([, options]) => (options as RequestInit | undefined)?.method === 'DELETE')).toBe(false);
 });
 
-test('using up food that a family member removed while the use panel was open sends nothing', async () => {
+test.each([['全部用完', false], ['用掉一部分', true]])('%s on food a family member removed while the use panel was open says it was deleted and sends nothing', async (_label, partial) => {
   vi.useFakeTimers();
   const fetcher = renderInventory();
   await act(async () => {});
@@ -633,9 +633,17 @@ test('using up food that a family member removed while the use panel was open se
   await act(async () => vi.advanceTimersByTimeAsync(15_000));
   expect(screen.queryByText('鮮奶', { selector: 'strong' })).not.toBeInTheDocument();
   expect(screen.getByRole('dialog', { name: '用掉 鮮奶' })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '全部用完' }));
+  if (partial) {
+    fireEvent.click(screen.getByRole('button', { name: '用掉一部分' }));
+    fireEvent.click(screen.getByRole('button', { name: '更新為 1 瓶' }));
+  } else fireEvent.click(screen.getByRole('button', { name: '全部用完' }));
   await act(async () => {});
   expect(fetcher.mock.calls.some(([, options]) => ['PUT', 'DELETE', 'POST'].includes((options as RequestInit | undefined)?.method ?? ''))).toBe(false);
+  expect(screen.getByText('「鮮奶」已經被家人刪除了')).toBeInTheDocument();
+  expect(document.body).not.toHaveTextContent('已用完');
+  expect(document.body).not.toHaveTextContent('剩 1 瓶');
+  expect(screen.queryByRole('button', { name: '復原' })).not.toBeInTheDocument();
+  expect(screen.queryByText('家人剛更新了這筆，請重新確認')).not.toBeInTheDocument();
   expect(screen.queryByRole('dialog', { name: '用掉 鮮奶' })).not.toBeInTheDocument();
   expect(screen.getByText('白米', { selector: 'strong' })).toBeInTheDocument();
 });
