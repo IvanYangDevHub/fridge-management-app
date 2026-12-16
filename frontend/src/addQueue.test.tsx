@@ -34,6 +34,9 @@ test('retry without a key retries every failed entry and leaves active entries u
   const { result } = renderHook(() => useAddQueue(() => ({ update, current: () => [], reload: async () => {} }), settled));
   await act(async () => { result.current.add(food); result.current.add({ ...food, name: '麵包' }); });
   expect(result.current.entries.map(({ status }) => status)).toEqual(['failed', 'failed']);
+  await act(async () => result.current.retry('no-such-key'));
+  expect(result.current.entries.map(({ status }) => status)).toEqual(['failed', 'failed']);
+  expect(update).toHaveBeenCalledTimes(2);
   await act(async () => result.current.retry());
   expect(result.current.entries.map(({ status }) => status)).toEqual(['added', 'added']);
   expect(update).toHaveBeenCalledTimes(4);

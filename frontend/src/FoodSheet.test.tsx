@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { fireEvent, render, screen, cleanup, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, cleanup, waitFor } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { FoodSheet } from './FoodSheet';
 import type { FoodItem } from './inventoryApi';
@@ -233,4 +233,17 @@ test('multiple failed additions show a bulk retry action and an edit panel keeps
   fireEvent.click(screen.getByRole('button', { name: /更多欄位/ }));
   expect(screen.getByRole('button', { name: /更多欄位/ })).toHaveAttribute('aria-expanded', 'false');
   expect(moreOpen.current).toBe(false);
+});
+
+test('an edit finishing after the sheet unmounts does not update the closed panel', async () => {
+  let finish!: (outcome: string) => void;
+  const { update, close, lists } = setup('edit');
+  update.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+  fireEvent.change(screen.getByLabelText('食材名稱'), { target: { value: '改名牛奶' } });
+  submit();
+  await waitFor(() => expect(update).toHaveBeenCalledOnce());
+  cleanup();
+  await act(async () => finish('saved'));
+  expect(close).not.toHaveBeenCalled();
+  expect(lists.setToast).not.toHaveBeenCalled();
 });
