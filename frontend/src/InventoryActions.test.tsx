@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { useState } from 'react';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
 import { afterEach, expect, test, vi } from 'vitest';
 import { Shell, useLists } from './Shell';
@@ -47,6 +48,47 @@ test('search and location filters combine, and clearing search restores matching
   fireEvent.click(screen.getByRole('button', { name: '看全部位置' }));
   fireEvent.click(screen.getByRole('button', { name: '清除搜尋' }));
   expect(screen.getByText('鮮奶', { selector: 'strong' })).toBeInTheDocument();
+});
+
+test('a whitespace q parameter keeps the search controls available when inventory is empty', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => path === inventory ? json([]) : path === shopping ? json([]) : json(null)));
+  function App() { return <Shell lists={useLists({ householdId: 'home', code: '' })} householdName="家" unset={null} household={null} />; }
+  render(<RouterProvider router={createMemoryRouter([{ path: '*', element: <App /> }], { initialEntries: ['/inventory?q=%20'] })} />);
+  expect(await screen.findByRole('searchbox', { name: '搜尋食材' })).toHaveValue(' ');
+  expect(screen.getByRole('button', { name: '清除搜尋' })).toBeInTheDocument();
+});
+
+test('switching back to a household after flushing its delayed delete reloads its inventory', async () => {
+  const records = new Map([['home', [...foods]], ['other', [] as typeof foods]]);
+  const fetcher = vi.fn(async (path: string, options?: RequestInit) => {
+    const household = path.includes('/households/other/') ? 'other' : 'home';
+    if (path.includes('/inventory/item?') && options?.method === 'DELETE') {
+      const id = new URL(path, 'http://local').searchParams.get('id');
+      records.set(household, records.get(household)!.filter((food) => food.id !== id));
+      return new Response(null, { status: 204 });
+    }
+    if (path.endsWith('/inventory')) return json(records.get(household));
+    if (path.endsWith('/shopping')) return json([]);
+    throw new Error(path);
+  });
+  vi.stubGlobal('fetch', fetcher);
+  function App() {
+    const [household, setHousehold] = useState('home');
+    return <><button onClick={() => setHousehold(household === 'home' ? 'other' : 'home')}>切換家庭</button>
+      <Shell lists={useLists({ householdId: household, code: '' })} householdName={household} unset={null} household={null} /></>;
+  }
+  render(<RouterProvider router={createMemoryRouter([{ path: '*', element: <App /> }], { initialEntries: ['/inventory'] })} />);
+  await screen.findByRole('button', { name: '更多操作：鮮奶' });
+  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }));
+  fireEvent.click(screen.getByRole('button', { name: '切換家庭' }));
+  await act(async () => {});
+  expect(fetcher.mock.calls.some(([path, options]) => path.includes('/households/home/inventory/item?id=milk') && (options as RequestInit | undefined)?.method === 'DELETE')).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: '切換家庭' }));
+  await act(async () => {});
+  expect(await screen.findByText('白米', { selector: 'strong' })).toBeInTheDocument();
+  expect(screen.queryByText('鮮奶', { selector: 'strong' })).not.toBeInTheDocument();
+  expect(records.get('home')?.some((food) => food.id === 'milk')).toBe(false);
 });
 
 test('partial use updates quantity, with zero treated as fully consumed', async () => {
@@ -154,14 +196,29 @@ test('focusing the delete undo action pauses the delayed request until focus lea
 
 test('deletion sends DELETE after five seconds when the toast is not hovered or focused', async () => {
   vi.useFakeTimers();
-  vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 0);
+  const fetcher = renderInventory();
+  await act(async () => {});
+  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
+  await act(async () => vi.advanceTimersByTimeAsync(4999));
+  expect(fetcher.mock.calls.some(([path, options]) => path.includes('id=milk') && (options as RequestInit | undefined)?.method === 'DELETE')).toBe(false);
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(fetcher.mock.calls.some(([path, options]) => path.includes('id=milk') && (options as RequestInit | undefined)?.method === 'DELETE')).toBe(true);
+  expect(screen.queryByText('已刪除 鮮奶')).not.toBeInTheDocument();
+});
+
+test('a focused undo button removed from the toast cannot leave deletion paused forever', async () => {
+  vi.useFakeTimers();
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => { callback(0); return 0; });
   const fetcher = renderInventory();
   await act(async () => {});
   fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
   fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }));
-  await act(async () => vi.advanceTimersByTimeAsync(4999));
-  expect(fetcher.mock.calls.some(([path, options]) => path.includes('id=milk') && (options as RequestInit | undefined)?.method === 'DELETE')).toBe(false);
-  await act(async () => vi.advanceTimersByTimeAsync(1));
+  const undo = screen.getByRole('button', { name: '復原' });
+  undo.focus();
+  undo.remove(); // React removing a focused descendant does not emit blur in jsdom or browsers.
+  await act(async () => { await Promise.resolve(); });
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
   expect(fetcher.mock.calls.some(([path, options]) => path.includes('id=milk') && (options as RequestInit | undefined)?.method === 'DELETE')).toBe(true);
   expect(screen.queryByText('已刪除 鮮奶')).not.toBeInTheDocument();
 });

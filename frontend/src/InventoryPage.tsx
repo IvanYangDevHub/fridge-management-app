@@ -58,7 +58,7 @@ function Inventory({ app, active }: { app: ShellApp; active: FoodItem[] }) {
   const visible = searched.filter(matches(filter));
 
   return <>
-    {active.length === 0 && !needle
+    {active.length === 0 && !query
       ? <Empty icon={icons.inventory} title="冰箱還是空的" text="按右下角的「＋」加入第一項食材。">
         <button type="button" className="btn primary" onClick={(event) => app.openAdd(event.currentTarget)}>{icons.plus}加入食材</button>
       </Empty>
@@ -98,7 +98,7 @@ function Inventory({ app, active }: { app: ShellApp; active: FoodItem[] }) {
               else if (event.key === 'Tab') setMenu(null);
             }}>
               <button ref={menuItem} type="button" role="menuitem" aria-label={`編輯 ${item.name}`} onClick={() => { setMenu(null); app.clearFoodConflict(); app.openEdit(item, menuTrigger.current); }}>{icons.edit}編輯</button>
-              <button type="button" role="menuitem" aria-label={`刪除 ${item.name}`} onClick={() => { setMenu(null); app.clearFoodConflict(); app.deleteFood(item); }}>{icons.trash}刪除</button>
+              <button type="button" role="menuitem" aria-label={`刪除 ${item.name}`} onClick={(event) => { setMenu(null); app.clearFoodConflict(); app.deleteFood(item, event.detail === 0); }}>{icons.trash}刪除</button>
             </div>}
           </div>
         </FoodRow>)}</ul></div>

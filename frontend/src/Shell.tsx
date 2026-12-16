@@ -62,7 +62,7 @@ export type ShellApp = {
   /** The inventory page's location filter, which new food starts in. */
   inventoryFilter: RefObject<'all' | Location>;
   openUse: (item: FoodItem, trigger: HTMLElement | null) => void;
-  deleteFood: (item: FoodItem) => void;
+  deleteFood: (item: FoodItem, focusUndo?: boolean) => void;
   hiddenDeleteIds: string[];
   conflictFoodId: string | null;
   clearFoodConflict: () => void;
@@ -96,6 +96,7 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
   const pendingDelete = useRef<PendingDelete | null>(null);
   const toastHovered = useRef(false);
   const toastFocused = useRef(false);
+  const toastElement = useRef<HTMLDivElement>(null);
   const undoDeleteButton = useRef<HTMLButtonElement>(null);
   const householdScope = lists.scope.householdId || lists.scope.code;
   const householdRef = useRef(householdScope);
@@ -157,7 +158,13 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
         }).then((response) => {
           if (response.status === 409) throw new ListConflict();
           if (!response.ok) throw new ListRequestError(response.status, `伺服器錯誤 ${response.status}`);
+          setHiddenDeletes((hidden) => hidden.filter((id) => id !== pending.item.id));
+          const activeScope = listsNow.current.scope;
+          if (activeScope.householdId === pending.scope.householdId && activeScope.code === pending.scope.code) {
+            void listsNow.current.inventory.reload();
+          }
         }).catch((error: unknown) => {
+          setHiddenDeletes((hidden) => hidden.filter((id) => id !== pending.item.id));
           if (error instanceof ListConflict) listsNow.current.setConflict(`「${pending.item.name}」被家人改過，所以沒有刪除。`);
           else listsNow.current.setError('沒有刪除成功，請再試一次。');
         });
@@ -192,7 +199,23 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
     lists.setToast((toast) => toast ? { ...toast, pause } : toast);
     if (pause) pausePendingDelete(); else resumePendingDelete();
   }
-  function deleteFood(item: FoodItem) {
+  useEffect(() => {
+    const toastNode = toastElement.current;
+    if (toastNode === null) return;
+    function reconcileFocus() {
+      if (toastFocused.current && !toastNode!.contains(document.activeElement)) {
+        toastFocused.current = false;
+        syncToastInteraction();
+      }
+    }
+    const observer = new MutationObserver(() => {
+      // Removing a focused descendant does not reliably dispatch blur.
+      reconcileFocus();
+    });
+    observer.observe(toastNode, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [lists.toast?.message]);
+  function deleteFood(item: FoodItem, focusUndo = true) {
     if (pendingDelete.current) clearPendingDelete(true);
     setHiddenDeletes((hidden) => [...hidden, item.id]);
     const rows = lists.inventory.current().filter((entry) => entry.status !== 'consumed');
@@ -217,7 +240,7 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
       lists.setToast({ message: `已復原 ${item.name}` });
       focusFoodAction(item.id);
     }}>復原</button> });
-    requestAnimationFrame(() => undoDeleteButton.current?.focus());
+    if (focusUndo) requestAnimationFrame(() => undoDeleteButton.current?.focus());
   }
   async function useFood(item: FoodItem, quantity?: number): Promise<SaveOutcome> {
     if (pendingDelete.current) clearPendingDelete(true);
@@ -322,7 +345,7 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
       </nav>
       <p className="side-foot"><strong>{householdName}</strong>{email}</p>
     </aside>
-    <div className="toast" role="status" onMouseEnter={() => {
+    <div ref={toastElement} className="toast" role="status" onMouseEnter={() => {
       toastHovered.current = true;
       syncToastInteraction();
     }} onMouseLeave={() => {
