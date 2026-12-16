@@ -126,3 +126,45 @@ test('edit conflict can be resaved and unknown family location and category rema
   fireEvent.click(screen.getByRole('button', { name: '用我的修改再存一次' }));
   await waitFor(() => expect(close).toHaveBeenCalled());
 });
+
+test('add form handles blank names, invalid quantities, default location, and dialog close events', () => {
+  const { queue, close, moreOpen } = setup();
+  fireEvent.click(screen.getByRole('button', { name: /更多欄位/ }));
+  expect(screen.getByRole('radio', { name: '冷藏' })).toBeChecked();
+  fireEvent.change(screen.getByLabelText('數量'), { target: { value: '' } });
+  submit();
+  expect(screen.getByText('請輸入食材名稱')).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('食材名稱'), { target: { value: '蘋果' } });
+  fireEvent.change(screen.getByLabelText('數量'), { target: { value: '-2' } });
+  submit();
+  expect(screen.getByText('數量要大於 0')).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('數量'), { target: { value: '2' } });
+  expect(moreOpen.current).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: '關閉' }));
+  expect(screen.getByRole('alert')).toHaveTextContent('還沒加入');
+  fireEvent.click(screen.getByRole('button', { name: '放棄並關閉' }));
+  expect(close).toHaveBeenCalled();
+  expect(queue.add).not.toHaveBeenCalled();
+});
+
+test('successful edit persists normalized fields and closes', async () => {
+  const { update, close, lists } = setup('edit');
+  fireEvent.change(screen.getByLabelText('食材名稱'), { target: { value: '  牛奶  ' } });
+  fireEvent.change(screen.getByLabelText('數量'), { target: { value: '4' } });
+  submit();
+  await waitFor(() => expect(close).toHaveBeenCalled());
+  expect(update).toHaveBeenCalledWith(expect.any(Function), { wait: true, silent: true });
+  expect(lists.setToast).toHaveBeenCalledWith({ message: '庫存已儲存' });
+});
+
+test('custom date uses native picker when available and retry button can be clicked', () => {
+  const entry: QueuedFood = { key: 'retry', item: { ...item, name: '失敗項目' }, status: 'failed', retried: false };
+  const { queue } = setup('add', 'saved', [entry]);
+  const date = document.querySelector('input[type="date"]') as HTMLInputElement;
+  const picker = vi.fn();
+  Object.defineProperty(date, 'showPicker', { configurable: true, value: picker });
+  fireEvent.click(screen.getByRole('button', { name: '自訂' }));
+  expect(picker).toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: '再試一次' }));
+  expect(queue.retry).toHaveBeenCalled();
+});
