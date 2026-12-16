@@ -427,6 +427,19 @@ test('the more menu supports ArrowUp, Home, End and closes on Tab', async () => 
   expect(screen.queryByRole('menu')).not.toBeInTheDocument();
 });
 
+test('ArrowDown inside the more menu moves to the next item and wraps to the first', async () => {
+  renderInventory();
+  fireEvent.click(await screen.findByRole('button', { name: '更多操作：鮮奶' }));
+  const edit = screen.getByRole('menuitem', { name: '編輯 鮮奶' });
+  const remove = screen.getByRole('menuitem', { name: '刪除 鮮奶' });
+  edit.focus();
+  fireEvent.keyDown(edit, { key: 'ArrowDown' });
+  expect(remove).toHaveFocus();
+  fireEvent.keyDown(remove, { key: 'ArrowDown' });
+  expect(edit).toHaveFocus();
+  expect(screen.getByRole('menu')).toBeInTheDocument();
+});
+
 test('an empty location filter explains that other locations still have items', async () => {
   renderInventory();
   await screen.findByRole('searchbox', { name: '搜尋食材' });
