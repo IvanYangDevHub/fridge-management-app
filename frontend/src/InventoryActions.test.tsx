@@ -680,6 +680,7 @@ test('choosing edit while the non-modal add panel is open shows that food and sa
   fireEvent.click(screen.getByRole('button', { name: '增加數量' }));
   fireEvent.click(screen.getByRole('button', { name: '儲存變更' }));
   await screen.findByText('庫存已儲存');
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   const put = fetcher.mock.calls.find(([path, options]) => path.startsWith(inventory) && (options as RequestInit | undefined)?.method === 'PUT')!;
   expect(JSON.parse((put[1] as RequestInit).body as string)).toMatchObject({ id: 'milk', name: '鮮奶', quantity: 3, unit: '瓶', location: 'fridge', category: 'dairy', version: 1 });
 });

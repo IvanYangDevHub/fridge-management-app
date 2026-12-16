@@ -125,7 +125,8 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
     returnFocus.current = request.trigger;
     if (request.mode === 'add') queue.forgetAdded();
     setSheet(request);
-    navigate(sameAddress, { state: { sheet: request.mode } });
+    // A panel opened over another one (possible where <dialog> is not modal) takes over its history entry, so one back press closes it.
+    navigate(sameAddress, { replace: sheetEntry.current !== null, state: { sheet: request.mode } });
   }
   function openAdd(trigger: HTMLElement | null = null, name?: string) {
     const filter = inventoryFilter.current;
@@ -135,7 +136,7 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
   function openUse(item: FoodItem, trigger: HTMLElement | null) {
     useReturnFocus.current = trigger;
     setUseItem({ item, trigger });
-    navigate(sameAddress, { state: { sheet: 'use' } });
+    navigate(sameAddress, { replace: sheetEntry.current !== null, state: { sheet: 'use' } });
   }
   function focusFoodAction(id: string | null) {
     requestAnimationFrame(() => {
