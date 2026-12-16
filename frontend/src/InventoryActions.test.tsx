@@ -121,6 +121,44 @@ test('switching back to a household after flushing its delayed delete reloads it
   expect(records.get('home')?.some((food) => food.id === 'milk')).toBe(false);
 });
 
+test('a delete response arriving after switching back reloads the original household', async () => {
+  const records = new Map([['home', [...foods]], ['other', [] as typeof foods]]);
+  let releaseDelete!: () => void;
+  let startedDelete!: () => void;
+  const started = new Promise<void>((resolve) => { startedDelete = resolve; });
+  const delayed = new Promise<void>((resolve) => { releaseDelete = resolve; });
+  const fetcher = vi.fn(async (path: string, options?: RequestInit) => {
+    const target = path.includes('/households/other/') ? 'other' : 'home';
+    if (path.includes('/inventory/item?') && options?.method === 'DELETE') {
+      startedDelete();
+      await delayed;
+      const id = new URL(path, 'http://local').searchParams.get('id');
+      records.set(target, records.get(target)!.filter((food) => food.id !== id));
+      return new Response(null, { status: 204 });
+    }
+    if (path.endsWith('/inventory')) return json(records.get(target));
+    if (path.endsWith('/shopping')) return json([]);
+    throw new Error(path);
+  });
+  vi.stubGlobal('fetch', fetcher);
+  function App() {
+    const [scope, setScope] = useState('home');
+    return <><button onClick={() => setScope(scope === 'home' ? 'other' : 'home')}>切換家庭</button>
+      <Shell lists={useLists({ householdId: scope, code: '' })} householdName={scope} unset={null} household={null} /></>;
+  }
+  render(<RouterProvider router={createMemoryRouter([{ path: '*', element: <App /> }], { initialEntries: ['/inventory'] })} />);
+  await screen.findByRole('button', { name: '更多操作：鮮奶' });
+  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }));
+  fireEvent.click(screen.getByRole('button', { name: '切換家庭' }));
+  await started;
+  fireEvent.click(screen.getByRole('button', { name: '切換家庭' }));
+  await act(async () => { releaseDelete(); await Promise.resolve(); });
+  expect(await screen.findByRole('button', { name: '更多操作：白米' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '更多操作：鮮奶' })).not.toBeInTheDocument();
+  expect(fetcher.mock.calls.filter(([path]) => path.endsWith('/inventory'))).toHaveLength(4);
+});
+
 test.each([[409, '被家人改過'], [500, '沒有刪除成功']])('switching household reports delayed delete response %i', async (status, message) => {
   const fetcher = vi.fn(async (path: string) => {
     if (path.includes('/inventory/item?')) return json({}, status);
