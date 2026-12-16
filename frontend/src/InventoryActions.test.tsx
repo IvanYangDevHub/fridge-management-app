@@ -402,6 +402,8 @@ test('the more menu supports ArrowUp, Home, End and closes on Tab', async () => 
   fireEvent.click(trigger);
   const edit = screen.getByRole('menuitem', { name: '編輯 鮮奶' });
   const remove = screen.getByRole('menuitem', { name: '刪除 鮮奶' });
+  fireEvent.keyDown(edit, { key: 'Enter' });
+  expect(screen.getByRole('menu')).toBeInTheDocument();
   fireEvent.keyDown(edit, { key: 'End' });
   expect(remove).toHaveFocus();
   fireEvent.keyDown(remove, { key: 'Home' });
