@@ -160,10 +160,14 @@ test('a delete response arriving after switching back reloads the original house
   expect(fetcher.mock.calls.filter(([path]) => path.endsWith('/inventory'))).toHaveLength(4);
 });
 
-test('a changed pairing code deletes with the original code in its request header', async () => {
+test.each([true, false])('a changed pairing code deletes with the original code in its request header (version=%s)', async (withVersion) => {
+  const milk = { ...foods[0] };
+  if (!withVersion) delete (milk as { version?: number }).version;
+  const initial = [milk, foods[1]];
+  const deletePath = `/api/inventory/item?id=milk${withVersion ? '&version=1' : ''}`;
   const fetcher = vi.fn(async (path: string, options?: RequestInit) => {
-    if (path === '/api/inventory/item?id=milk&version=1' && options?.method === 'DELETE') return new Response(null, { status: 204 });
-    if (path === '/api/inventory') return json(foods);
+    if (path === deletePath && options?.method === 'DELETE') return new Response(null, { status: 204 });
+    if (path === '/api/inventory') return json(initial);
     if (path === '/api/shopping') return json([]);
     throw new Error(path);
   });
@@ -178,8 +182,8 @@ test('a changed pairing code deletes with the original code in its request heade
   fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
   fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }));
   fireEvent.click(screen.getByRole('button', { name: '切換配對碼' }));
-  await waitFor(() => expect(fetcher.mock.calls.some(([path, options]) => path === '/api/inventory/item?id=milk&version=1' && (options as RequestInit | undefined)?.method === 'DELETE')).toBe(true));
-  const deletion = fetcher.mock.calls.find(([path, options]) => path === '/api/inventory/item?id=milk&version=1' && (options as RequestInit | undefined)?.method === 'DELETE');
+  await waitFor(() => expect(fetcher.mock.calls.some(([path, options]) => path === deletePath && (options as RequestInit | undefined)?.method === 'DELETE')).toBe(true));
+  const deletion = fetcher.mock.calls.find(([path, options]) => path === deletePath && (options as RequestInit | undefined)?.method === 'DELETE');
   expect(new Headers(deletion?.[1]?.headers).get('x-household-code')).toBe('123456');
 });
 
@@ -304,6 +308,25 @@ test('closing the use panel returns to the same inventory location', async () =>
   fireEvent.click(screen.getByRole('button', { name: '取消' }));
   expect(await screen.findByRole('button', { name: '用掉 鮮奶' })).toBeInTheDocument();
   expect(screen.getByTestId('route')).toHaveTextContent('/inventory');
+});
+
+test('closing an edit after its trigger disconnects skips restoring focus to it', async () => {
+  renderInventory();
+  const trigger = await screen.findByRole('button', { name: '更多操作：鮮奶' });
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole('menuitem', { name: '編輯 鮮奶' }));
+  trigger.remove();
+  fireEvent.click(screen.getByRole('button', { name: '取消編輯' }));
+  expect(await screen.findByRole('button', { name: '更多操作：白米' })).toBeInTheDocument();
+});
+
+test('closing a use sheet after its trigger disconnects skips focus restoration', async () => {
+  renderInventory();
+  const trigger = await screen.findByRole('button', { name: '用掉 鮮奶' });
+  fireEvent.click(trigger);
+  trigger.remove();
+  fireEvent.click(screen.getByRole('button', { name: '取消' }));
+  expect(await screen.findByRole('button', { name: '用掉 白米' })).toBeInTheDocument();
 });
 
 test('deleting a row can be undone within five seconds without sending a request', async () => {
