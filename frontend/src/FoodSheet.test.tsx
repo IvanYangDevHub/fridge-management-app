@@ -221,7 +221,7 @@ test('readding a deleted edit reports failure and keeps the editor open for retr
 });
 
 test('multiple failed additions show a bulk retry action and an edit panel keeps its own expansion state', () => {
-  const failed = ['A', 'B'].map((name, index): QueuedFood => ({ key: name, item: { ...item, id: name, name }, status: 'failed', retried: false }));
+  const failed = ['A', 'B'].map((name): QueuedFood => ({ key: name, item: { ...item, id: name, name }, status: 'failed', retried: false }));
   const { queue } = setup('add', 'saved', failed);
   expect(screen.getByText('有 2 筆沒有加入')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: '全部再試一次' }));

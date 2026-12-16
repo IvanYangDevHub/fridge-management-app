@@ -5,15 +5,16 @@ import { useEffect, useState } from 'react';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
 import { afterEach, expect, test, vi } from 'vitest';
 import { Shell, useLists } from './Shell';
+import type { FoodItem } from './inventoryApi';
 
 const inventory = '/api/households/home/inventory';
 const shopping = '/api/households/home/shopping';
-const foods = [
+const foods: FoodItem[] = [
   { id: 'milk', name: '鮮奶', quantity: 2, unit: '瓶', location: 'fridge', category: 'dairy', expiresAt: null, status: 'active', version: 1, createdAt: '2026-12-01' },
   { id: 'rice', name: '白米', quantity: 3, unit: '包', location: 'pantry', category: 'staple', expiresAt: null, status: 'active', version: 1, createdAt: '2026-12-02' },
 ];
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
-function renderInventory(path = '/inventory', initial = foods, conflictOnPut = false, conflictOnPutCalls: number[] = [], deleteConflict: 'keep' | 'remove' | null = null, failOnPutCalls: number[] = [], failDelete = false) {
+function renderInventory(path = '/inventory', initial: FoodItem[] = foods, conflictOnPut = false, conflictOnPutCalls: number[] = [], deleteConflict: 'keep' | 'remove' | null = null, failOnPutCalls: number[] = [], failDelete = false) {
   let records = [...initial];
   let putCount = 0;
   const fetcher = vi.fn(async (path: string, options?: RequestInit) => {
@@ -188,7 +189,7 @@ test.each([true, false])('a changed pairing code deletes with the original code 
 });
 
 test.each([[409, '被家人改過'], [500, '沒有刪除成功']])('switching household reports delayed delete response %i', async (status, message) => {
-  const fetcher = vi.fn(async (path: string) => {
+  const fetcher = vi.fn(async (path: string, _options?: RequestInit) => {
     if (path.includes('/inventory/item?')) return json({}, status);
     if (path.endsWith('/inventory')) return json(foods);
     if (path.endsWith('/shopping')) return json([]);
