@@ -139,7 +139,11 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
     setConfirming(question);
     return question !== null;
   }
-  guard.current = holdOpen;
+  // Hand the back-button guard to the Shell only while this panel is mounted; a closed panel must not hold the next one open.
+  useLayoutEffect(() => {
+    guard.current = holdOpen;
+    return () => { guard.current = () => false; };
+  });
   function requestClose() {
     if (!holdOpen()) close();
   }

@@ -237,3 +237,22 @@ test('choosing custom expiry and clearing its date submits no expiry', async () 
   await waitFor(() => expect(posts(fetcher)).toHaveLength(1));
   expect(JSON.parse((posts(fetcher)[0][1] as RequestInit).body as string).expiresAt).toBeNull();
 });
+
+test('after discarding typed content, the back button still closes a use panel opened later', async () => {
+  household();
+  const user = userEvent.setup();
+  const router = renderAt('/inventory');
+  await screen.findByText('白米', { selector: 'strong' });
+  await user.click(fab());
+  await user.type(nameField(), '未送出的牛奶');
+  await user.click(screen.getByRole('button', { name: '關閉' }));
+  await user.click(screen.getByRole('button', { name: '放棄並關閉' }));
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '加入食材' })).not.toBeInTheDocument());
+
+  await user.click(screen.getByRole('button', { name: '用掉 白米' }));
+  expect(router.state.location.state).toEqual({ sheet: 'use' });
+  await router.navigate(-1);
+
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '用掉 白米' })).not.toBeInTheDocument());
+  expect(router.state.location.state).toBeNull();
+});
