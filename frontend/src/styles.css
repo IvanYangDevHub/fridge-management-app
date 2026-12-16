@@ -124,11 +124,12 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; a
 .inventory-search { display: flex; align-items: center; min-height: 48px; padding-left: var(--s3); border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--surface); }
 .inventory-search > svg { flex: none; width: 20px; height: 20px; margin-right: var(--s2); color: var(--text-muted); }
 .inventory-search input { flex: 1; min-width: 0; height: 46px; border: 0; outline: 0; background: transparent; }
+.inventory-search input[type='search']::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; display: none; }
 .inventory-search .icon-btn { width: 44px; height: 44px; }
 .search-count { min-height: 1.5em; margin: calc(-1 * var(--s2)) 0 var(--s2); color: var(--text-muted); font-size: var(--fs-sm); }
 .actions { position: relative; display: flex; align-items: center; gap: var(--s2); }
 .more-button { width: 44px; height: 44px; font-size: 24px; color: var(--text-muted); }
-.more-menu { position: absolute; z-index: 25; right: 0; top: 46px; display: grid; min-width: 180px; padding: 4px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); box-shadow: var(--shadow-float); }
+.more-menu { position: fixed; z-index: 25; display: grid; min-width: 180px; padding: 4px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); box-shadow: var(--shadow-float); }
 .more-menu button { display: flex; align-items: center; gap: var(--s2); min-height: 44px; padding: 0 var(--s3); border: 0; border-radius: var(--r-sm); background: transparent; text-align: left; }
 .more-menu button svg { width: 18px; height: 18px; }
 .more-menu button:last-child { color: var(--danger-text); }

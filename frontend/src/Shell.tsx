@@ -94,6 +94,8 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
   const [hiddenDeletes, setHiddenDeletes] = useState<string[]>([]);
   const [conflictFoodId, setConflictFoodId] = useState<string | null>(null);
   const pendingDelete = useRef<PendingDelete | null>(null);
+  const toastHovered = useRef(false);
+  const toastFocused = useRef(false);
   const undoDeleteButton = useRef<HTMLButtonElement>(null);
   const householdScope = lists.scope.householdId || lists.scope.code;
   const householdRef = useRef(householdScope);
@@ -169,6 +171,27 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
       });
     }
   }
+  function pausePendingDelete() {
+    const pending = pendingDelete.current;
+    if (!pending || pending.startedAt === 0) return;
+    pending.remaining = Math.max(0, pending.remaining - (Date.now() - pending.startedAt));
+    clearTimeout(pending.timer);
+    pending.startedAt = 0;
+  }
+  function resumePendingDelete() {
+    const pending = pendingDelete.current;
+    if (!pending || pending.startedAt !== 0) return;
+    pending.startedAt = Date.now();
+    pending.timer = setTimeout(() => {
+      setHiddenDeletes((hidden) => hidden.filter((id) => id !== pending.item.id));
+      if (pendingDelete.current?.item.id === pending.item.id) clearPendingDelete(true, true);
+    }, pending.remaining);
+  }
+  function syncToastInteraction() {
+    const pause = toastHovered.current || toastFocused.current;
+    lists.setToast((toast) => toast ? { ...toast, pause } : toast);
+    if (pause) pausePendingDelete(); else resumePendingDelete();
+  }
   function deleteFood(item: FoodItem) {
     if (pendingDelete.current) clearPendingDelete(true);
     setHiddenDeletes((hidden) => [...hidden, item.id]);
@@ -229,11 +252,12 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
     window.addEventListener('pagehide', abandon);
     return () => { window.removeEventListener('pagehide', abandon); clearPendingDelete(false); };
   }, []);
-  function closeSheet() {
-    if (!sheetEntry.current) return setSheet(null);
+  function closeSheetEntry(clearIfUntracked: () => void) {
+    if (!sheetEntry.current) return clearIfUntracked();
     closing.current = true;
     navigate(-1);
   }
+  function closeSheet() { closeSheetEntry(() => setSheet(null)); }
 
   // The open panel owns one history entry, so the phone's back button closes the panel before leaving the page.
   useEffect(() => {
@@ -288,7 +312,7 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
       onClick={(event) => openAdd(event.currentTarget)}>{icons.plus}</button>}
     {sheet && <FoodSheet request={sheet} lists={lists} queue={queue}
       moreOpen={moreOpen} guard={guard} close={closeSheet} />}
-    {useItem && <UseFoodSheet item={useItem.item} close={() => { setUseItem(null); navigate(-1); }} submit={(quantity) => useFood(useItem.item, quantity)} />}
+    {useItem && <UseFoodSheet item={useItem.item} close={() => closeSheetEntry(() => setUseItem(null))} submit={(quantity) => useFood(useItem.item, quantity)} />}
     <aside className="sidebar">
       <p className="brand">鮮日子</p>
       <nav className="tabbar" aria-label="主要導覽">
@@ -299,25 +323,18 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
       <p className="side-foot"><strong>{householdName}</strong>{email}</p>
     </aside>
     <div className="toast" role="status" onMouseEnter={() => {
-      lists.setToast((toast) => toast ? { ...toast, pause: true } : toast);
-      if (pendingDelete.current) {
-        const pending = pendingDelete.current;
-        pending.remaining = Math.max(0, pending.remaining - (Date.now() - pending.startedAt));
-        clearTimeout(pending.timer);
-      }
+      toastHovered.current = true;
+      syncToastInteraction();
     }} onMouseLeave={() => {
-      lists.setToast((toast) => toast ? { ...toast, pause: false } : toast);
-      if (pendingDelete.current) {
-        const pending = pendingDelete.current;
-        pending.startedAt = Date.now();
-        pending.timer = setTimeout(() => { setHiddenDeletes((hidden) => hidden.filter((id) => id !== pending.item.id)); clearPendingDelete(true); }, pending.remaining);
-      }
+      toastHovered.current = false;
+      syncToastInteraction();
     }} onFocus={() => {
-      lists.setToast((toast) => toast ? { ...toast, pause: true } : toast);
-      if (pendingDelete.current) { const pending = pendingDelete.current; pending.remaining = Math.max(0, pending.remaining - (Date.now() - pending.startedAt)); clearTimeout(pending.timer); }
-    }} onBlur={() => {
-      lists.setToast((toast) => toast ? { ...toast, pause: false } : toast);
-      if (pendingDelete.current) { const pending = pendingDelete.current; pending.startedAt = Date.now(); pending.timer = setTimeout(() => { setHiddenDeletes((hidden) => hidden.filter((id) => id !== pending.item.id)); clearPendingDelete(true); }, pending.remaining); }
+      toastFocused.current = true;
+      syncToastInteraction();
+    }} onBlur={(event) => {
+      if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+      toastFocused.current = false;
+      syncToastInteraction();
     }}>{lists.toast && <><span>{lists.toast.message}</span>{lists.toast.link}</>}</div>
     {lists.conflict !== null && <Banner className="banner conflict-notice" title={conflictFoodId ? '家人剛更新了這筆，請重新確認' : '儲存衝突'} text={lists.conflict}>
       <button type="button" className="btn danger" aria-label="關閉儲存衝突提示" onClick={() => { lists.setConflict(null); setConflictFoodId(null); }}>關閉</button>

@@ -28,11 +28,14 @@ function Inventory({ app, active }: { app: ShellApp; active: FoodItem[] }) {
   const [menu, setMenu] = useState<string | null>(null);
   const [menuPosition, setMenuPosition] = useState<CSSProperties>({});
   const menuTrigger = useRef<HTMLButtonElement>(null);
+  const menuElement = useRef<HTMLDivElement>(null);
   const menuItem = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (!menu || !menuTrigger.current) return;
+    if (!menu || !menuTrigger.current || !menuElement.current) return;
     const rect = menuTrigger.current.getBoundingClientRect();
-    const right = Math.max(8, window.innerWidth - rect.right);
+    const menuWidth = menuElement.current.getBoundingClientRect().width || 180;
+    const maxRight = Math.max(8, window.innerWidth - menuWidth - 8);
+    const right = Math.min(maxRight, Math.max(8, window.innerWidth - rect.right));
     setMenuPosition(window.innerHeight - rect.bottom < 120
       ? { right, bottom: window.innerHeight - rect.top + 4 }
       : { right, top: rect.bottom + 4 });
@@ -84,7 +87,7 @@ function Inventory({ app, active }: { app: ShellApp; active: FoodItem[] }) {
               onKeyDown={(event) => { if (event.key === 'ArrowDown') { event.preventDefault(); setMenu(item.id); } }}>
               {icons.more}
             </button>
-            {menu === item.id && <div className="more-menu" role="menu" style={menuPosition} onKeyDown={(event) => {
+            {menu === item.id && <div ref={menuElement} className="more-menu" role="menu" style={menuPosition} onKeyDown={(event) => {
               const controls = [...(event.currentTarget.querySelectorAll('[role=menuitem]') as NodeListOf<HTMLButtonElement>)];
               const index = controls.indexOf(document.activeElement as HTMLButtonElement);
               if (event.key === 'Escape') { event.preventDefault(); setMenu(null); menuTrigger.current?.focus(); }

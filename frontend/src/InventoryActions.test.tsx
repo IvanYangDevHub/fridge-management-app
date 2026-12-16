@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { createMemoryRouter, RouterProvider } from 'react-router';
+import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
 import { afterEach, expect, test, vi } from 'vitest';
 import { Shell, useLists } from './Shell';
 
@@ -30,11 +30,11 @@ function renderInventory() {
     throw new Error(path);
   });
   vi.stubGlobal('fetch', fetcher);
-  function App() { return <Shell lists={useLists({ householdId: 'home', code: '' })} householdName="家" unset={null} household={null} />; }
+  function App() { const location = useLocation(); return <><Shell lists={useLists({ householdId: 'home', code: '' })} householdName="家" unset={null} household={null} /><span data-testid="route">{location.pathname}</span></>; }
   render(<RouterProvider router={createMemoryRouter([{ path: '*', element: <App /> }], { initialEntries: ['/inventory'] })} />);
   return fetcher;
 }
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 test('search and location filters combine, and clearing search restores matching rows', async () => {
   renderInventory();
@@ -57,6 +57,15 @@ test('partial use updates quantity, with zero treated as fully consumed', async 
   fireEvent.change(screen.getByLabelText('剩下多少？'), { target: { value: '0' } });
   fireEvent.click(screen.getByRole('button', { name: '全部用完' }));
   expect(await screen.findByText('鮮奶 已用完')).toBeInTheDocument();
+});
+
+test('closing the use panel returns to the same inventory location', async () => {
+  renderInventory();
+  fireEvent.click(await screen.findByRole('button', { name: '用掉 鮮奶' }));
+  expect(screen.getByRole('dialog', { name: '用掉 鮮奶' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '取消' }));
+  expect(await screen.findByRole('button', { name: '用掉 鮮奶' })).toBeInTheDocument();
+  expect(screen.getByTestId('route')).toHaveTextContent('/inventory');
 });
 
 test('deleting a row can be undone within five seconds without sending a request', async () => {
@@ -83,6 +92,23 @@ test('the more menu opens with ArrowDown and Escape restores focus to its trigge
   expect(trigger).toHaveFocus();
 });
 
+test.each([[375, 667, 339, 630, 8, 41], [320, 700, 282, 640, 10, 64]])(
+  'the more menu uses viewport coordinates and stays inside %ix%i', async (width, height, x, y, expectedRight, expectedBottom) => {
+  vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(width);
+  vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(height);
+  renderInventory();
+  const trigger = await screen.findByRole('button', { name: '更多操作：鮮奶' });
+  vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue({
+    x, y, top: y, right: x + 28, bottom: y + 28, left: x, width: 28, height: 28,
+    toJSON: () => ({}),
+  });
+  fireEvent.click(trigger);
+  const menu = screen.getByRole('menu');
+  expect(menu.style.top).toBe('');
+  expect(menu.style.right).toBe(`${expectedRight}px`);
+  expect(menu.style.bottom).toBe(`${expectedBottom}px`);
+});
+
 test('starting a second delayed deletion immediately sends the first one', async () => {
   vi.useFakeTimers();
   const fetcher = renderInventory();
@@ -97,6 +123,7 @@ test('starting a second delayed deletion immediately sends the first one', async
 
 test('hovering over the delete toast pauses its five second countdown', async () => {
   vi.useFakeTimers();
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 0);
   const fetcher = renderInventory();
   await act(async () => {});
   fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
@@ -123,4 +150,37 @@ test('focusing the delete undo action pauses the delayed request until focus lea
   undo.blur();
   await act(async () => vi.advanceTimersByTimeAsync(5000));
   expect(fetcher.mock.calls.some(([, options]) => (options as RequestInit | undefined)?.method === 'DELETE')).toBe(true);
+});
+
+test('deletion sends DELETE after five seconds when the toast is not hovered or focused', async () => {
+  vi.useFakeTimers();
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 0);
+  const fetcher = renderInventory();
+  await act(async () => {});
+  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }));
+  await act(async () => vi.advanceTimersByTimeAsync(4999));
+  expect(fetcher.mock.calls.some(([path, options]) => path.includes('id=milk') && (options as RequestInit | undefined)?.method === 'DELETE')).toBe(false);
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(fetcher.mock.calls.some(([path, options]) => path.includes('id=milk') && (options as RequestInit | undefined)?.method === 'DELETE')).toBe(true);
+  expect(screen.queryByText('已刪除 鮮奶')).not.toBeInTheDocument();
+});
+
+test('leaving the delete toast hover does not resume its timer while focus remains inside', async () => {
+  vi.useFakeTimers();
+  const fetcher = renderInventory();
+  await act(async () => {});
+  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }));
+  const toast = screen.getByText('已刪除 鮮奶').parentElement!;
+  const undo = screen.getByRole('button', { name: '復原' });
+  await act(async () => vi.advanceTimersByTimeAsync(16));
+  fireEvent.mouseEnter(toast);
+  undo.focus();
+  fireEvent.mouseLeave(toast);
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expect(fetcher.mock.calls.some(([path, options]) => path.includes('id=milk') && (options as RequestInit | undefined)?.method === 'DELETE')).toBe(false);
+  undo.blur();
+  await act(async () => vi.advanceTimersByTimeAsync(4984));
+  expect(fetcher.mock.calls.some(([path, options]) => path.includes('id=milk') && (options as RequestInit | undefined)?.method === 'DELETE')).toBe(true);
 });

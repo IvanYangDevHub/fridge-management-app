@@ -215,6 +215,11 @@ test('the stylesheet lets the hidden attribute win over component display rules'
   expect(styles).not.toMatch(/:has\s*\(/);
 });
 
+test('the inventory search hides the browser-provided search clear control', () => {
+  expect(styles).toMatch(/input\[type=['"]search['"]\]::?-webkit-search-cancel-button/);
+  expect(styles).toMatch(/\.more-menu\s*\{[^}]*position:\s*fixed/);
+});
+
 test('the shopping list adds typed items once, ignores blanks and open duplicates, and restores text that fails to save', async () => {
   let posts = 0;
   const fetcher = vi.fn(async (path: string, options?: RequestInit) => {
