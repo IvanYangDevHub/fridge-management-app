@@ -7,7 +7,7 @@ import type { FoodItem } from './inventoryApi';
 import type { QueuedFood } from './addQueue';
 
 const item: FoodItem = { id: 'milk', name: '鮮奶', quantity: 2, unit: '瓶', location: 'fridge', category: 'dairy', expiresAt: null, createdAt: '2026-01-01', status: 'active', version: 1 };
-function setup(mode: 'add' | 'edit' = 'add', outcome: string = 'saved', failed: QueuedFood[] = [], current: FoodItem[] = [item]) {
+function setup(mode: 'add' | 'edit' = 'add', outcome: string = 'saved', failed: QueuedFood[] = [], current: FoodItem[] = [item], name?: string) {
   const close = vi.fn();
   const update = vi.fn(async (change: (items: FoodItem[]) => FoodItem[]) => {
     if (typeof change === 'function') change([item]);
@@ -17,7 +17,7 @@ function setup(mode: 'add' | 'edit' = 'add', outcome: string = 'saved', failed: 
   const lists = { inventory: { update, current: () => current }, setToast: vi.fn() };
   const moreOpen = { current: false };
   const guard = { current: () => false };
-  render(<FoodSheet request={mode === 'edit' ? { mode, item, trigger: null } : { mode, location: 'fridge', trigger: null }} lists={lists as never} queue={queue as never} moreOpen={moreOpen} guard={guard} close={close} />);
+  render(<FoodSheet request={mode === 'edit' ? { mode, item, trigger: null } : { mode, name, location: 'fridge', trigger: null }} lists={lists as never} queue={queue as never} moreOpen={moreOpen} guard={guard} close={close} />);
   return { close, update, queue, lists, moreOpen, guard };
 }
 const submit = () => fireEvent.submit(document.querySelector('form')!);
@@ -246,4 +246,13 @@ test('an edit finishing after the sheet unmounts does not update the closed pane
   await act(async () => finish('saved'));
   expect(close).not.toHaveBeenCalled();
   expect(lists.setToast).not.toHaveBeenCalled();
+});
+
+test('quick add starts with its supplied search name and an empty sheet handles native cancel', () => {
+  setup('add', 'saved', [], [item], '搜尋帶入名稱');
+  expect(screen.getByLabelText('食材名稱')).toHaveValue('搜尋帶入名稱');
+  cleanup();
+  const { close } = setup();
+  fireEvent(document.querySelector('dialog')!, new Event('cancel', { bubbles: true, cancelable: true }));
+  expect(close).toHaveBeenCalledOnce();
 });
