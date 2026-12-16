@@ -44,7 +44,12 @@ export async function saveInventory(scope: ListScope, previous: FoodItem[], next
     return next;
   }
 
-  const edited = next.find((item) => !previous.includes(item));
+  // A list update is identified by stable IDs and values, not by object identity.
+  // Callers may preserve an item's reference while rebuilding the surrounding list.
+  const edited = next.find((item) => {
+    const old = previous.find((entry) => entry.id === item.id);
+    return old !== undefined && JSON.stringify(old) !== JSON.stringify(item);
+  }) ?? next.find((item) => !previous.some((entry) => entry.id === item.id));
   if (edited) {
     const saved = edited.version === undefined
       ? await listRequest<FoodItem>(scope, 'inventory', 'POST', edited, signal)
@@ -52,7 +57,8 @@ export async function saveInventory(scope: ListScope, previous: FoodItem[], next
     return next.map((item) => item === edited ? saved : item);
   }
 
-  const deleted = previous.find((item) => !next.includes(item))!;
+  const deleted = previous.find((item) => !next.some((entry) => entry.id === item.id));
+  if (!deleted) return next;
   await listRequest<void>(scope, 'inventory', 'DELETE', undefined, signal, { id: deleted.id, version: deleted.version });
   return next;
 }

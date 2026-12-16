@@ -454,3 +454,31 @@ test('legacy item defaults, date suggestions, location filters, and recipe displ
   expect(screen.getByRole('heading', { name: '編輯食材' })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: '取消編輯' }));
 });
+
+test.each([
+  ['family mode', { householdId: 'home', code: '' }, inventory + '/item?id=food%2F1%25%3F'],
+  ['legacy pairing-code mode', { code: '123456' }, '/api/inventory'],
+] as const)('editing an existing item sends an update in %s', async (_mode, scope, expectedPath) => {
+  const fetcher = vi.fn(async (path: string, options?: RequestInit) => {
+    if (path === inventory || path === '/api/inventory') return json([milk]);
+    if (path === shopping || path === '/api/shopping') return json([]);
+    if (options?.method === 'PUT') return json(path === '/api/inventory'
+      ? [{ ...milk, quantity: 4, version: 2 }]
+      : { ...milk, quantity: 4, version: 2 });
+    throw new Error(`${path} ${options?.method}`);
+  });
+  vi.stubGlobal('fetch', fetcher);
+  function App() { return <Shell lists={useLists(scope)} householdName="家" unset={null} household={null} />; }
+  render(<RouterProvider router={createMemoryRouter([{ path: '*', element: <App /> }], { initialEntries: ['/inventory'] })} />);
+  await screen.findByRole('button', { name: '用掉 鮮奶' });
+  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '編輯 鮮奶' }));
+  fireEvent.change(screen.getByLabelText('數量'), { target: { value: '4' } });
+  fireEvent.click(screen.getByRole('button', { name: '儲存變更' }));
+  expect(await screen.findByText('庫存已儲存')).toBeInTheDocument();
+  const update = fetcher.mock.calls.find(([path, options]) => path === expectedPath && options?.method === 'PUT');
+  expect(update).toBeDefined();
+  expect(update?.[1]?.body).toContain('"quantity":4');
+  if ('householdId' in scope) expect(update?.[1]?.body).toContain('"version":1');
+  else expect(JSON.parse(update?.[1]?.body as string)).toHaveLength(1);
+});

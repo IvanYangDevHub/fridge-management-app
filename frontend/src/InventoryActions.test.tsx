@@ -109,3 +109,18 @@ test('hovering over the delete toast pauses its five second countdown', async ()
   await act(async () => vi.advanceTimersByTimeAsync(5000));
   expect(fetcher.mock.calls.some(([, options]) => (options as RequestInit | undefined)?.method === 'DELETE')).toBe(true);
 });
+
+test('focusing the delete undo action pauses the delayed request until focus leaves', async () => {
+  vi.useFakeTimers();
+  const fetcher = renderInventory();
+  await act(async () => {});
+  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }));
+  const undo = screen.getByRole('button', { name: '復原' });
+  undo.focus();
+  await act(async () => vi.advanceTimersByTimeAsync(6000));
+  expect(fetcher.mock.calls.some(([, options]) => (options as RequestInit | undefined)?.method === 'DELETE')).toBe(false);
+  undo.blur();
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expect(fetcher.mock.calls.some(([, options]) => (options as RequestInit | undefined)?.method === 'DELETE')).toBe(true);
+});
