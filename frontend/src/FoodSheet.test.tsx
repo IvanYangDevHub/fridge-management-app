@@ -219,3 +219,18 @@ test('readding a deleted edit reports failure and keeps the editor open for retr
   expect(await screen.findByText('沒有儲存成功，請再試一次。')).toBeInTheDocument();
   expect(close).not.toHaveBeenCalled();
 });
+
+test('multiple failed additions show a bulk retry action and an edit panel keeps its own expansion state', () => {
+  const failed = ['A', 'B'].map((name, index): QueuedFood => ({ key: name, item: { ...item, id: name, name }, status: 'failed', retried: false }));
+  const { queue } = setup('add', 'saved', failed);
+  expect(screen.getByText('有 2 筆沒有加入')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '全部再試一次' }));
+  expect(queue.retry).toHaveBeenCalledOnce();
+  cleanup();
+
+  const { moreOpen } = setup('edit');
+  expect(screen.getByRole('button', { name: /更多欄位/ })).toHaveAttribute('aria-expanded', 'true');
+  fireEvent.click(screen.getByRole('button', { name: /更多欄位/ }));
+  expect(screen.getByRole('button', { name: /更多欄位/ })).toHaveAttribute('aria-expanded', 'false');
+  expect(moreOpen.current).toBe(false);
+});

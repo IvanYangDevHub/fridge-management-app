@@ -7,11 +7,15 @@ import type { FoodItem } from './inventoryApi';
 
 const food: FoodItem = { id: 'x', name: '白米', quantity: 3, unit: '包', location: 'pantry', category: 'staple', expiresAt: null, createdAt: '', status: 'active' };
 let dialogShowModal: PropertyDescriptor | undefined;
+let dialogClose: PropertyDescriptor | undefined;
 afterEach(() => {
   cleanup();
   if (dialogShowModal) Object.defineProperty(HTMLDialogElement.prototype, 'showModal', dialogShowModal);
   else delete (HTMLDialogElement.prototype as Partial<HTMLDialogElement>).showModal;
+  if (dialogClose) Object.defineProperty(HTMLDialogElement.prototype, 'close', dialogClose);
+  else delete (HTMLDialogElement.prototype as Partial<HTMLDialogElement>).close;
   dialogShowModal = undefined;
+  dialogClose = undefined;
 });
 test('partial use validates remaining amount, can return to full use, retries failures and closes on save', async () => {
   const submit = vi.fn().mockResolvedValueOnce('failed').mockResolvedValueOnce('saved');
@@ -65,4 +69,20 @@ test('an absent showModal falls back to the open attribute and cancel closes', (
   expect(screen.getByRole('dialog')).toHaveAttribute('open');
   fireEvent.click(screen.getByRole('button', { name: '取消' }));
   expect(close).toHaveBeenCalled();
+});
+
+test('native modal methods are used and closing the mounted dialog restores overflow', () => {
+  dialogShowModal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
+  dialogClose = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'close');
+  const showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  const close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: showModal });
+  Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value: close });
+  document.body.style.overflow = 'auto';
+  const view = render(<UseFoodSheet item={food} submit={vi.fn()} close={vi.fn()} />);
+  expect(showModal).toHaveBeenCalledOnce();
+  expect(screen.getByRole('button', { name: '用掉一部分' })).toHaveFocus();
+  view.unmount();
+  expect(close).toHaveBeenCalledOnce();
+  expect(document.body.style.overflow).toBe('auto');
 });
