@@ -220,6 +220,57 @@ test('the inventory search hides the browser-provided search clear control', () 
   expect(styles).toMatch(/\.more-menu\s*\{[^}]*position:\s*fixed/);
 });
 
+test('inventory search supports Escape, clear, missing results, location empty states, and restoring all locations', async () => {
+  sessionStorage.setItem('fresh-days-household-code', 'family');
+  history.replaceState(null, '', '/inventory');
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    if (path === '/api/auth/config') return json({ mode: 'phase-one' });
+    return json(path === '/api/inventory' ? [{ ...food('pantry-rice', '白米'), location: 'pantry' }, { ...food('freezer-fish', '魚', '2099-01-01'), location: 'freezer' }] : []);
+  }));
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  const search = await screen.findByRole('searchbox', { name: '搜尋食材' });
+  await user.click(screen.getByRole('button', { name: '常溫' }));
+  expect(screen.getByText('白米', { selector: 'strong' })).toBeInTheDocument();
+  await user.type(search, '魚');
+  expect(screen.getByText(/常溫裡找不到/)).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: '看全部位置' }));
+  expect(screen.getByText('魚', { selector: 'strong' })).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: '清除搜尋' }));
+  expect(search).toHaveValue('');
+  await user.type(search, '完全沒有');
+  expect(screen.getByRole('heading', { name: '找不到「完全沒有」' })).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: '加入「完全沒有」' }));
+  expect(screen.getByRole('dialog', { name: '加入食材' })).toBeInTheDocument();
+  expect(screen.getByLabelText('食材名稱')).toHaveValue('完全沒有');
+});
+
+test('inventory search Escape clears the URL query and keyboard menu keys wrap focus', async () => {
+  sessionStorage.setItem('fresh-days-household-code', 'family');
+  history.replaceState(null, '', '/inventory?q=白');
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    if (path === '/api/auth/config') return json({ mode: 'phase-one' });
+    return json(path === '/api/inventory' ? [food('rice', '白米')] : []);
+  }));
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  const search = await screen.findByRole('searchbox', { name: '搜尋食材' });
+  expect(search).toHaveValue('白');
+  fireEvent.keyDown(search, { key: 'Escape' });
+  expect(search).toHaveValue('');
+  const trigger = await screen.findByRole('button', { name: '更多操作：白米' });
+  await user.click(trigger);
+  const edit = screen.getByRole('menuitem', { name: '編輯 白米' });
+  fireEvent.keyDown(edit, { key: 'ArrowUp' });
+  expect(screen.getByRole('menuitem', { name: '刪除 白米' })).toHaveFocus();
+  fireEvent.keyDown(screen.getByRole('menuitem', { name: '刪除 白米' }), { key: 'End' });
+  expect(screen.getByRole('menuitem', { name: '刪除 白米' })).toHaveFocus();
+  fireEvent.keyDown(screen.getByRole('menuitem', { name: '刪除 白米' }), { key: 'Home' });
+  expect(edit).toHaveFocus();
+  fireEvent.keyDown(edit, { key: 'Tab' });
+  expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+});
+
 test('the shopping list adds typed items once, ignores blanks and open duplicates, and restores text that fails to save', async () => {
   let posts = 0;
   const fetcher = vi.fn(async (path: string, options?: RequestInit) => {

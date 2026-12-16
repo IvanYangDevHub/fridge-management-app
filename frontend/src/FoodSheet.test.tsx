@@ -1,0 +1,102 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest';
+import { fireEvent, render, screen, cleanup, waitFor } from '@testing-library/react';
+import { afterEach, expect, test, vi } from 'vitest';
+import { FoodSheet } from './FoodSheet';
+import type { FoodItem } from './inventoryApi';
+import type { QueuedFood } from './addQueue';
+
+const item: FoodItem = { id: 'milk', name: '鮮奶', quantity: 2, unit: '瓶', location: 'fridge', category: 'dairy', expiresAt: null, createdAt: '2026-01-01', status: 'active', version: 1 };
+function setup(mode: 'add' | 'edit' = 'add', outcome: string = 'saved', failed: QueuedFood[] = [], current: FoodItem[] = [item]) {
+  const close = vi.fn();
+  const update = vi.fn(async (change: (items: FoodItem[]) => FoodItem[]) => {
+    if (typeof change === 'function') change([item]);
+    return outcome;
+  });
+  const queue = { entries: failed, add: vi.fn(), retry: vi.fn(), remove: vi.fn(), discardFailed: vi.fn(), forgetAdded: vi.fn() };
+  const lists = { inventory: { update, current: () => current }, setToast: vi.fn() };
+  const moreOpen = { current: false };
+  const guard = { current: () => false };
+  render(<FoodSheet request={mode === 'edit' ? { mode, item, trigger: null } : { mode, location: 'fridge', trigger: null }} lists={lists as never} queue={queue as never} moreOpen={moreOpen} guard={guard} close={close} />);
+  return { close, update, queue, lists, moreOpen, guard };
+}
+const submit = () => fireEvent.submit(document.querySelector('form')!);
+afterEach(cleanup);
+
+test('add form validates name and quantity, suggests known foods, honors user choices, and queues valid entries', () => {
+  const { queue, moreOpen } = setup();
+  submit();
+  expect(screen.getByText('請輸入食材名稱')).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('食材名稱'), { target: { value: '鮮奶' } });
+  expect(screen.getByText(/已依「鮮奶」帶入建議/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /更多欄位/ }));
+  expect(moreOpen.current).toBe(true);
+  fireEvent.click(screen.getByLabelText('冷凍')); // user location overrides suggestion
+  fireEvent.change(screen.getByLabelText('分類'), { target: { value: 'other' } });
+  fireEvent.change(screen.getByLabelText('數量'), { target: { value: '0' } });
+  submit();
+  expect(screen.getByText('數量要大於 0')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '增加數量' }));
+  fireEvent.click(screen.getByRole('button', { name: '1 週' }));
+  fireEvent.change(screen.getByLabelText('食材名稱'), { target: { value: '  鮮奶  ' } });
+  submit();
+  expect(queue.add).toHaveBeenCalledWith(expect.objectContaining({ name: '鮮奶', quantity: 1, location: 'freezer', category: 'other', expiresAt: expect.any(String) }));
+  expect(screen.getByLabelText('食材名稱')).toHaveValue('');
+});
+
+test('failed queued entries can be retried, put back, replaced, kept, or discarded on close', () => {
+  const entry: QueuedFood = { key: 'k', item: { ...item, name: '壞掉的牛奶' }, status: 'failed', retried: false };
+  const { queue, close, guard } = setup('add', 'saved', [entry]);
+  fireEvent.click(screen.getByRole('button', { name: '再試一次' }));
+  expect(queue.retry).toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText('食材名稱'), { target: { value: '新內容' } });
+  fireEvent.click(screen.getByRole('button', { name: '放回表單修改' }));
+  expect(screen.getByText('目前輸入的內容會被取代')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '取消' }));
+  expect(screen.getByLabelText('食材名稱')).toHaveValue('新內容');
+  fireEvent.click(screen.getByRole('button', { name: '放回表單修改' }));
+  fireEvent.click(screen.getByRole('button', { name: '取代' }));
+  expect(queue.remove).toHaveBeenCalledWith('k');
+  fireEvent.change(screen.getByLabelText('食材名稱'), { target: { value: '未存內容' } });
+  expect(guard.current()).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: '關閉' }));
+  fireEvent.click(screen.getByRole('button', { name: '留下' }));
+  expect(screen.getByLabelText('食材名稱')).toHaveFocus();
+  fireEvent.click(screen.getByRole('button', { name: '關閉' }));
+  fireEvent.click(screen.getByRole('button', { name: '放棄並關閉' }));
+  expect(queue.discardFailed).toHaveBeenCalled();
+  expect(close).toHaveBeenCalled();
+});
+
+test('editing saves changes, reports a failure, and resolves a family conflict by accepting its version', async () => {
+  const latest = { ...item, quantity: 3, version: 2 };
+  const { update, close, lists } = setup('edit', 'failed', [], [latest]);
+  fireEvent.change(screen.getByLabelText('食材名稱'), { target: { value: '新鮮奶' } });
+  submit();
+  expect(await screen.findByText('沒有儲存成功，請再試一次。')).toBeInTheDocument();
+  expect(update).toHaveBeenCalled();
+  expect(close).not.toHaveBeenCalled();
+  update.mockImplementationOnce(async () => 'conflict');
+  fireEvent.change(screen.getByLabelText('食材名稱'), { target: { value: '鮮奶改名' } });
+  submit();
+  expect(await screen.findByRole('alert')).toHaveTextContent('家人剛更新了這筆');
+  expect(screen.getByText('3', { selector: 'td' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '改用家人的版本' }));
+  expect(screen.queryByText('家人剛更新了這筆')).not.toBeInTheDocument();
+  update.mockImplementationOnce(async () => 'saved');
+  submit();
+  await waitFor(() => expect(lists.setToast).toHaveBeenCalled());
+});
+
+test('edit conflicts distinguish deleted items and allow readding the user version', async () => {
+  const { update, close, lists } = setup('edit', 'conflict', [], []);
+  update.mockImplementation(async () => 'conflict');
+  // An empty latest list means the edited row was removed by another family member.
+  fireEvent.change(screen.getByLabelText('食材名稱'), { target: { value: '我要保留的牛奶' } });
+  submit();
+  expect(await screen.findByText('這筆已經被家人刪除')).toBeInTheDocument();
+  update.mockImplementationOnce(async () => 'saved');
+  fireEvent.click(screen.getByRole('button', { name: '用我的內容重新加入' }));
+  await waitFor(() => expect(lists.setToast).toHaveBeenCalledWith({ message: '庫存已儲存' }));
+  expect(close).toHaveBeenCalled();
+});
