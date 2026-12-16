@@ -385,6 +385,8 @@ test('the more menu supports ArrowUp, Home, End and closes on Tab', async () => 
   expect(edit).toHaveFocus();
   fireEvent.keyDown(edit, { key: 'ArrowUp' });
   expect(remove).toHaveFocus();
+  fireEvent.keyDown(remove, { key: 'Enter' });
+  expect(screen.getByRole('menu')).toBeInTheDocument();
   fireEvent.keyDown(remove, { key: 'Tab' });
   expect(screen.queryByRole('menu')).not.toBeInTheDocument();
 });

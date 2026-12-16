@@ -63,12 +63,25 @@ test('partial quantity rejects empty and negative values and reports failed save
 
 test('an absent showModal falls back to the open attribute and cancel closes', () => {
   dialogShowModal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
+  dialogClose = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'close');
   Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: undefined });
+  Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value: undefined });
   const close = vi.fn();
   render(<UseFoodSheet item={food} submit={vi.fn()} close={close} />);
   expect(screen.getByRole('dialog')).toHaveAttribute('open');
   fireEvent.click(screen.getByRole('button', { name: '取消' }));
   expect(close).toHaveBeenCalled();
+});
+
+test('unmounting an already closed dialog skips native close', () => {
+  dialogClose = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'close');
+  const close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
+  Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value: close });
+  const view = render(<UseFoodSheet item={food} submit={vi.fn()} close={vi.fn()} />);
+  const dialog = screen.getByRole('dialog');
+  close.call(dialog);
+  view.unmount();
+  expect(close).toHaveBeenCalledOnce();
 });
 
 test('native modal methods are used and closing the mounted dialog restores overflow', () => {

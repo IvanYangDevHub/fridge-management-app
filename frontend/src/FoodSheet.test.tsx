@@ -262,3 +262,26 @@ test('clicking inside the dialog frame does not act like a backdrop click', () =
   fireEvent.click(document.querySelector('.sheet-frame')!);
   expect(close).not.toHaveBeenCalled();
 });
+
+test('clicking the dialog backdrop closes an untouched sheet', () => {
+  const { close } = setup();
+  fireEvent.click(document.querySelector('dialog')!);
+  expect(close).toHaveBeenCalledOnce();
+});
+
+test('a skipped edit leaves the form available without showing a failed-save alert', async () => {
+  const { update, close } = setup('edit', 'skipped');
+  fireEvent.change(screen.getByLabelText('食材名稱'), { target: { value: '暫時略過' } });
+  submit();
+  await waitFor(() => expect(update).toHaveBeenCalledOnce());
+  expect(screen.queryByText('沒有儲存成功，請再試一次。')).not.toBeInTheDocument();
+  expect(close).not.toHaveBeenCalled();
+});
+
+test('comparison table displays missing fields in the latest family version', async () => {
+  const latest = { ...item, location: undefined, category: undefined, expiresAt: undefined } as unknown as FoodItem;
+  const { update } = setup('edit', 'conflict', [], [latest]);
+  update.mockImplementation(async () => 'conflict');
+  submit();
+  expect(await screen.findByRole('table')).toHaveTextContent('未設定');
+});
