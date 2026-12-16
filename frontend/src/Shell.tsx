@@ -292,13 +292,13 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
     else if (marked) navigate(sameAddress, { replace: true, state: null });
     else if ((sheet || useItem) && sheetEntry.current) {
       sheetEntry.current = null;
-      const ask = !closing.current && guard.current();
+      // Only the add or edit panel can hold the back press; a use panel on its own always closes.
+      const ask = !closing.current && sheet !== null && guard.current();
       closing.current = false;
       if (ask) {
         // Keep the back guard armed immediately; a second pop can arrive before the pushed entry renders.
         sheetEntry.current = 'pending';
-        // Only a mounted FoodSheet can ask, so `sheet` is set here.
-        navigate(sameAddress, { state: { sheet: sheet!.mode } });
+        navigate(sameAddress, { state: { sheet: sheet.mode } });
       }
       else { setSheet(null); setUseItem(null); }
     }
