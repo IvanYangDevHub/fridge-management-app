@@ -2,7 +2,7 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import AuthApp from './AuthApp';
 
 const signedIn = { userId: 'owner-id', email: 'owner@gmail.com', canClaimLegacy: true };
@@ -23,6 +23,7 @@ function installGoogle() {
   return initialize;
 }
 
+beforeEach(() => history.replaceState(null, '', '/household'));
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -58,7 +59,7 @@ test('Google sign-in submits the credential and lets the eligible owner claim an
     method: 'POST',
     body: JSON.stringify({ credential: 'google-token' }),
   }));
-  expect(screen.getByText('owner@gmail.com')).toBeInTheDocument();
+  expect(screen.getByText('owner@gmail.com', { selector: 'strong' })).toBeInTheDocument();
   expect(screen.queryByLabelText('家庭配對碼')).not.toBeInTheDocument();
 
   await user.click(screen.getByRole('button', { name: '認領舊家庭' }));
@@ -66,8 +67,10 @@ test('Google sign-in submits the credential and lets the eligible owner claim an
   expect(screen.queryByRole('button', { name: '認領舊家庭' })).not.toBeInTheDocument();
   expect(fetcher).toHaveBeenCalledWith('/api/households/legacy/claim', { method: 'POST' });
   expect(await screen.findByLabelText('目前家庭')).toHaveValue('legacy-id');
-  expect(await screen.findByRole('heading', { name: '冰箱庫存' })).toBeInTheDocument();
+  await user.click(screen.getByRole('link', { name: '庫存' }));
+  expect(await screen.findByRole('heading', { name: '冰箱還是空的' })).toBeInTheDocument();
 
+  await user.click(screen.getByRole('link', { name: '家庭' }));
   await user.click(screen.getByRole('button', { name: '登出' }));
   expect(await screen.findByRole('button', { name: '使用 Google 登入' })).toBeInTheDocument();
   expect(fetcher).toHaveBeenCalledWith('/api/auth/logout', { method: 'POST' });
@@ -79,7 +82,7 @@ test('a returning account without claim permission can sign out', async () => {
     .mockResolvedValueOnce(json({ ...signedIn, canClaimLegacy: false }))
     .mockResolvedValueOnce(json([])));
   render(<AuthApp />);
-  expect(await screen.findByText('owner@gmail.com')).toBeInTheDocument();
+  expect(await screen.findByText('owner@gmail.com', { selector: 'strong' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: '登出' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '認領舊家庭' })).not.toBeInTheDocument();
 });

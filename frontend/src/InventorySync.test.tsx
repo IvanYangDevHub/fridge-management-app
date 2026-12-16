@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, expect, test, vi } from 'vitest';
-import { HouseholdLists } from './App';
+import LegacyApp from './App';
+import { Shell, useLists } from './Shell';
 
 const inventory = '/api/households/home/inventory';
 const shopping = '/api/households/home/shopping';
@@ -10,6 +13,14 @@ const milk = { id: 'food/1%?', name: '鮮奶', quantity: 1, unit: '瓶', locatio
   category: 'dairy', expiresAt: null, status: 'active', version: 1 };
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
 const item = inventory + '/item?id=food%2F1%25%3F';
+
+function HouseholdLists() {
+  const lists = useLists({ householdId: 'home', code: '' });
+  return <Shell lists={lists} householdName="台中家" unset={null} household={null} />;
+}
+const renderAt = (path: string, ui: ReactNode = <HouseholdLists />) =>
+  render(<RouterProvider router={createMemoryRouter([{ path: '*', element: ui }], { initialEntries: [path] })} />);
+const openFoodForm = () => fireEvent.click(screen.getByRole('button', { name: '加入食材', expanded: false }));
 
 afterEach(() => {
   cleanup();
@@ -27,7 +38,7 @@ test('an open household sees committed changes on its next poll and stops pollin
     throw new Error(path);
   });
   vi.stubGlobal('fetch', fetcher);
-  const { unmount } = render(<HouseholdLists householdId="home" />);
+  const { unmount } = renderAt('/inventory');
   await act(async () => {});
   expect(screen.getByText('1 瓶 · 冷藏 · 乳製品 · 未設定到期日')).toBeInTheDocument();
 
@@ -56,8 +67,8 @@ test('a conflict reloads inventory and the user can act on the current version',
     throw new Error(path);
   });
   vi.stubGlobal('fetch', fetcher);
-  render(<HouseholdLists householdId="home" />);
-  fireEvent.click(await screen.findByRole('button', { name: '已用完' }));
+  renderAt('/inventory');
+  fireEvent.click(await screen.findByRole('button', { name: '已用完 鮮奶' }));
   expect(await screen.findByText(/已重新載入/)).toBeInTheDocument();
   expect(screen.getByText('2 瓶 · 冷藏 · 乳製品 · 未設定到期日')).toBeInTheDocument();
   expect(fetcher).toHaveBeenCalledWith(item, expect.objectContaining({
@@ -82,7 +93,7 @@ test('saving an older food edit alerts the editor and shows the other member’s
     throw new Error(path);
   });
   vi.stubGlobal('fetch', fetcher);
-  render(<HouseholdLists householdId="home" />);
+  renderAt('/inventory');
   fireEvent.click(await screen.findByRole('button', { name: '編輯 鮮奶' }));
   fireEvent.change(screen.getByLabelText('數量'), { target: { value: '3' } });
 
@@ -112,9 +123,10 @@ test('creating and editing food saves one item and uses the version opened in th
     throw new Error(path);
   });
   vi.stubGlobal('fetch', fetcher);
-  render(<HouseholdLists householdId="home" />);
+  renderAt('/inventory');
   await act(async () => {});
 
+  openFoodForm();
   fireEvent.change(screen.getByLabelText('食材名稱'), { target: { value: '米' } });
   fireEvent.click(screen.getByRole('button', { name: '加入清單' }));
   await act(async () => {});
@@ -162,9 +174,9 @@ test.each(['read', 'write'])('a poll missed during an in-flight %s runs as soon 
     throw new Error(path);
   }));
 
-  render(<HouseholdLists householdId="home" />);
+  renderAt('/inventory');
   await act(async () => {});
-  if (busy === 'write') fireEvent.click(screen.getByRole('button', { name: '已用完' }));
+  if (busy === 'write') fireEvent.click(screen.getByRole('button', { name: '已用完 鮮奶' }));
   await act(async () => vi.advanceTimersByTimeAsync(30_000));
   expect(reads).toBe(busy === 'read' ? 2 : 1);
 
@@ -186,10 +198,10 @@ test.each(['resolve', 'reject'])('a superseded background read can %s without ro
     if (path === item) return deferredWrite.response;
     throw new Error(path);
   }));
-  render(<HouseholdLists householdId="home" />);
+  renderAt('/inventory');
   await act(async () => vi.advanceTimersByTimeAsync(30_000));
   expect(readCount).toBe(2);
-  const action = screen.getByRole('button', { name: '已用完' });
+  const action = screen.getByRole('button', { name: '已用完 鮮奶' });
   fireEvent.click(action);
   expect(action).toBeDisabled();
   await act(async () => {
@@ -215,8 +227,8 @@ test.each(['resolve', 'reject'])('an inventory save can %s after the household c
     throw new Error(path);
   });
   vi.stubGlobal('fetch', fetcher);
-  const { unmount } = render(<HouseholdLists householdId="home" />);
-  fireEvent.click(await screen.findByRole('button', { name: '已用完' }));
+  const { unmount } = renderAt('/inventory');
+  fireEvent.click(await screen.findByRole('button', { name: '已用完 鮮奶' }));
   unmount();
   expect(signal?.aborted).toBe(true);
   await act(async () => {
@@ -237,8 +249,8 @@ test.each(['resolve', 'reject'])('a conflict reload can %s after the household c
     signal = options?.signal;
     return deferred.response;
   }));
-  const { unmount } = render(<HouseholdLists householdId="home" />);
-  fireEvent.click(await screen.findByRole('button', { name: '已用完' }));
+  const { unmount } = renderAt('/inventory');
+  fireEvent.click(await screen.findByRole('button', { name: '已用完 鮮奶' }));
   expect(await screen.findByText(/正在重新載入/)).toBeInTheDocument();
   unmount();
   expect(signal?.aborted).toBe(true);
@@ -256,7 +268,7 @@ test.each([401, 403])('a transient poll failure preserves the display and %s cle
     if (status === -1) throw new TypeError('offline');
     return json([milk], status);
   }));
-  render(<HouseholdLists householdId="home" />);
+  renderAt('/inventory');
   await act(async () => {});
   status = -1;
   await act(async () => vi.advanceTimersByTimeAsync(15_000));
@@ -279,8 +291,8 @@ test.each([[409, 503], [409, 403], [503, 503]])('a %s save reports the result of
     if (path === item) return json({}, saveStatus);
     return json([milk], ++reads === 1 ? 200 : reloadStatus);
   }));
-  render(<HouseholdLists householdId="home" />);
-  const consumed = await screen.findByRole('button', { name: '已用完' });
+  renderAt('/inventory');
+  const consumed = await screen.findByRole('button', { name: '已用完 鮮奶' });
   await act(async () => fireEvent.click(consumed));
   if (reloadStatus === 403) {
     expect(screen.getByText('伺服器錯誤 403')).toBeInTheDocument();
@@ -300,21 +312,25 @@ test('pairing-code mode keeps whole-list writes and its data after a rejected sa
     return json([{ id: 's1', name: '洋蔥', completed: false }]);
   });
   vi.stubGlobal('fetch', fetcher);
-  const { default: App } = await import('./App');
-  render(<App />);
-  const consumed = await screen.findByRole('button', { name: '已用完' });
+  renderAt('/inventory', <LegacyApp />);
+  const consumed = await screen.findByRole('button', { name: '已用完 鮮奶' });
   await act(async () => fireEvent.click(consumed));
   expect(screen.getByText('伺服器錯誤 503')).toBeInTheDocument();
   expect(consumed).toBeEnabled();
 
   status = 204;
+  fireEvent.click(screen.getByRole('link', { name: '今天' }));
   await act(async () => fireEvent.click(screen.getByRole('button', { name: '加入採買清單' })));
-  expect(screen.getByText('鹽')).toBeInTheDocument();
+  expect(screen.getByText('已把 1 項加入採買清單')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '已在採買清單' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('link', { name: '查看' }));
+  expect(screen.getByRole('checkbox', { name: '鹽' })).toBeInTheDocument();
   await act(async () => fireEvent.click(screen.getByRole('checkbox', { name: '洋蔥' })));
   expect(screen.getByRole('checkbox', { name: '洋蔥' })).toBeChecked();
-  await act(async () => fireEvent.click(screen.getAllByRole('button', { name: '移除' })[0]));
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: '移除 洋蔥' })));
   expect(screen.queryByRole('checkbox', { name: '洋蔥' })).not.toBeInTheDocument();
-  await act(async () => fireEvent.click(consumed));
+  fireEvent.click(screen.getByRole('link', { name: '庫存' }));
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: '已用完 鮮奶' })));
   expect(fetcher).toHaveBeenCalledWith('/api/inventory', expect.objectContaining({
     method: 'PUT', body: expect.stringContaining('"status":"consumed"'),
   }));
@@ -336,7 +352,7 @@ test('migrated inventory with incompatible fields stays usable and keeps unknown
     throw new Error(path);
   });
   vi.stubGlobal('fetch', fetcher);
-  render(<HouseholdLists householdId="home" />);
+  renderAt('/inventory');
   const edit = await screen.findByRole('button', { name: '編輯 舊食材' });
   expect(screen.getByText('1 份 · 冷藏 · 其他 · 未設定到期日')).toBeInTheDocument();
   expect(screen.getByText('1 瓶 · 冷藏 · 乳製品 · 未設定到期日')).toBeInTheDocument();
@@ -367,11 +383,13 @@ test('legacy item defaults, date suggestions, location filters, and recipe displ
     throw new Error(`${options?.method} ${path}`);
   });
   vi.stubGlobal('fetch', fetcher);
-  render(<HouseholdLists householdId="home" />);
+  renderAt('/today');
   await act(async () => {});
   expect(screen.getByText('今天到期')).toBeInTheDocument();
   expect(screen.getByText('3 天內到期')).toBeInTheDocument();
-  expect(screen.getByText('缺少材料：無')).toBeInTheDocument();
+  expect(screen.getByText('缺少材料').nextSibling).toHaveTextContent(/^無$/);
+  expect(screen.queryByRole('button', { name: '加入採買清單' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('link', { name: '庫存' }));
 
   fireEvent.click(screen.getByRole('button', { name: '編輯 舊食材' }));
   expect(screen.getByLabelText('數量')).toHaveValue(1);
@@ -396,6 +414,7 @@ test('legacy item defaults, date suggestions, location filters, and recipe displ
   fireEvent.change(screen.getByLabelText('分類'), { target: { value: 'other' } });
 
   fireEvent.click(screen.getByRole('button', { name: '冷藏' }));
+  expect(screen.getByRole('button', { name: '冷藏' })).toHaveAttribute('aria-pressed', 'true');
   expect(screen.queryByRole('button', { name: '編輯 鹽' })).not.toBeInTheDocument();
   const eggRow = screen.getByRole('button', { name: '編輯 雞蛋' }).closest('li')!;
   fireEvent.click(eggRow.querySelectorAll('button')[1]);

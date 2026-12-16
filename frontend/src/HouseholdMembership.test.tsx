@@ -2,11 +2,14 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, expect, test, vi } from 'vitest';
 import HouseholdApp from './HouseholdApp';
 
 const home = { id: 'home', name: '台中家', role: 'member' };
 const other = { id: 'other', name: '台北家', role: 'owner' };
+const renderHousehold = () => render(<RouterProvider router={createMemoryRouter(
+  [{ path: '*', element: <HouseholdApp preferredHouseholdId="home" /> }], { initialEntries: ['/household'] })} />);
 const json = (value: unknown) => new Response(JSON.stringify(value));
 const status = (code: number) => new Response(null, { status: code });
 
@@ -30,7 +33,7 @@ test('a member can cancel leaving, retry a failure, and return to their other ho
   });
   vi.stubGlobal('fetch', fetcher);
   const user = userEvent.setup();
-  render(<HouseholdApp preferredHouseholdId="home" />);
+  renderHousehold();
 
   const leave = await screen.findByRole('button', { name: '退出家庭' });
   await user.click(leave);
@@ -43,7 +46,7 @@ test('a member can cancel leaving, retry a failure, and return to their other ho
 
   expect(await screen.findByRole('button', { name: '管理家庭邀請' })).toBeInTheDocument();
   expect(screen.getByLabelText('目前家庭')).toHaveValue('other');
-  expect(screen.queryByRole('option', { name: '台中家' })).toBeNull();
+  expect(screen.queryByRole('option', { name: '台中家（成員）' })).toBeNull();
   expect(fetcher).toHaveBeenCalledWith('/api/households/home/members/me', { method: 'DELETE' });
 });
 
@@ -69,7 +72,7 @@ test('an owner manages the household roster, confirms removal, and loses owner c
   });
   vi.stubGlobal('fetch', fetcher);
   const user = userEvent.setup();
-  render(<HouseholdApp preferredHouseholdId="home" />);
+  renderHousehold();
 
   const manage = await screen.findByRole('button', { name: '管理家庭成員' });
   expect(screen.queryByRole('button', { name: '退出家庭' })).toBeNull();
@@ -119,7 +122,7 @@ test('only owners can confirm household deletion after seeing the backup notice'
   });
   vi.stubGlobal('fetch', fetcher);
   const user = userEvent.setup();
-  render(<HouseholdApp preferredHouseholdId="home" />);
+  renderHousehold();
 
   const picker = await screen.findByLabelText('目前家庭');
   expect(screen.queryByRole('button', { name: '刪除家庭' })).not.toBeInTheDocument();
@@ -135,6 +138,6 @@ test('only owners can confirm household deletion after seeing the backup notice'
   await user.click(screen.getByRole('button', { name: '確認刪除家庭' }));
 
   expect(picker).toHaveValue('home');
-  expect(screen.queryByRole('option', { name: '台北家' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('option', { name: '台北家（擁有者）' })).not.toBeInTheDocument();
   expect(fetcher).toHaveBeenCalledWith('/api/households/other?confirm=true', { method: 'DELETE' });
 });

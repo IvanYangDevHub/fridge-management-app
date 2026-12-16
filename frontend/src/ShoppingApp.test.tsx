@@ -2,8 +2,11 @@
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { ReactNode } from 'react';
+import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, expect, test, vi } from 'vitest';
-import App, { HouseholdLists } from './App';
+import App from './App';
+import { Shell, useLists } from './Shell';
 import type { ShoppingItem } from './shoppingApi';
 
 const listPath = '/api/households/home/shopping';
@@ -11,6 +14,14 @@ const food = { id: 'milk', name: '牛奶', location: 'fridge', category: 'dairy'
 const onion = { id: 'onion', name: '洋蔥', completed: false, version: 1 };
 const salt = { id: 'legacy&salt/%2F', name: '鹽', completed: false, version: 1 };
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
+
+function HouseholdLists() {
+  const lists = useLists({ householdId: 'home', code: '' });
+  return <Shell lists={lists} householdName="台中家" unset={null} household={null} />;
+}
+const renderAt = (path: string, ui: ReactNode = <HouseholdLists />) =>
+  render(<RouterProvider router={createMemoryRouter([{ path: '*', element: ui }], { initialEntries: [path] })} />);
+const openTab = (name: string) => userEvent.click(screen.getByRole('link', { name }));
 
 afterEach(() => {
   cleanup();
@@ -30,10 +41,12 @@ test('recipe additions, checkoffs and removals use individual shopping items and
     throw new Error(path);
   });
   vi.stubGlobal('fetch', fetcher);
-  render(<HouseholdLists householdId="home" />);
+  renderAt('/today');
 
   const recipe = await screen.findByRole('button', { name: '加入採買清單' });
   await userEvent.click(recipe);
+  expect(await screen.findByText('已把 1 項加入採買清單')).toBeInTheDocument();
+  await openTab('採買');
   const checked = screen.getByRole('checkbox', { name: '鹽' });
   expect(await screen.findByRole('checkbox', { name: '洋蔥' })).not.toBeChecked();
   expect(fetcher).toHaveBeenCalledWith(listPath, expect.objectContaining({
@@ -41,13 +54,13 @@ test('recipe additions, checkoffs and removals use individual shopping items and
   }));
 
   await userEvent.click(checked);
-  expect(checked).toBeChecked();
+  expect(screen.getByRole('checkbox', { name: '鹽' })).toBeChecked();
+  expect(screen.getByText('已買到 1')).toBeInTheDocument();
   expect(fetcher).toHaveBeenCalledWith(saltPath, expect.objectContaining({
     method: 'PUT', body: JSON.stringify({ name: '鹽', completed: true, version: 1 }),
   }));
 
-  const [removeSalt] = screen.getAllByRole('button', { name: '移除' });
-  await userEvent.click(removeSalt);
+  await userEvent.click(screen.getByRole('button', { name: '移除 鹽' }));
   expect(fetcher).toHaveBeenCalledWith(saltPath + '&version=2', expect.objectContaining({ method: 'DELETE' }));
   expect(screen.queryByRole('checkbox', { name: '鹽' })).not.toBeInTheDocument();
   expect(screen.getByRole('checkbox', { name: '洋蔥' })).toBeInTheDocument();
@@ -62,7 +75,7 @@ test('the visible shopping list picks up someone else’s change on the next pol
     throw new Error(path);
   });
   vi.stubGlobal('fetch', fetcher);
-  await act(async () => { render(<HouseholdLists householdId="home" />); });
+  await act(async () => { renderAt('/shopping'); });
   expect(screen.getByRole('checkbox', { name: '鹽' })).not.toBeChecked();
 
   shopping = [{ ...salt, completed: true, version: 2 }, onion];
@@ -90,13 +103,13 @@ test('a stale shopping edit reloads the family list and the user can retry with 
     throw new Error(path);
   });
   vi.stubGlobal('fetch', fetcher);
-  render(<HouseholdLists householdId="home" />);
+  renderAt('/shopping');
   await userEvent.click(await screen.findByRole('checkbox', { name: '鹽' }));
   expect(await screen.findByText(/已重新載入/)).toBeInTheDocument();
   const reloaded = screen.getByRole('checkbox', { name: '海鹽' });
   expect(reloaded).not.toBeChecked();
   await userEvent.click(reloaded);
-  expect(reloaded).toBeChecked();
+  expect(screen.getByRole('checkbox', { name: '海鹽' })).toBeChecked();
   expect(fetcher).toHaveBeenCalledWith(itemPath, expect.objectContaining({
     method: 'PUT', body: JSON.stringify({ name: '海鹽', completed: true, version: 2 }),
   }));
@@ -118,14 +131,18 @@ test('retrying recipe additions after a partial failure keeps the committed item
     throw new Error(path);
   });
   vi.stubGlobal('fetch', fetcher);
-  render(<HouseholdLists householdId="home" />);
-  const recipe = await screen.findByRole('button', { name: '加入採買清單' });
-  await userEvent.click(recipe);
+  renderAt('/today');
+  await userEvent.click(await screen.findByRole('button', { name: '加入採買清單' }));
   expect(await screen.findByText('伺服器錯誤 503')).toBeInTheDocument();
+  expect(screen.queryByText(/加入採買清單$/, { selector: '[role=status] *' })).not.toBeInTheDocument();
+  await openTab('採買');
   expect(await screen.findByRole('checkbox', { name: '洋蔥' })).toBeInTheDocument();
   expect(screen.queryByRole('checkbox', { name: '鹽' })).not.toBeInTheDocument();
 
-  await userEvent.click(recipe);
+  await openTab('今天');
+  await userEvent.click(screen.getByRole('button', { name: '加入採買清單' }));
+  expect(await screen.findByText('已把 1 項加入採買清單')).toBeInTheDocument();
+  await openTab('採買');
   expect(await screen.findByRole('checkbox', { name: '鹽' })).toBeInTheDocument();
   expect(screen.getAllByRole('checkbox', { name: '洋蔥' })).toHaveLength(1);
 });
@@ -140,8 +157,8 @@ test('pairing-code shopping still writes the full list through the original API'
     throw new Error(path);
   });
   vi.stubGlobal('fetch', fetcher);
-  render(<App />);
-  await userEvent.click(await screen.findByRole('button', { name: '移除' }));
+  renderAt('/shopping', <App />);
+  await userEvent.click(await screen.findByRole('button', { name: '移除 鹽' }));
   expect(await screen.findByText('採買清單已儲存')).toBeInTheDocument();
   expect(fetcher).toHaveBeenCalledWith('/api/shopping', expect.objectContaining({
     method: 'PUT', body: '[]',

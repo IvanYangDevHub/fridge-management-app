@@ -2,6 +2,7 @@
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, expect, test, vi } from 'vitest';
 import HouseholdApp from './HouseholdApp';
 
@@ -10,6 +11,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const renderHousehold = () => render(<RouterProvider router={createMemoryRouter(
+  [{ path: '*', element: <HouseholdApp preferredHouseholdId="home" /> }], { initialEntries: ['/household'] })} />);
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
 test('members generate a private LINE command for the household they select and can retry a failure', async () => {
@@ -30,7 +33,7 @@ test('members generate a private LINE command for the household they select and 
   });
   vi.stubGlobal('fetch', fetcher);
   const user = userEvent.setup();
-  render(<HouseholdApp preferredHouseholdId="home" />);
+  renderHousehold();
 
   const selection = await screen.findByLabelText('目前家庭');
   const generate = () => screen.getByRole('button', { name: '產生 LINE 綁定指令' });
