@@ -205,6 +205,23 @@ test('each browser back press while unsent content is present asks before closin
   expect(panel()).toBeInTheDocument();
 });
 
+test('moving forward onto a closed panel\'s history entry clears its marker instead of reopening the panel', async () => {
+  household();
+  const router = renderAt('/today');
+  await screen.findByText('今天沒有快到期的食材。');
+  await userEvent.setup().click(fab());
+  expect(router.state.location.state).toEqual({ sheet: 'add' });
+  fireEvent.click(screen.getByRole('button', { name: '關閉' }));
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '加入食材' })).not.toBeInTheDocument());
+
+  await router.navigate(1);
+
+  await waitFor(() => expect(router.state.location.state).toBeNull());
+  expect(router.state.historyAction).toBe('REPLACE');
+  expect(router.state.location.pathname).toBe('/today');
+  expect(screen.queryByRole('dialog', { name: '加入食材' })).not.toBeInTheDocument();
+});
+
 test('choosing custom expiry and clearing its date submits no expiry', async () => {
   const { fetcher } = household();
   const user = userEvent.setup();

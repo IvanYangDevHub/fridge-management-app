@@ -584,3 +584,75 @@ test('leaving the delete toast hover does not resume its timer while focus remai
   await act(async () => vi.advanceTimersByTimeAsync(4984));
   expect(fetcher.mock.calls.some(([path, options]) => path.includes('id=milk') && (options as RequestInit | undefined)?.method === 'DELETE')).toBe(true);
 });
+
+test('a delayed deletion of food the family already deleted says so instead of reporting a conflict', async () => {
+  vi.useFakeTimers();
+  const fetcher = renderInventory('/inventory', foods, false, [], 'remove');
+  const server = fetcher.getMockImplementation()!;
+  // The DELETE answer arrives after a short network delay, as it would after the delete toast expires.
+  fetcher.mockImplementation(async (path: string, options?: RequestInit) => {
+    if (options?.method === 'DELETE') await new Promise((resolve) => setTimeout(resolve, 100));
+    return server(path, options);
+  });
+  await act(async () => {});
+  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  await act(async () => vi.advanceTimersByTimeAsync(100));
+  expect(fetcher.mock.calls.some(([path, options]) => path.includes('id=milk') && (options as RequestInit | undefined)?.method === 'DELETE')).toBe(true);
+  expect(screen.getByText('「鮮奶」已經被家人刪除了')).toBeInTheDocument();
+  expect(document.body).not.toHaveTextContent('被家人改過');
+  expect(screen.queryByText('鮮奶', { selector: 'strong' })).not.toBeInTheDocument();
+});
+
+test('undo still restores a row whose delayed deletion was abandoned when the page was hidden', async () => {
+  vi.useFakeTimers();
+  const fetcher = renderInventory();
+  await act(async () => {});
+  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
+  // Leaving the page drops the pending deletion; a back-forward cache restore shows the same toast again.
+  fireEvent(window, new Event('pagehide'));
+  fireEvent.click(screen.getByRole('button', { name: '復原' }));
+  expect(screen.getByText('已復原 鮮奶')).toBeInTheDocument();
+  expect(screen.getByText('鮮奶', { selector: 'strong' })).toBeInTheDocument();
+  await act(async () => vi.advanceTimersByTimeAsync(6000));
+  expect(fetcher.mock.calls.some(([, options]) => (options as RequestInit | undefined)?.method === 'DELETE')).toBe(false);
+});
+
+test('using up food that a family member removed while the use panel was open sends nothing', async () => {
+  vi.useFakeTimers();
+  const fetcher = renderInventory();
+  await act(async () => {});
+  fireEvent.click(screen.getByRole('button', { name: '用掉 鮮奶' }));
+  fetcher.mockImplementation(async (path: string) => {
+    if (path === inventory) return json([foods[1]]);
+    if (path === shopping) return json([]);
+    throw new Error(path);
+  });
+  await act(async () => vi.advanceTimersByTimeAsync(15_000));
+  expect(screen.queryByText('鮮奶', { selector: 'strong' })).not.toBeInTheDocument();
+  expect(screen.getByRole('dialog', { name: '用掉 鮮奶' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '全部用完' }));
+  await act(async () => {});
+  expect(fetcher.mock.calls.some(([, options]) => ['PUT', 'DELETE', 'POST'].includes((options as RequestInit | undefined)?.method ?? ''))).toBe(false);
+  expect(screen.queryByRole('dialog', { name: '用掉 鮮奶' })).not.toBeInTheDocument();
+  expect(screen.getByText('白米', { selector: 'strong' })).toBeInTheDocument();
+});
+
+test('using up food that the family deleted before the save reports the deletion, not a conflict', async () => {
+  const fetcher = renderInventory();
+  fireEvent.click(await screen.findByRole('button', { name: '用掉 鮮奶' }));
+  fetcher.mockImplementation(async (path: string, options?: RequestInit) => {
+    if (path.startsWith(inventory) && options?.method === 'PUT') return json({}, 409);
+    if (path === inventory) return json([foods[1]]);
+    if (path === shopping) return json([]);
+    throw new Error(path);
+  });
+  fireEvent.click(screen.getByRole('button', { name: '全部用完' }));
+  await act(async () => {});
+  expect(screen.getByText('「鮮奶」已經被家人刪除了')).toBeInTheDocument();
+  expect(screen.queryByText('家人剛更新了這筆，請重新確認')).not.toBeInTheDocument();
+  expect(screen.queryByRole('dialog', { name: '用掉 鮮奶' })).not.toBeInTheDocument();
+  expect(screen.queryByText('鮮奶', { selector: 'strong' })).not.toBeInTheDocument();
+});
