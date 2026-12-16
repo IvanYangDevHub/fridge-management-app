@@ -50,6 +50,18 @@ test('search and location filters combine, and clearing search restores matching
   expect(screen.getByText('鮮奶', { selector: 'strong' })).toBeInTheDocument();
 });
 
+test('search offers a quick add for missing foods and Escape clears the query', async () => {
+  renderInventory();
+  const search = await screen.findByRole('searchbox', { name: '搜尋食材' });
+  fireEvent.change(search, { target: { value: '豆腐' } });
+  expect(screen.getByText('找不到「豆腐」')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '加入「豆腐」' }));
+  expect(await screen.findByLabelText('食材名稱')).toHaveValue('豆腐');
+  fireEvent.click(screen.getByRole('button', { name: '關閉' }));
+  fireEvent.keyDown(search, { key: 'Escape' });
+  expect(search).toHaveValue('');
+});
+
 test('a whitespace q parameter keeps the search controls available when inventory is empty', async () => {
   vi.stubGlobal('fetch', vi.fn(async (path: string) => path === inventory ? json([]) : path === shopping ? json([]) : json(null)));
   function App() { return <Shell lists={useLists({ householdId: 'home', code: '' })} householdName="家" unset={null} household={null} />; }
@@ -132,6 +144,22 @@ test('the more menu opens with ArrowDown and Escape restores focus to its trigge
   fireEvent.keyDown(screen.getByRole('menuitem', { name: '編輯 鮮奶' }), { key: 'Escape' });
   expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   expect(trigger).toHaveFocus();
+});
+
+test('the more menu supports ArrowUp, Home, End and closes on Tab', async () => {
+  renderInventory();
+  const trigger = await screen.findByRole('button', { name: '更多操作：鮮奶' });
+  fireEvent.click(trigger);
+  const edit = screen.getByRole('menuitem', { name: '編輯 鮮奶' });
+  const remove = screen.getByRole('menuitem', { name: '刪除 鮮奶' });
+  fireEvent.keyDown(edit, { key: 'End' });
+  expect(remove).toHaveFocus();
+  fireEvent.keyDown(remove, { key: 'Home' });
+  expect(edit).toHaveFocus();
+  fireEvent.keyDown(edit, { key: 'ArrowUp' });
+  expect(remove).toHaveFocus();
+  fireEvent.keyDown(remove, { key: 'Tab' });
+  expect(screen.queryByRole('menu')).not.toBeInTheDocument();
 });
 
 test.each([[375, 667, 339, 630, 8, 41], [320, 700, 282, 640, 10, 64]])(
