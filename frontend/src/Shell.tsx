@@ -199,16 +199,14 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
   async function useFood(item: FoodItem, quantity?: number): Promise<SaveOutcome> {
     if (pendingDelete.current) clearPendingDelete(true);
     const original = lists.inventory.current().find((entry) => entry.id === item.id) ?? item;
-    const next = lists.inventory.current().map((entry) => entry.id === item.id
+    const outcome = await lists.inventory.update((current) => current.map((entry) => entry.id === item.id
       ? quantity === undefined ? { ...entry, status: 'consumed' as const } : { ...entry, quantity }
-      : entry);
-    const outcome = await lists.inventory.update(next, { wait: true, silent: true });
-      if (outcome === 'saved') {
-        lists.setToast({ message: quantity === undefined ? `${item.name} 已用完` : `${item.name} 剩 ${quantity} ${item.unit}`, duration: 5000,
+      : entry), { wait: true, silent: true });
+    if (outcome === 'saved') {
+      lists.setToast({ message: quantity === undefined ? `${item.name} 已用完` : `${item.name} 剩 ${quantity} ${item.unit}`, duration: 5000,
           link: <button type="button" className="toast-action" onClick={() => {
-            const latest = lists.inventory.current();
-            const restore = latest.map((entry) => entry.id === original.id ? { ...entry, quantity: original.quantity, status: original.status, version: entry.version } : entry);
-            void lists.inventory.update(restore, { wait: true, silent: true }).then((restored) => {
+            void lists.inventory.update((latest) => latest.map((entry) => entry.id === original.id
+              ? { ...entry, quantity: original.quantity, status: original.status, version: entry.version } : entry), { wait: true, silent: true }).then((restored) => {
               if (restored === 'saved') { lists.setToast({ message: `已復原 ${item.name}` }); focusFoodAction(item.id); }
               else if (restored === 'conflict') {
                 if (!lists.inventory.current().some((entry) => entry.id === item.id)) lists.setToast({ message: `「${item.name}」已經被家人刪除了` });
@@ -216,12 +214,12 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
               } else lists.setError('沒有復原成功，請再試一次。');
             });
           }}>復原</button> });
-        return 'saved';
-      } else if (outcome === 'conflict') {
-        if (!lists.inventory.current().some((entry) => entry.id === item.id)) lists.setToast({ message: `「${item.name}」已經被家人刪除了` });
-        else { lists.setConflict(`「${item.name}」已經換成最新內容，剛剛的「用掉」沒有存。`); setConflictFoodId(item.id); }
-      } else if (outcome === 'failed') lists.setError('沒有儲存成功，請再試一次。');
-      return outcome;
+      return 'saved';
+    } else if (outcome === 'conflict') {
+      if (!lists.inventory.current().some((entry) => entry.id === item.id)) lists.setToast({ message: `「${item.name}」已經被家人刪除了` });
+      else { lists.setConflict(`「${item.name}」已經換成最新內容，剛剛的「用掉」沒有存。`); setConflictFoodId(item.id); }
+    } else if (outcome === 'failed') lists.setError('沒有儲存成功，請再試一次。');
+    return outcome;
   }
   useEffect(() => {
     if (householdRef.current !== householdScope) { clearPendingDelete(true); householdRef.current = householdScope; }
@@ -246,7 +244,11 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
       sheetEntry.current = null;
       const ask = !closing.current && guard.current();
       closing.current = false;
-      if (ask) navigate(sameAddress, { state: { sheet: sheet?.mode ?? 'use' } });
+      if (ask) {
+        // Keep the back guard armed immediately; a second pop can arrive before the pushed entry renders.
+        sheetEntry.current = 'pending';
+        navigate(sameAddress, { state: { sheet: sheet?.mode ?? 'use' } });
+      }
       else { setSheet(null); setUseItem(null); }
     }
   }, [here.key]);

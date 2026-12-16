@@ -158,6 +158,11 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
       try { field.showPicker?.(); } catch { /* Not every browser lets a script open the date picker. */ }
     } else edit({ pick, expiresAt: pick === 'none' ? '' : quickDate(pick, today) }, 'expiresAt');
   }
+  function selectedExpiry() {
+    // The date input is always visible. Read its displayed value at submit time so a cleared
+    // native date field can never fall back to an older suggestion held in React state.
+    return dateField.current?.value || null;
+  }
   function toggleMore() {
     setMore(!more);
     if (!editing) moreOpen.current = !more;
@@ -175,7 +180,7 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
       quantityField.current!.focus();
       return;
     }
-    const fields = { name, quantity: amount, unit: form.unit, location: form.location, category: form.category, expiresAt: form.expiresAt || null };
+    const fields = { name, quantity: amount, unit: form.unit, location: form.location, category: form.category, expiresAt: selectedExpiry() };
     if (!editing) {
       queue.add({ id: crypto.randomUUID(), createdAt: new Date().toISOString(), status: 'active', ...fields });
       setForm(blank(form.location));
@@ -200,7 +205,7 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
     }
   }
   function currentFields(): Pick<FoodItem, 'name' | 'quantity' | 'unit' | 'location' | 'category' | 'expiresAt'> {
-    return { name: form.name.trim(), quantity: amount, unit: form.unit, location: form.location, category: form.category, expiresAt: form.expiresAt || null };
+    return { name: form.name.trim(), quantity: amount, unit: form.unit, location: form.location, category: form.category, expiresAt: selectedExpiry() };
   }
   function acceptFamilyVersion() {
     if (!editConflict) return;

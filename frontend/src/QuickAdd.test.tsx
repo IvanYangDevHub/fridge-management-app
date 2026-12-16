@@ -189,3 +189,34 @@ test('retry reloads inventory and does not post again when the first response wa
   await waitFor(() => expect(attempts).toBe(1));
   expect(posts(fetcher)).toHaveLength(1);
 });
+
+test('each browser back press while unsent content is present asks before closing', async () => {
+  household();
+  const router = renderAt('/today');
+  await screen.findByText('今天沒有快到期的食材。');
+  await userEvent.setup().click(fab());
+  await userEvent.setup().type(nameField(), '未送出的牛奶');
+
+  const firstBack = router.navigate(-1);
+  const secondBack = router.navigate(-1);
+  await Promise.all([firstBack, secondBack]);
+
+  expect(await screen.findByText('剛剛輸入的「未送出的牛奶」還沒加入，要放棄嗎？')).toBeInTheDocument();
+  expect(panel()).toBeInTheDocument();
+});
+
+test('choosing custom expiry and clearing its date submits no expiry', async () => {
+  const { fetcher } = household();
+  const user = userEvent.setup();
+  renderAt('/today');
+  await screen.findByText('今天沒有快到期的食材。');
+  await user.click(fab());
+  await user.type(nameField(), '鮮奶');
+  const date = screen.getByLabelText('到期日', { selector: 'input' });
+  expect(date).not.toHaveValue('');
+  await user.click(screen.getByRole('button', { name: '自訂' }));
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(date, '');
+  await user.click(screen.getByRole('button', { name: '加入清單' }));
+  await waitFor(() => expect(posts(fetcher)).toHaveLength(1));
+  expect(JSON.parse((posts(fetcher)[0][1] as RequestInit).body as string).expiresAt).toBeNull();
+});

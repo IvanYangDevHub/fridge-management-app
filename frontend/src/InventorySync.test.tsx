@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, expect, test, vi } from 'vitest';
 import LegacyApp from './App';
 import { Shell, useLists } from './Shell';
+import { useListSync } from './useListSync';
 
 const inventory = '/api/households/home/inventory';
 const shopping = '/api/households/home/shopping';
@@ -481,4 +482,37 @@ test.each([
   expect(update?.[1]?.body).toContain('"quantity":4');
   if ('householdId' in scope) expect(update?.[1]?.body).toContain('"version":1');
   else expect(JSON.parse(update?.[1]?.body as string)).toHaveLength(1);
+});
+
+test('a queued inventory update and a waiting use action both apply to the latest saved list', async () => {
+  let records = [milk];
+  let releaseFirst!: () => void;
+  let startedFirst!: () => void;
+  const firstStarted = new Promise<void>((resolve) => { startedFirst = resolve; });
+  const firstDelay = new Promise<void>((resolve) => { releaseFirst = resolve; });
+  let saveCount = 0;
+  const read = async () => records;
+  const save = async (_scope: { householdId?: string; code: string }, _previous: typeof records, next: typeof records) => {
+    if (++saveCount === 1) { startedFirst(); await firstDelay; }
+    records = next.map((entry) => ({ ...entry, version: (entry.version ?? 0) + 1 }));
+    return records;
+  };
+  function Harness() {
+    const list = useListSync({ householdId: 'home', code: '' }, read, save, 'saved', () => {});
+    return <>
+      <button onClick={() => void list.update((current) => [{ ...milk, id: 'new', name: '新食材' }, ...current], { wait: true })}>加入佇列</button>
+      <button onClick={() => void list.update((current) => current.map((entry) => entry.id === milk.id ? { ...entry, status: 'consumed' } : entry), { wait: true })}>用掉鮮奶</button>
+      <output>{JSON.stringify(list.entries)}</output>
+    </>;
+  }
+  render(<Harness />);
+  await screen.findByText(/鮮奶/);
+  fireEvent.click(screen.getByRole('button', { name: '加入佇列' }));
+  await firstStarted;
+  fireEvent.click(screen.getByRole('button', { name: '用掉鮮奶' }));
+  releaseFirst();
+  await waitFor(() => {
+    expect(screen.getByText(/新食材/)).toHaveTextContent('"name":"新食材"');
+    expect(screen.getByText(/新食材/)).toHaveTextContent('"status":"consumed"');
+  });
 });
