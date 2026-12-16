@@ -656,3 +656,22 @@ test('using up food that the family deleted before the save reports the deletion
   expect(screen.queryByRole('dialog', { name: '用掉 鮮奶' })).not.toBeInTheDocument();
   expect(screen.queryByText('鮮奶', { selector: 'strong' })).not.toBeInTheDocument();
 });
+
+test('choosing edit while the non-modal add panel is open shows that food and saving keeps its values', async () => {
+  const fetcher = renderInventory();
+  await screen.findByText('鮮奶', { selector: 'strong' });
+  // jsdom has no showModal, so the panel opens without making the list inert, as in older browsers.
+  fireEvent.click(document.querySelector<HTMLButtonElement>('.fab')!);
+  expect(screen.getByRole('dialog', { name: '加入食材' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '編輯 鮮奶' }));
+
+  expect(screen.getByRole('dialog', { name: '編輯食材' })).toBeInTheDocument();
+  expect(screen.getByLabelText('食材名稱')).toHaveValue('鮮奶');
+  expect(screen.getByLabelText('數量')).toHaveValue(2);
+  fireEvent.click(screen.getByRole('button', { name: '增加數量' }));
+  fireEvent.click(screen.getByRole('button', { name: '儲存變更' }));
+  await screen.findByText('庫存已儲存');
+  const put = fetcher.mock.calls.find(([path, options]) => path.startsWith(inventory) && (options as RequestInit | undefined)?.method === 'PUT')!;
+  expect(JSON.parse((put[1] as RequestInit).body as string)).toMatchObject({ id: 'milk', name: '鮮奶', quantity: 3, unit: '瓶', location: 'fridge', category: 'dairy', version: 1 });
+});

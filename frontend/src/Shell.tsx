@@ -333,7 +333,7 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
     </main>
     {fab && <button type="button" className="fab" aria-label="加入食材" hidden={sheet !== null}
       onClick={(event) => openAdd(event.currentTarget)}>{icons.plus}</button>}
-    {sheet && <FoodSheet request={sheet} lists={lists} queue={queue}
+    {sheet && <FoodSheet key={sheet.mode === 'edit' ? `edit:${sheet.item.id}` : 'add'} request={sheet} lists={lists} queue={queue}
       moreOpen={moreOpen} guard={guard} close={closeSheet} />}
     {useItem && <UseFoodSheet item={useItem.item} close={() => closeSheetEntry(() => setUseItem(null))} submit={(quantity) => useFood(useItem.item, quantity)} />}
     <aside className="sidebar">
