@@ -289,6 +289,22 @@ test.each(['/today', '/inventory'])('the conflict row on %s wraps its message on
   } finally { sheet.remove(); }
 });
 
+test('the "+" steps aside while a row\'s more menu is open, so it cannot cover that row', async () => {
+  renderInventory();
+  const fab = () => document.querySelector<HTMLButtonElement>('.fab')!;
+  await screen.findByText('鮮奶', { selector: 'strong' });
+  expect(fab()).not.toHaveAttribute('hidden');
+  fireEvent.click(screen.getByRole('button', { name: '更多操作：白米' }));
+  expect(fab()).toHaveAttribute('hidden');
+  fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+  expect(fab()).not.toHaveAttribute('hidden');
+  // Leaving the page with the menu open brings the "+" back on the next page.
+  fireEvent.click(screen.getByRole('button', { name: '更多操作：白米' }));
+  fireEvent.click(screen.getByRole('link', { name: '今天' }));
+  await screen.findByRole('heading', { name: '今天' });
+  expect(fab()).not.toHaveAttribute('hidden');
+});
+
 test('a consumed food can be restored from the success toast', async () => {
   const fetcher = renderInventory();
   await act(async () => {});

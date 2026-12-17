@@ -67,6 +67,8 @@ export type ShellApp = {
   hiddenDeleteIds: string[];
   conflictFoodId: string | null;
   clearFoodConflict: () => void;
+  /** A row's "⋯" menu is open; the "+" hides meanwhile so it cannot cover that row. */
+  setFoodMenuOpen: (open: boolean) => void;
 };
 
 const tabs = [
@@ -94,6 +96,7 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
   const useReturnFocus = useRef<HTMLElement | null>(null);
   const [hiddenDeletes, setHiddenDeletes] = useState<string[]>([]);
   const [conflictFoodId, setConflictFoodId] = useState<string | null>(null);
+  const [foodMenuOpen, setFoodMenuOpen] = useState(false);
   const pendingDelete = useRef<PendingDelete | null>(null);
   const toastHovered = useRef(false);
   const toastFocused = useRef(false);
@@ -334,7 +337,7 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
   }, [useItem]);
 
   const app = { lists, unset, lastPage, openAdd, openEdit, inventoryFilter, openUse, deleteFood,
-    hiddenDeleteIds: hiddenDeletes, conflictFoodId, clearFoodConflict: () => { setConflictFoodId(null); lists.setConflict(null); } };
+    hiddenDeleteIds: hiddenDeletes, conflictFoodId, clearFoodConflict: () => { setConflictFoodId(null); lists.setConflict(null); }, setFoodMenuOpen };
   const fab = lists.ready && (pathname === '/today' || pathname === '/inventory');
 
   return <div className={`shell${lists.toast ? ' toast-visible' : ''}`}>
@@ -353,7 +356,7 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
         <Route path="*" element={<Redirect />} />
       </Routes>
     </main>
-    {fab && <button type="button" className="fab" aria-label="加入食材" hidden={sheet !== null}
+    {fab && <button type="button" className="fab" aria-label="加入食材" hidden={sheet !== null || foodMenuOpen}
       onClick={(event) => openAdd(event.currentTarget)}>{icons.plus}</button>}
     {sheet && <FoodSheet key={sheet.mode === 'edit' ? `edit:${sheet.item.id}` : 'add'} request={sheet} lists={lists} queue={queue}
       moreOpen={moreOpen} guard={guard} close={closeSheetEntry} />}

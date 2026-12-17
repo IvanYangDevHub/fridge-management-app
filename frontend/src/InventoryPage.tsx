@@ -41,6 +41,10 @@ function Inventory({ app, active }: { app: ShellApp; active: FoodItem[] }) {
       : { right, top: rect.bottom + 4 });
     menuItem.current?.focus();
   }, [menu]);
+  useEffect(() => {
+    app.setFoodMenuOpen(menu !== null);
+    return () => app.setFoodMenuOpen(false);
+  }, [menu]);
   useEffect(() => { setQuery(new URLSearchParams(search).get('q') ?? ''); }, [search]);
   useEffect(() => {
     const timer = setTimeout(() => setCountReady(true), 500);
