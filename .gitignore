@@ -15,3 +15,7 @@ backend/**/TestResults/
 line-data.json
 line-data.json.tmp
 /certs/
+
+# Python
+__pycache__/
+*.pyc
