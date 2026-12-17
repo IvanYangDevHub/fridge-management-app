@@ -3,7 +3,7 @@ import { ListConflict, ListRequestError, type ListScope } from './listRequest';
 
 type ListRead<T> = (scope: ListScope, signal: AbortSignal) => Promise<T[]>;
 type ListSave<T> = (scope: ListScope, previous: T[], next: T[], signal: AbortSignal) => Promise<T[]>;
-export type ListFeedback = { message: string; conflict?: boolean };
+export type ListFeedback = { message: string; conflict?: boolean; saved?: boolean };
 
 type Requests = {
   controller: AbortController;
@@ -85,7 +85,8 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
       const result = await save(scope, entries, next, signal);
       if (signal.aborted) return;
       setEntries(result);
-      report({ message: savedMessage });
+      report({ message: savedMessage, saved: true });
+      return true;
     } catch (error) {
       if (signal.aborted) return;
       const conflict = error instanceof ListConflict;
@@ -112,5 +113,11 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
     }
   }
 
-  return { entries, loadError, pending, ready, update };
+  function reload() {
+    const state = requests.current!;
+    state.refreshDue = true;
+    void state.refresh();
+  }
+
+  return { entries, loadError, pending, ready, update, reload };
 }

@@ -2,7 +2,7 @@
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import AuthApp from './AuthApp';
 
 const phaseTwo = { mode: 'phase-two', googleClientId: 'test-google-client' };
@@ -23,6 +23,7 @@ function installGoogle() {
   } } });
 }
 
+beforeEach(() => history.replaceState(null, '', '/household'));
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -61,8 +62,11 @@ test('loads the Google button only when needed and reports a rejected credential
     .mockResolvedValueOnce(response(401)));
   render(<AuthApp />);
   await screen.findByRole('heading', { name: '登入' });
-  const script = document.querySelector('script[src="https://accounts.google.com/gsi/client"]')!;
-  expect(script).toBeInTheDocument();
+  const script = await waitFor(() => {
+    const element = document.querySelector('script[src="https://accounts.google.com/gsi/client"]');
+    expect(element).toBeInTheDocument();
+    return element!;
+  });
   installGoogle();
   await act(async () => script.dispatchEvent(new Event('load')));
   await userEvent.click(screen.getByRole('button', { name: '使用 Google 登入' }));
@@ -73,7 +77,11 @@ test.each(['error', 'load'])('reports a failed Google script on %s', async (even
   vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(json(phaseTwo)).mockResolvedValueOnce(response(401)));
   render(<AuthApp />);
   await screen.findByRole('heading', { name: '登入' });
-  const script = document.querySelector('script[src="https://accounts.google.com/gsi/client"]')!;
+  const script = await waitFor(() => {
+    const element = document.querySelector('script[src="https://accounts.google.com/gsi/client"]');
+    expect(element).toBeInTheDocument();
+    return element!;
+  });
   await act(async () => script.dispatchEvent(new Event(eventName)));
   expect(await screen.findByRole('alert')).toHaveTextContent('無法載入 Google 登入，請重新整理後再試。');
 });
@@ -107,7 +115,7 @@ test('logout can retry after a service failure and clears an already expired ses
   render(<AuthApp />);
   await userEvent.click(await screen.findByRole('button', { name: '登出' }));
   expect(await screen.findByText('登出失敗，請再試一次。')).toBeInTheDocument();
-  expect(screen.getByText('owner@gmail.com')).toBeInTheDocument();
+  expect(screen.getByText('owner@gmail.com', { selector: 'strong' })).toBeInTheDocument();
   await userEvent.click(screen.getByRole('button', { name: '登出' }));
   expect(await screen.findByRole('button', { name: '使用 Google 登入' })).toBeInTheDocument();
 });

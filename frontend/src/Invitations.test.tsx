@@ -2,7 +2,7 @@
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import AuthApp from './AuthApp';
 
 const home = { id: 'home', name: '台中家', role: 'owner' };
@@ -12,6 +12,7 @@ const invitation = { id: 'invite-id', email: 'family@gmail.com', expiresAt: '203
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 const config = () => json({ mode: 'phase-two', googleClientId: 'test-google-client' });
 
+beforeEach(() => history.replaceState(null, '', '/household'));
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -98,15 +99,19 @@ test('an invite survives Google sign-in and opens the newly joined household', a
   render(<AuthApp />);
   const user = userEvent.setup();
   expect(await screen.findByText('收到家庭邀請，請使用受邀的 Google 帳號登入。')).toBeInTheDocument();
+  expect(location.pathname).toBe('/');
   await user.click(screen.getByRole('button', { name: '使用 Google 登入' }));
   await user.click(await screen.findByRole('button', { name: '接受家庭邀請' }));
   expect(await screen.findByText('已加入台北家。')).toBeInTheDocument();
-  expect(await screen.findByLabelText('目前家庭')).toHaveValue(cottage.id);
   expect(fetcher).toHaveBeenCalledWith('/api/households/invitations/redeem', expect.objectContaining({
     method: 'POST', body: JSON.stringify({ token: 'invitation-token' }),
   }));
+  expect(location.pathname).toBe('/today');
   expect(location.hash).toBe('');
   expect(location.search).toBe('?source=family');
+  expect(screen.queryByRole('button', { name: '接受家庭邀請' })).toBeNull();
+  await user.click(screen.getByRole('link', { name: '家庭' }));
+  expect(await screen.findByLabelText('目前家庭')).toHaveValue(cottage.id);
 });
 
 test('an owner can retry failed invitation actions and revoke the active share link', async () => {
@@ -181,6 +186,7 @@ test('an unavailable invitation leaves the link in place so the user can switch 
   render(<AuthApp />);
   await userEvent.click(await screen.findByRole('button', { name: '接受家庭邀請' }));
   expect(await screen.findByText('無法接受家庭邀請，請確認連結與登入的 Google 帳號。')).toBeInTheDocument();
-  expect(location.hash).toBe('#invite=invitation-token');
+  expect(location.pathname + location.hash).toBe('/today#invite=invitation-token');
+  expect(screen.getByRole('heading', { name: '還沒有家庭' })).toBeInTheDocument();
   expect(screen.queryByLabelText('目前家庭')).toBeNull();
 });

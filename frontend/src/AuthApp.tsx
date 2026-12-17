@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createBrowserRouter, RouterProvider, useNavigate } from 'react-router';
 import LegacyApp from './App';
 import HouseholdApp from './HouseholdApp';
 
@@ -23,6 +24,11 @@ function checked(response: Response) {
 }
 
 export default function AuthApp() {
+  const [router] = useState(() => createBrowserRouter([{ path: '*', Component: Startup }]));
+  return <RouterProvider router={router} />;
+}
+
+function Startup() {
   const [startup, setStartup] = useState<Startup>({ mode: 'loading' });
   const [attempt, setAttempt] = useState(0);
 
@@ -49,10 +55,10 @@ export default function AuthApp() {
   if (startup.mode === 'phase-one') return <LegacyApp />;
   if (startup.mode === 'phase-two') return <GoogleSignIn clientId={startup.googleClientId} initialSession={startup.session} />;
 
-  return <main className="app-shell"><section className="panel">
-    <h1>鮮日子</h1>
+  return <main className="app-shell"><section className="card">
+    <h1 className="brand">鮮日子</h1>
     {startup.mode === 'loading' ? <p role="status">正在連線…</p> :
-      <><p role="alert">無法連線到鮮日子。</p><button className="secondary" onClick={() => {
+      <><p role="alert">無法連線到鮮日子。</p><button className="btn secondary" onClick={() => {
         setStartup({ mode: 'loading' });
         setAttempt(attempt + 1);
       }}>重試</button></>}
@@ -67,6 +73,7 @@ function GoogleSignIn({ clientId, initialSession }: { clientId: string; initialS
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [confirmAccountDeletion, setConfirmAccountDeletion] = useState(false);
+  const navigate = useNavigate();
 
   const signIn = useCallback(async (credential: string) => {
     setBusy(true);
@@ -135,7 +142,7 @@ function GoogleSignIn({ clientId, initialSession }: { clientId: string; initialS
         body: JSON.stringify({ token }),
       });
       const household: { id: string; name: string } = await checked(response).json();
-      history.replaceState(null, '', location.pathname + location.search);
+      navigate({ search: location.search }, { replace: true });
       setInvitationToken(null);
       setPreferredHouseholdId(household.id);
       setHouseholdVersion((version) => version + 1);
@@ -173,38 +180,51 @@ function GoogleSignIn({ clientId, initialSession }: { clientId: string; initialS
     }
   }
 
-  return <main className="app-shell">
-    <header className="hero"><div><h1>鮮日子</h1><p className="muted">把冰箱裡的每一份新鮮，好好記下來。</p></div></header>
-    <section className="panel">
-      {session === null
-        ? <><h2>登入</h2>
-          {invitationToken && <p>收到家庭邀請，請使用受邀的 Google 帳號登入。</p>}
-          <div inert={busy}><GoogleButton clientId={clientId} onCredential={signIn} /></div></>
-        : <><h2>Google 帳號</h2><p>{session.email}</p><div className="item-actions">
-          {invitationToken &&
-            <button className="primary" disabled={busy} onClick={() => void acceptInvitation(invitationToken)}>接受家庭邀請</button>}
-          {session.canClaimLegacy &&
-            <button className="primary" disabled={busy} onClick={() => void claim(session)}>認領舊家庭</button>}
-          <button className="secondary" disabled={busy} onClick={() => void signOut()}>登出</button>
-          <button className="secondary" disabled={busy} onClick={() => {
+  const status = <p className="notice" role="status">{message}</p>;
+  if (session === null) {
+    return <main className="app-shell">
+      <header className="login-head"><h1 className="brand">鮮日子</h1><p className="muted">把冰箱裡的每一份新鮮，好好記下來。</p></header>
+      <section className="card">
+        <h2>登入</h2>
+        {invitationToken && <p>收到家庭邀請，請使用受邀的 Google 帳號登入。</p>}
+        <div inert={busy}><GoogleButton clientId={clientId} onCredential={signIn} /></div>
+        {status}
+      </section>
+    </main>;
+  }
+
+  return <HouseholdApp key={`${session.userId}:${householdVersion}`} preferredHouseholdId={preferredHouseholdId} email={session.email}
+    notice={<>
+      {invitationToken && <section className="card invite-card" aria-label="家庭邀請">
+        <p><strong>收到家庭邀請</strong></p>
+        <button className="btn primary" disabled={busy} onClick={() => void acceptInvitation(invitationToken)}>接受家庭邀請</button>
+      </section>}
+      {status}
+    </>}
+    account={<>
+      <p><strong>{session.email}</strong><br /><span className="muted">Google 帳號</span></p>
+      <div className="actions">
+        <button className="btn secondary" disabled={busy} onClick={() => void signOut()}>登出</button>
+        <button className="btn ghost" disabled={busy} onClick={() => {
+          setMessage('');
+          setConfirmAccountDeletion(true);
+        }}>刪除個人帳號</button>
+      </div>
+      {confirmAccountDeletion && <div>
+        <p>刪除後會登出所有裝置、退出家庭並解除 LINE 綁定。家庭的共用清單會保留，你的署名將移除。</p>
+        <div className="actions">
+          <button className="btn danger" disabled={busy} onClick={() => void deleteAccount()}>確認刪除個人帳號</button>
+          <button className="btn secondary" disabled={busy} onClick={() => {
             setMessage('');
-            setConfirmAccountDeletion(true);
-          }}>刪除個人帳號</button>
+            setConfirmAccountDeletion(false);
+          }}>取消</button>
         </div>
-        {confirmAccountDeletion && <div>
-          <p>刪除後會登出所有裝置、退出家庭並解除 LINE 綁定。家庭的共用清單會保留，你的署名將移除。</p>
-          <div className="item-actions">
-            <button className="primary" disabled={busy} onClick={() => void deleteAccount()}>確認刪除個人帳號</button>
-            <button className="secondary" disabled={busy} onClick={() => {
-              setMessage('');
-              setConfirmAccountDeletion(false);
-            }}>取消</button>
-          </div>
-        </div>}</>}
-      <p role="status">{message}</p>
-    </section>
-    {session && <HouseholdApp key={`${session.userId}:${householdVersion}`} preferredHouseholdId={preferredHouseholdId} />}
-  </main>;
+      </div>}
+    </>}
+    legacy={session.canClaimLegacy && <>
+      <p className="muted">以前用配對碼建立的家庭，可以認領到這個 Google 帳號。</p>
+      <button className="btn secondary" disabled={busy} onClick={() => void claim(session)}>認領舊家庭</button>
+    </>} />;
 }
 
 function GoogleButton({ clientId, onCredential }: { clientId: string; onCredential: (credential: string) => Promise<void> }) {

@@ -57,7 +57,7 @@ export default function HouseholdMembership({ householdId, householdName, role, 
     setConfirmation(change);
   }
 
-  return <section className="panel" aria-label="家庭成員">
+  return <div className="stack">
     {role === 'owner'
       ? <div className="item-actions">
         <button className="secondary" disabled={busy} onClick={() => void loadMembers()}>管理家庭成員</button>
@@ -106,5 +106,5 @@ export default function HouseholdMembership({ householdId, householdName, role, 
       }}>取消</button>
     </div>}
     {error && <p role="alert">{error}</p>}
-  </section>;
+  </div>;
 }

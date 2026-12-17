@@ -63,7 +63,7 @@ export default function HouseholdInvitations({ householdId }: { householdId: str
     }
   }
 
-  return <section className="panel" aria-label="家庭邀請">
+  return <div className="stack">
     <button className="secondary" disabled={busy} onClick={() => void load()}>
       {pending === null ? '管理家庭邀請' : '重新載入待處理邀請'}
     </button>
@@ -90,5 +90,5 @@ export default function HouseholdInvitations({ householdId }: { householdId: str
           </li>)}
         </ul>}
     </>}
-  </section>;
+  </div>;
 }
