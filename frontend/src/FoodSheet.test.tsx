@@ -166,7 +166,7 @@ test('successful edit persists normalized fields and closes', async () => {
   fireEvent.change(screen.getByLabelText('數量'), { target: { value: '4' } });
   submit();
   await waitFor(() => expect(close).toHaveBeenCalled());
-  expect(update).toHaveBeenCalledWith(expect.any(Function), { wait: true, silent: true });
+  expect(update).toHaveBeenCalledWith(expect.any(Function), { wait: true, silent: true, ownConflict: true });
   expect(lists.setToast).toHaveBeenCalledWith({ message: '庫存已儲存' });
 });
 

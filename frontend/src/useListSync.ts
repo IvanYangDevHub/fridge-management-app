@@ -9,8 +9,13 @@ export type SaveOutcome = 'saved' | 'conflict' | 'failed' | 'skipped';
 export type SaveOptions = {
   /** Wait for a running save to finish instead of skipping this one. */
   wait?: boolean;
-  /** Leave the saved toast and non-conflict errors to the caller. Conflicts are always reported. */
+  /** Leave the saved toast and non-conflict errors to the caller. Conflicts are reported unless `ownConflict` is set. */
   silent?: boolean;
+  /**
+   * The caller tells the user about a conflict itself (for example the food the family changed or deleted, §5.7),
+   * so the general conflict notice is left out. The list is still reloaded, and a failed reload is still reported.
+   */
+  ownConflict?: boolean;
 };
 
 type Requests = {
@@ -112,7 +117,7 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
     } catch (error) {
       if (signal.aborted) return 'skipped';
       const conflict = error instanceof ListConflict;
-      if (conflict || !options.silent) {
+      if (conflict ? !options.ownConflict : !options.silent) {
         report({ message: conflict ? '清單已被其他成員更新，正在重新載入…' : (error as Error).message, conflict });
       }
       if (!householdId) return conflict ? 'conflict' : 'failed';
@@ -121,7 +126,7 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
         const reloaded = await read(scope, signal);
         if (signal.aborted) return 'skipped';
         show(reloaded);
-        if (conflict) report({ message: '清單已被其他成員更新，已重新載入。請確認後再操作。', conflict });
+        if (conflict && !options.ownConflict) report({ message: '清單已被其他成員更新，已重新載入。請確認後再操作。', conflict });
       } catch (reloadError) {
         if (signal.aborted) return 'skipped';
         if (readDenied(reloadError)) {

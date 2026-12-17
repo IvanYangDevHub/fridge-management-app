@@ -331,6 +331,9 @@ test.each([[false, '家人剛更新了這筆'], [true, '已經被家人刪除了
   fireEvent.click(screen.getByRole('button', { name: '復原' }));
   await act(async () => {});
   expect(document.body).toHaveTextContent(message);
+  // Food the family deleted gets only its toast, never the general conflict notice (§5.7).
+  expect(document.body).not.toHaveTextContent('清單已被其他成員更新');
+  if (deleted) expect(screen.queryByRole('button', { name: '關閉儲存衝突提示' })).not.toBeInTheDocument();
 });
 
 test('closing the use panel returns to the same inventory location', async () => {
@@ -637,6 +640,8 @@ test('a delayed deletion of food the family already deleted says so instead of r
   expect(fetcher.mock.calls.some(([path, options]) => path.includes('id=milk') && (options as RequestInit | undefined)?.method === 'DELETE')).toBe(true);
   expect(screen.getByText('「鮮奶」已經被家人刪除了')).toBeInTheDocument();
   expect(document.body).not.toHaveTextContent('被家人改過');
+  expect(document.body).not.toHaveTextContent('清單已被其他成員更新');
+  expect(screen.queryByRole('button', { name: '關閉儲存衝突提示' })).not.toBeInTheDocument();
   expect(screen.queryByText('鮮奶', { selector: 'strong' })).not.toBeInTheDocument();
 });
 
@@ -696,6 +701,8 @@ test('using up food that the family deleted before the save reports the deletion
   await act(async () => {});
   expect(screen.getByText('「鮮奶」已經被家人刪除了')).toBeInTheDocument();
   expect(screen.queryByText('家人剛更新了這筆，請重新確認')).not.toBeInTheDocument();
+  expect(document.body).not.toHaveTextContent('清單已被其他成員更新');
+  expect(screen.queryByRole('button', { name: '關閉儲存衝突提示' })).not.toBeInTheDocument();
   expect(screen.queryByRole('dialog', { name: '用掉 鮮奶' })).not.toBeInTheDocument();
   expect(screen.queryByText('鮮奶', { selector: 'strong' })).not.toBeInTheDocument();
 });

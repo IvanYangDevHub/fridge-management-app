@@ -116,10 +116,30 @@ test('saving an older food edit alerts the editor and shows the other member’s
   expect(screen.getByRole('table')).toHaveTextContent('家人的版本');
   expect(screen.getByRole('table')).toHaveTextContent('冷凍');
   expect(screen.getByRole('table')).toHaveTextContent('蔬菜');
+  // The panel explains the conflict, so no general conflict notice is left behind it (§5.7).
+  expect(screen.queryByRole('button', { name: '關閉儲存衝突提示' })).not.toBeInTheDocument();
+  expect(document.body).not.toHaveTextContent('清單已被其他成員更新');
   fireEvent.click(screen.getByRole('button', { name: '用我的修改再存一次' }));
   expect(await screen.findByText('庫存已儲存')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '關閉儲存衝突提示' }));
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});
+
+test('saving an edit of food the family deleted shows it in the panel without a general conflict notice', async () => {
+  let records = [milk];
+  vi.stubGlobal('fetch', vi.fn(async (path: string, options?: RequestInit) => {
+    if (path === inventory) return json(records);
+    if (path === shopping) return json([]);
+    if (path === item && options?.method === 'PUT') return json({}, 409);
+    throw new Error(path);
+  }));
+  renderAt('/inventory');
+  await openMore(); fireEvent.click(await screen.findByRole('menuitem', { name: '編輯 鮮奶' }));
+  records = [];
+  fireEvent.click(screen.getByRole('button', { name: '儲存變更' }));
+
+  expect(await screen.findByText('這筆已經被家人刪除')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '關閉儲存衝突提示' })).not.toBeInTheDocument();
+  expect(document.body).not.toHaveTextContent('清單已被其他成員更新');
 });
 
 test('creating and editing food saves one item and uses the version opened in the form', async () => {
@@ -301,7 +321,8 @@ test.each(['resolve', 'reject'])('a conflict reload can %s after the household c
   }));
   const { unmount } = renderAt('/inventory');
   await clickUse();
-  expect(await screen.findByText(/正在重新載入/)).toBeInTheDocument();
+  // The use action explains its own conflict, so wait for the conflict reload itself to start.
+  await waitFor(() => expect(signal).toBeDefined());
   unmount();
   expect(signal?.aborted).toBe(true);
   await act(async () => {
@@ -568,6 +589,12 @@ test('list sync skips concurrent non-waiting saves and reports pairing-code conf
   save.mockRejectedValueOnce(new ListConflict());
   await act(async () => expect(await hook.result.current.update([milk])).toBe('conflict'));
   expect(report).toHaveBeenCalledWith(expect.objectContaining({ conflict: true }));
+
+  // A caller that explains the conflict itself gets the outcome but no general conflict notice.
+  report.mockClear();
+  save.mockRejectedValueOnce(new ListConflict());
+  await act(async () => expect(await hook.result.current.update([milk], { silent: true, ownConflict: true })).toBe('conflict'));
+  expect(report).not.toHaveBeenCalled();
 });
 
 test('a waiting update is skipped when its household closes before the prior save ends', async () => {

@@ -187,7 +187,7 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
           if (error instanceof ListConflict) listsNow.current.setConflict(`「${pending.item.name}」被家人改過，所以沒有刪除。`);
           else listsNow.current.setError('沒有刪除成功，請再試一次。');
         });
-      } else void listsNow.current.inventory.update((current) => current.filter((item) => item.id !== pending.item.id), { wait: true, silent: true }).then((outcome) => {
+      } else void listsNow.current.inventory.update((current) => current.filter((item) => item.id !== pending.item.id), { wait: true, silent: true, ownConflict: true }).then((outcome) => {
         if (focusNext && outcome === 'saved') focusFoodAction(pending.nextId);
         if (outcome === 'failed') listsNow.current.setError('沒有刪除成功，請再試一次。');
         if (outcome === 'conflict') {
@@ -264,7 +264,7 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
       return current.map((entry) => entry.id === item.id
         ? quantity === undefined ? { ...entry, status: 'consumed' as const } : { ...entry, quantity }
         : entry);
-    }, { wait: true, silent: true });
+    }, { wait: true, silent: true, ownConflict: true });
     if (outcome === 'saved') {
       if (!original) {
         lists.setToast({ message: `「${item.name}」已經被家人刪除了` });
@@ -274,7 +274,7 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
       lists.setToast({ message: quantity === undefined ? `${item.name} 已用完` : `${item.name} 剩 ${quantity} ${item.unit}`, duration: 5000,
           link: <button type="button" className="toast-action" onClick={() => {
             void lists.inventory.update((latest) => latest.map((entry) => entry.id === before.id
-              ? { ...entry, quantity: before.quantity, status: before.status, version: entry.version } : entry), { wait: true, silent: true }).then((restored) => {
+              ? { ...entry, quantity: before.quantity, status: before.status, version: entry.version } : entry), { wait: true, silent: true, ownConflict: true }).then((restored) => {
               if (restored === 'saved') { lists.setToast({ message: `已復原 ${item.name}` }); focusFoodAction(item.id); }
               else if (restored === 'conflict') {
                 if (!lists.inventory.current().some((entry) => entry.id === item.id)) lists.setToast({ message: `「${item.name}」已經被家人刪除了` });

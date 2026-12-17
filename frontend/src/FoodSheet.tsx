@@ -202,7 +202,7 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
   async function persistEdit(base: FoodItem, fields: Pick<FoodItem, 'name' | 'quantity' | 'unit' | 'location' | 'category' | 'expiresAt'>) {
     const next = { ...base, ...fields };
     setSaving(true); setSaveFailed(false);
-    const outcome = await lists.inventory.update((current) => [next, ...current.filter((item) => item.id !== next.id)], { wait: true, silent: true });
+    const outcome = await lists.inventory.update((current) => [next, ...current.filter((item) => item.id !== next.id)], { wait: true, silent: true, ownConflict: true });
     if (!mounted.current) return;
     setSaving(false);
     if (outcome === 'saved') { lists.setToast({ message: '庫存已儲存' }); close(); }
