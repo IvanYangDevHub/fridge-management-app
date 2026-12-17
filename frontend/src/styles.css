@@ -203,7 +203,8 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; a
 .segmented { display: flex; gap: var(--s2); margin: 0; padding: 0; border: 0; }
 .segmented legend { margin-bottom: var(--s2); }
 .segmented label { position: relative; display: flex; flex: 1; align-items: center; justify-content: center; min-height: 44px; border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: #fff; }
-.segmented input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; opacity: 0; }
+/* The radio is the touch target: it covers the label's 1px border as well, so it is the label's full 44px. */
+.segmented input { position: absolute; inset: -1px; width: calc(100% + 2px); height: calc(100% + 2px); min-height: 0; opacity: 0; }
 .segmented label.selected { border-color: var(--primary); background: var(--primary-soft); color: var(--primary); }
 .recent { margin-bottom: var(--s4); padding: var(--s3); border-radius: var(--r-md); background: var(--primary-soft); }
 .recent-latest { min-height: 1.5em; margin-bottom: var(--s2); font-weight: 700; }
@@ -238,6 +239,8 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; a
 .banner > svg { flex: none; width: 20px; height: 20px; margin-top: 2px; }
 .banner-text { flex: 1; min-width: 0; }
 .banner-text strong { display: block; }
+/* Break the title only at its punctuation (overflow-wrap still rescues an overlong one), so no lone character wraps. */
+.conflict-notice .banner-text strong { word-break: keep-all; overflow-wrap: anywhere; }
 .banner-text p, .banner-text small { font-size: var(--fs-sm); color: inherit; }
 .conflict-notice { position: fixed; z-index: 30; inset: calc(env(safe-area-inset-top) + var(--s3)) var(--s3) auto; margin: 0; align-items: center; box-shadow: var(--shadow-float); animation: drop .18s ease-out; }
 .toast { position: fixed; z-index: 30; inset: auto var(--s4) calc(var(--tabbar-h) + env(safe-area-inset-bottom) + var(--s3)); display: flex; align-items: center; justify-content: space-between; gap: var(--s3); min-height: 48px; padding: var(--s1) var(--s2) var(--s1) var(--s4); border-radius: var(--r-md); background: var(--text); color: #fff; font-size: var(--fs-sm); box-shadow: var(--shadow-float); animation: rise .18s ease-out; }

@@ -215,6 +215,20 @@ test('the stylesheet lets the hidden attribute win over component display rules'
   expect(styles).not.toMatch(/:has\s*\(/);
 });
 
+test('a storage location option is a full 44px target: its radio covers the label border too', () => {
+  // The label is min-height 44px with a 1px border; a radio inset 0 only fills the 42px inside the border.
+  const rule = styles.match(/\.segmented input\s*\{([^}]*)\}/)![1];
+  expect(rule).toMatch(/inset:\s*-1px/);
+  expect(rule).toMatch(/width:\s*calc\(100% \+ 2px\)/);
+  expect(rule).toMatch(/height:\s*calc\(100% \+ 2px\)/);
+});
+
+test('the conflict notice title breaks only at punctuation, so no character is left alone on a line', () => {
+  // 「家人剛更新了這筆，請重新確認」 at 375px otherwise wraps its last character 「認」 by itself.
+  expect(styles).toMatch(/\.conflict-notice \.banner-text strong\s*\{[^}]*word-break:\s*keep-all/);
+  expect(styles).toMatch(/\.conflict-notice \.banner-text strong\s*\{[^}]*overflow-wrap:\s*anywhere/);
+});
+
 test('the inventory search hides the browser-provided search clear control', () => {
   expect(styles).toMatch(/input\[type=['"]search['"]\]::?-webkit-search-cancel-button/);
   expect(styles).toMatch(/\.more-menu\s*\{[^}]*position:\s*fixed/);
