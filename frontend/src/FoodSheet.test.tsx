@@ -566,3 +566,65 @@ test('the "more fields" summary stays on one line and ends in "…" when it does
     expect(toggle).toHaveAccessibleName(/^更多欄位\s*2 瓶 · 冷藏 · 乳製品$/);
   } finally { sheet.remove(); }
 });
+
+test('the custom date field is a fixed 11.25rem (180px), not stretched across the panel, in both add and edit', () => {
+  const dateRule = /([^{}\n]*input\[type="date"\])\s*\{([^}]*)\}/.exec(styles)!;
+  expect(dateRule).not.toBeNull();
+  const sheet = document.createElement('style');
+  sheet.textContent = styles;
+  document.head.append(sheet);
+  try {
+    for (const mode of ['add', 'edit'] as const) {
+      setup(mode);
+      fireEvent.click(screen.getByRole('button', { name: '自訂' }));
+      const date = screen.getByLabelText('到期日', { selector: 'input' });
+      expect(date).toBeVisible();
+      // `auto`/`fit-content` shrink the native field to 57.6px in WebKit, so the width is a fixed rem that still fits a narrow panel.
+      // jsdom drops `min()` declarations, so the rule is read from the stylesheet and its selector checked against the field.
+      expect(date.matches(dateRule[1])).toBe(true);
+      expect(dateRule[2]).toMatch(/(^|;)\s*width:\s*min\(11\.25rem,\s*100%\)\s*;/);
+      expect(getComputedStyle(date).minWidth).toBe('0px');
+      expect(getComputedStyle(date).width).not.toBe('auto');
+      expect(date).toHaveAccessibleDescription(/天後|未設定到期日/);
+      cleanup();
+    }
+    // Other fields keep stretching across the panel.
+    setup();
+    expect(getComputedStyle(screen.getByLabelText('食材名稱')).width).toBe('100%');
+  } finally { sheet.remove(); }
+});
+
+test('under "more fields" unit and category share one row, left and right, above the storage location, in both add and edit', () => {
+  const sheet = document.createElement('style');
+  sheet.textContent = styles;
+  document.head.append(sheet);
+  try {
+    for (const mode of ['add', 'edit'] as const) {
+      setup(mode);
+      const toggle = screen.getByRole('button', { name: /更多欄位/ });
+      if (toggle.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle); // the edit panel opens with it expanded
+      expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      const unit = screen.getByLabelText('單位');
+      const category = screen.getByLabelText('分類');
+      const location = screen.getByRole('group', { name: /保存位置/ });
+      const pair = unit.closest('.more-pair')!;
+      expect(pair).not.toBeNull();
+      expect(category.closest('.more-pair')).toBe(pair);
+      expect(pair.parentElement).toHaveClass('more-fields');
+      expect(location.contains(pair)).toBe(false);
+      // Unit first, then category, then the storage location: the screen order is also the Tab order.
+      const fields = [unit, category, ...screen.getAllByRole('radio'), ...screen.getAllByRole('button', { name: /加入清單|儲存變更/ })];
+      for (let i = 1; i < fields.length; i++)
+        expect(fields[i - 1].compareDocumentPosition(fields[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(pair.nextElementSibling).toBe(location);
+      const grid = getComputedStyle(pair);
+      expect(grid.display).toBe('grid');
+      expect(grid.gridTemplateColumns).toBe('repeat(2, minmax(0, 1fr))');
+      expect(grid.alignItems).toBe('start');
+      // The category's "suggested" tag makes its label row taller; both label rows share one minimum height so the selects line up.
+      for (const head of pair.querySelectorAll('.field-head')) expect(getComputedStyle(head).minHeight).toBe('1.5rem');
+      expect(pair.querySelectorAll('.field-head')).toHaveLength(2);
+      cleanup();
+    }
+  } finally { sheet.remove(); }
+});
