@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { useLocation } from 'react-router';
-import { activeFood, categoryNames, ConsumeButton, FoodRow, localDate, locationNames, shelfLife, units } from './food';
+import { useState, useEffect, useRef, type CSSProperties } from 'react';
+import { useLocation, useNavigate } from 'react-router';
+import { activeFood, FoodRow, locationNames } from './food';
 import type { FoodItem, Location } from './inventoryApi';
 import type { ShellApp } from './Shell';
 import { AddFoodButton, Empty, Gate, icons, PageHeader } from './ui';
@@ -10,7 +10,7 @@ const filterNames: Record<Filter, string> = { all: '全部', ...locationNames };
 const matches = (filter: Filter) => (item: FoodItem) => filter === 'all' || item.location === filter;
 
 export default function InventoryPage({ app }: { app: ShellApp }) {
-  const active = activeFood(app.lists.inventory.entries);
+  const active = activeFood(app.lists.inventory.entries).filter((item) => !app.hiddenDeleteIds.includes(item.id));
   return <>
     <PageHeader app={app} title="庫存" sub={`${active.length} 項`}><AddFoodButton app={app} /></PageHeader>
     <Gate app={app} rows={5}><Inventory app={app} active={active} /></Gate>
@@ -19,104 +19,96 @@ export default function InventoryPage({ app }: { app: ShellApp }) {
 
 function Inventory({ app, active }: { app: ShellApp; active: FoodItem[] }) {
   const { lists } = app;
-  const { entries: items, pending, update } = lists.inventory;
-  const { state, key } = useLocation();
-  const [open, setOpen] = useState(false);
-  const [focusRequest, setFocusRequest] = useState(0);
-  const nameField = useRef<HTMLInputElement>(null);
+  const { search, pathname, hash, state } = useLocation();
+  const navigate = useNavigate();
   const [filter, setFilter] = useState<Filter>('all');
-  const [name, setName] = useState('');
-  const [quantity, setQuantity] = useState(1);
-  const [unit, setUnit] = useState('份');
-  const [location, setLocation] = useState<Location>('fridge');
-  const [category, setCategory] = useState('other');
-  const [expiresAt, setExpiresAt] = useState('');
-  const [editing, setEditing] = useState<FoodItem | null>(null);
-  const visible = active.filter(matches(filter));
-
-  function openForm() {
-    setOpen(true);
-    setFocusRequest((count) => count + 1);
-  }
+  const [query, setQuery] = useState(() => new URLSearchParams(search).get('q') ?? '');
+  const searchRef = useRef<HTMLInputElement>(null);
+  const [countReady, setCountReady] = useState(false);
+  const [menu, setMenu] = useState<string | null>(null);
+  const [menuPosition, setMenuPosition] = useState<CSSProperties>({});
+  const menuTrigger = useRef<HTMLButtonElement>(null);
+  const menuElement = useRef<HTMLDivElement>(null);
+  const menuItem = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (focusRequest) nameField.current!.focus();
-  }, [focusRequest]);
+    if (!menu || !menuTrigger.current || !menuElement.current) return;
+    const rect = menuTrigger.current.getBoundingClientRect();
+    const menuWidth = menuElement.current.getBoundingClientRect().width || 180;
+    const maxRight = Math.max(8, window.innerWidth - menuWidth - 8);
+    const right = Math.min(maxRight, Math.max(8, window.innerWidth - rect.right));
+    setMenuPosition(window.innerHeight - rect.bottom < 120
+      ? { right, bottom: window.innerHeight - rect.top + 4 }
+      : { right, top: rect.bottom + 4 });
+    menuItem.current?.focus();
+  }, [menu]);
   useEffect(() => {
-    if (state?.openAdd) openForm();
-  }, [key]);
+    app.setFoodMenuOpen(menu !== null);
+    return () => app.setFoodMenuOpen(false);
+  }, [menu]);
+  useEffect(() => { setQuery(new URLSearchParams(search).get('q') ?? ''); }, [search]);
+  useEffect(() => {
+    const timer = setTimeout(() => setCountReady(true), 500);
+    return () => clearTimeout(timer);
+  }, [query]);
+  function changeQuery(value: string) {
+    setQuery(value); setCountReady(false);
+    const params = new URLSearchParams(search);
+    if (value) params.set('q', value); else params.delete('q');
+    navigate({ pathname, search: params.toString() ? `?${params}` : '', hash }, { replace: true, state });
+  }
+  app.inventoryFilter.current = filter;
+  const needle = query.trim().toLocaleLowerCase();
+  const searched = active.filter((item) => !needle || item.name.toLocaleLowerCase().includes(needle));
+  const visible = searched.filter(matches(filter));
 
-  function resetFood() {
-    setEditing(null);
-    setName('');
-    setQuantity(1);
-    setExpiresAt('');
-    setCategory('other');
-  }
-  function editFood(item: FoodItem) {
-    setEditing(item);
-    setName(item.name);
-    setQuantity(item.quantity);
-    setUnit(item.unit);
-    setLocation(item.location);
-    setCategory(Object.hasOwn(categoryNames, item.category) ? item.category : 'other');
-    setExpiresAt(item.expiresAt ?? '');
-    openForm();
-  }
-  function submitFood(event: FormEvent) {
-    event.preventDefault();
-    if (!name.trim() || !Number.isFinite(quantity) || quantity <= 0) return;
-    const base = editing ?? { id: crypto.randomUUID(), createdAt: new Date().toISOString(), status: 'active' as const };
-    const next = { ...base, name: name.trim(), quantity, unit, location, category, expiresAt: expiresAt || null };
-    void update([next, ...items.filter((item) => item.id !== next.id)]);
-    resetFood();
-    nameField.current!.focus();
-  }
-  function changeName(value: string) {
-    setName(value);
-    if (editing) return;
-    const rule = shelfLife.find((entry) => entry.words.some((word) => value.includes(word)));
-    if (rule) {
-      setCategory(rule.category);
-      if (!expiresAt) { const date = new Date(); date.setDate(date.getDate() + rule.days); setExpiresAt(localDate(date)); }
-    }
-  }
-
-  const title = editing ? '編輯食材' : '加入食材';
   return <>
-    <section className="card section">
-      <h2><button type="button" className="disclosure" aria-expanded={open} aria-controls="food-form" onClick={() => setOpen(!open)}>
-        {title}{icons.down}
-      </button></h2>
-      <form id="food-form" hidden={!open} onSubmit={submitFood} className="form-grid">
-        <label className="full">食材名稱<input ref={nameField} className="field" value={name} onChange={(event) => changeName(event.target.value)} maxLength={60} placeholder="例如：鮮奶" required /></label>
-        <label>數量<input className="field" type="number" min="0" step="any" value={quantity} onChange={(event) => setQuantity(Number(event.target.value))} required /></label>
-        <label>單位<select className="field" value={unit} onChange={(event) => setUnit(event.target.value)}>{[...new Set([...units, unit])].map((value) => <option key={value}>{value}</option>)}</select></label>
-        <label>保存位置<select className="field" value={location} onChange={(event) => setLocation(event.target.value as Location)}>{Object.entries(locationNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-        <label>分類<select className="field" value={category} onChange={(event) => setCategory(event.target.value)}>{Object.entries(categoryNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-        <label className="full">到期日<input className="field" type="date" value={expiresAt} onChange={(event) => setExpiresAt(event.target.value)} /></label>
-        <small className="full">保存期限僅供建議，請依包裝與實際狀態確認。</small>
-        <button className="btn primary" type="submit" disabled={pending}>{editing ? '儲存變更' : '加入清單'}</button>
-        {editing && <button className="btn secondary" type="button" onClick={resetFood}>取消編輯</button>}
-      </form>
-    </section>
-    {active.length === 0
+    {active.length === 0 && !query
       ? <Empty icon={icons.inventory} title="冰箱還是空的" text="按右下角的「＋」加入第一項食材。">
-        <button type="button" className="btn primary" onClick={openForm}>{icons.plus}加入食材</button>
+        <button type="button" className="btn primary" onClick={(event) => app.openAdd(event.currentTarget)}>{icons.plus}加入食材</button>
       </Empty>
       : <div className="narrow">
+        <div className="inventory-tools">
+          <div className="inventory-search" role="search">{icons.search}<label className="sr-only" htmlFor="inventory-search">搜尋食材</label>
+            <input id="inventory-search" ref={searchRef} type="search" enterKeyHint="search" placeholder="搜尋食材名稱" value={query}
+              onKeyDown={(event) => { if (event.key === 'Escape' && query) { event.preventDefault(); changeQuery(''); event.currentTarget.focus(); } }}
+              onChange={(event) => changeQuery(event.target.value)} />
+            {query && <button type="button" className="icon-btn" aria-label="清除搜尋" onClick={() => { changeQuery(''); searchRef.current?.focus(); }}>{icons.x}</button>}
+          </div>
         <div className="filters" role="group" aria-label="依保存位置篩選">
           {(Object.keys(filterNames) as Filter[]).map((value) => <button type="button" key={value} className="filter" aria-pressed={filter === value} onClick={() => setFilter(value)}>
-            {filterNames[value]}<span className="count" aria-hidden="true">{active.filter(matches(value)).length}</span>
+            {filterNames[value]}<span className="count" aria-hidden="true">{searched.filter(matches(value)).length}</span>
           </button>)}
         </div>
-        {visible.length ? <div className="card"><ul className="list">{visible.map((item) => <FoodRow className="row stack" item={item} key={item.id}>
+        {needle && <p className="search-count" role="status">{countReady ? `找到 ${visible.length} 項` : ''}</p>}
+        </div>
+        {visible.length ? <div className="card"><ul className="list">{visible.map((item) => <FoodRow className={`row stack${app.conflictFoodId === item.id ? ' food-conflict' : ''}`} item={item} key={item.id}>
+          {app.conflictFoodId === item.id && <p className="food-conflict-message" role="alert">家人剛更新了這筆，請重新確認
+            <button type="button" className="btn ghost" onClick={app.clearFoodConflict}>知道了</button></p>}
           <div className="actions">
-            {lists.scope.householdId && <button className="btn secondary" disabled={pending} aria-label={`編輯 ${item.name}`} onClick={() => editFood(item)}>編輯</button>}
-            <ConsumeButton lists={lists} item={item} />
-            <button className="btn ghost" disabled={pending} aria-label={`刪除 ${item.name}`} onClick={() => void update(items.filter((entry) => entry.id !== item.id))}>刪除</button>
+            <button className="btn secondary" disabled={lists.inventory.pending} aria-haspopup="dialog" aria-label={`用掉 ${item.name}`} onClick={(event) => { app.clearFoodConflict(); app.openUse(item, event.currentTarget); }}>用掉</button>
+            <button ref={menu === item.id ? menuTrigger : undefined} className={`icon-btn more-button${menu === item.id ? ' open' : ''}`} type="button" aria-label={`更多操作：${item.name}`}
+              aria-haspopup="menu" aria-expanded={menu === item.id} onClick={(event) => { menuTrigger.current = event.currentTarget; setMenu(menu === item.id ? null : item.id); }}
+              onKeyDown={(event) => { if (event.key === 'ArrowDown') { event.preventDefault(); setMenu(item.id); } }}>
+              {icons.more}
+            </button>
+            {menu === item.id && <div ref={menuElement} className="more-menu" role="menu" style={menuPosition} onKeyDown={(event) => {
+              const controls = [...(event.currentTarget.querySelectorAll('[role=menuitem]') as NodeListOf<HTMLButtonElement>)];
+              const index = controls.indexOf(document.activeElement as HTMLButtonElement);
+              if (event.key === 'Escape') { event.preventDefault(); setMenu(null); menuTrigger.current?.focus(); }
+              else if (event.key === 'ArrowDown') { event.preventDefault(); controls[(index + 1) % controls.length]?.focus(); }
+              else if (event.key === 'ArrowUp') { event.preventDefault(); controls[(index - 1 + controls.length) % controls.length]?.focus(); }
+              else if (event.key === 'Home') { event.preventDefault(); controls[0]?.focus(); }
+              else if (event.key === 'End') { event.preventDefault(); controls.at(-1)?.focus(); }
+              else if (event.key === 'Tab') setMenu(null);
+            }}>
+              <button ref={menuItem} type="button" role="menuitem" aria-label={`編輯 ${item.name}`} onClick={() => { setMenu(null); app.clearFoodConflict(); app.openEdit(item, menuTrigger.current); }}>{icons.edit}編輯</button>
+              <button type="button" role="menuitem" aria-label={`刪除 ${item.name}`} onClick={(event) => { setMenu(null); app.clearFoodConflict(); app.deleteFood(item, event.detail === 0); }}>{icons.trash}刪除</button>
+            </div>}
           </div>
         </FoodRow>)}</ul></div>
-          : <div className="card filter-empty"><p>{filterNames[filter]}裡沒有食材。</p><button type="button" className="btn ghost" onClick={() => setFilter('all')}>看全部</button></div>}
+          : needle && !searched.length ? <div className="card empty"><h2>找不到「{query.trim()}」</h2><p>換個關鍵字試試，或直接把它加進庫存。</p><div className="empty-actions"><button type="button" className="btn ghost" onClick={() => changeQuery('')}>清除搜尋</button><button type="button" className="btn primary" onClick={(event) => app.openAdd(event.currentTarget, query.trim())}>加入「{query.trim()}」</button></div></div>
+            : needle && filter !== 'all' ? <div className="card filter-empty"><div><p>{filterNames[filter]}裡找不到「{query.trim()}」</p><small>其他位置有 {searched.length} 項。</small></div><button type="button" className="btn ghost" onClick={() => setFilter('all')}>看全部位置</button></div>
+            : <div className="card filter-empty"><p>{filterNames[filter]}裡沒有食材。</p><button type="button" className="btn ghost" onClick={() => setFilter('all')}>看全部</button></div>}
       </div>}
   </>;
 }

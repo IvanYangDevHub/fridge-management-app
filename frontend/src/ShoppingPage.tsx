@@ -24,7 +24,7 @@ function Shopping({ app, todo }: { app: ShellApp; todo: ShoppingItem[] }) {
     event.preventDefault();
     setText('');
     field.current!.focus();
-    if (!await update([{ id: crypto.randomUUID(), name, completed: false }, ...entries])) setText(name);
+    if (await update([{ id: crypto.randomUUID(), name, completed: false }, ...entries]) !== 'saved') setText(name);
   }
 
   const rows = (items: ShoppingItem[]) => <div className="card"><ul className="list">{items.map((item) => <li className="row" key={item.id}>
