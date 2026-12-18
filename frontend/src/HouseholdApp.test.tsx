@@ -184,11 +184,12 @@ test('scoped inventory writes use the active household and report save failures'
   vi.stubGlobal('fetch', fetcher);
   history.replaceState(null, '', '/inventory');
   render(<AuthApp />);
-  const consumed = await screen.findByRole('button', { name: '已用完 牛奶' });
-  await userEvent.click(consumed);
-  expect(await screen.findByText('伺服器錯誤 503')).toBeInTheDocument();
-  await userEvent.click(consumed);
-  expect(await screen.findByText('庫存已儲存')).toBeInTheDocument();
+  await screen.findByRole('button', { name: '用掉 牛奶' });
+  await userEvent.click(screen.getByRole('button', { name: '用掉 牛奶' }));
+  await userEvent.click(await screen.findByRole('button', { name: '全部用完' }));
+  expect((await screen.findAllByText('沒有儲存成功，請再試一次。')).length).toBeGreaterThan(0);
+  await userEvent.click(screen.getByRole('button', { name: '全部用完' }));
+  expect(await screen.findByText('牛奶 已用完')).toBeInTheDocument();
   expect(fetcher).toHaveBeenCalledWith('/api/households/home/inventory/item?id=food', expect.objectContaining({
     method: 'PUT',
     headers: { 'content-type': 'application/json' },

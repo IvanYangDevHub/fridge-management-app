@@ -5,12 +5,6 @@ import type { Lists } from './Shell';
 export const locationNames: Record<Location, string> = { fridge: '冷藏', freezer: '冷凍', pantry: '常溫' };
 export const units = ['份', '個', '包', '瓶', '盒', '公克'];
 export const categoryNames: Record<string, string> = { other: '其他', vegetable: '蔬菜', fruit: '水果', protein: '肉蛋豆', dairy: '乳製品', staple: '主食', seasoning: '調味料' };
-export const shelfLife = [
-  { words: ['牛奶', '鮮奶', '優格'], days: 7, category: 'dairy' },
-  { words: ['雞蛋', '蛋'], days: 21, category: 'protein' },
-  { words: ['青江菜', '菠菜', '青菜', '高麗菜'], days: 3, category: 'vegetable' },
-  { words: ['雞肉', '豬肉', '魚', '豆腐'], days: 2, category: 'protein' },
-];
 export const localDate = (date = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
 const dayOffset = (date: string) => Math.round((Date.parse(`${date}T00:00:00+08:00`) - Date.parse(`${localDate()}T00:00:00+08:00`)) / 86400000);
 
@@ -40,7 +34,7 @@ export function suggestRecipe(active: FoodItem[], urgent: FoodItem[]) {
 
 export function FoodRow({ item, className, children }: { item: FoodItem; className: string; children: ReactNode }) {
   const status = expiry(item);
-  return <li className={className}>
+  return <li className={className} data-food-id={item.id}>
     <div className="body">
       <div className="name"><strong>{item.name}</strong><span className={`status ${status.className}`}>{status.label}</span></div>
       <p className="meta">{item.quantity} {item.unit} · {locationNames[item.location]} · {Object.hasOwn(categoryNames, item.category) ? categoryNames[item.category] : '其他'} · {item.expiresAt ? <span className="nowrap">{item.expiresAt}</span> : '未設定到期日'}</p>

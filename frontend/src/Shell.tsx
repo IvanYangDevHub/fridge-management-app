@@ -1,15 +1,21 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Link, Navigate, NavLink, Route, Routes, ScrollRestoration, useLocation, useNavigate } from 'react-router';
-import { readInventory, saveInventory } from './inventoryApi';
+import { useAddQueue, type QueuedFood } from './addQueue';
+import { FoodSheet, type SheetRequest } from './FoodSheet';
+import { UseFoodSheet } from './UseFoodSheet';
+import { readInventory, saveInventory, type FoodItem, type Location } from './inventoryApi';
+import { ListConflict, ListRequestError, type ListScope } from './listRequest';
 import InventoryPage from './InventoryPage';
-import type { ListScope } from './listRequest';
 import { readShopping, saveShopping } from './shoppingApi';
 import ShoppingPage from './ShoppingPage';
 import TodayPage from './TodayPage';
 import { Banner, icons, PageHeader } from './ui';
 import { useListSync, type ListFeedback } from './useListSync';
+import type { SaveOutcome } from './useListSync';
 
-type Toast = { message: string; link?: ReactNode };
+/** `deleteId` marks the undo toast of a delayed deletion, so it can be taken away once that deletion is sent. */
+type Toast = { message: string; link?: ReactNode; duration?: number; pause?: boolean; deleteId?: string };
+type PendingDelete = { item: FoodItem; scope: ListScope; nextId: string | null; timer?: ReturnType<typeof setTimeout>; startedAt: number; remaining: number };
 
 /** Both family lists, read once for the whole app so every page shares them. */
 export function useLists(scope: ListScope) {
@@ -31,8 +37,8 @@ export function useLists(scope: ListScope) {
     setError(null);
   }, [scope.householdId, scope.code]);
   useEffect(() => {
-    if (!toast) return;
-    const timer = setTimeout(() => setToast(null), 3000);
+    if (!toast || toast.pause) return;
+    const timer = setTimeout(() => setToast(null), toast.duration ?? 3000);
     return () => clearTimeout(timer);
   }, [toast]);
 
@@ -49,7 +55,21 @@ export function useLists(scope: ListScope) {
 }
 
 export type Lists = ReturnType<typeof useLists>;
-export type ShellApp = { lists: Lists; unset: ReactNode; lastPage: RefObject<string | null>; openAdd: () => void };
+export type ShellApp = {
+  lists: Lists; unset: ReactNode; lastPage: RefObject<string | null>;
+  /** Opens the add panel on the current page; `trigger` gets focus back when it closes. */
+  openAdd: (trigger?: HTMLElement | null, name?: string) => void;
+  openEdit: (item: FoodItem, trigger: HTMLElement | null) => void;
+  /** The inventory page's location filter, which new food starts in. */
+  inventoryFilter: RefObject<'all' | Location>;
+  openUse: (item: FoodItem, trigger: HTMLElement | null) => void;
+  deleteFood: (item: FoodItem, focusUndo?: boolean) => void;
+  hiddenDeleteIds: string[];
+  conflictFoodId: string | null;
+  clearFoodConflict: () => void;
+  /** A row's "⋯" menu is open; the "+" hides meanwhile so it cannot cover that row. */
+  setFoodMenuOpen: (open: boolean) => void;
+};
 
 const tabs = [
   { to: '/today', label: '今天', icon: icons.today },
@@ -66,14 +86,261 @@ function Redirect() {
 export function Shell({ lists, householdName, email, unset, notice, household }: {
   lists: Lists; householdName: string; email?: string; unset: ReactNode; notice?: ReactNode; household: ReactNode;
 }) {
-  const { pathname } = useLocation();
+  const here = useLocation();
+  const { pathname } = here;
   const navigate = useNavigate();
   const lastPage = useRef<string>(null);
-  const openAdd = () => navigate('/inventory', { state: { openAdd: true }, replace: pathname === '/inventory' });
-  const app = { lists, unset, lastPage, openAdd };
+  const inventoryFilter = useRef<'all' | Location>('all');
+  const [sheet, setSheet] = useState<SheetRequest | null>(null);
+  const [useItem, setUseItem] = useState<{ item: FoodItem; trigger: HTMLElement | null } | null>(null);
+  const useReturnFocus = useRef<HTMLElement | null>(null);
+  const [hiddenDeletes, setHiddenDeletes] = useState<string[]>([]);
+  const [conflictFoodId, setConflictFoodId] = useState<string | null>(null);
+  const [foodMenuOpen, setFoodMenuOpen] = useState(false);
+  const pendingDelete = useRef<PendingDelete | null>(null);
+  const toastHovered = useRef(false);
+  const toastFocused = useRef(false);
+  const toastElement = useRef<HTMLDivElement>(null);
+  const undoDeleteButton = useRef<HTMLButtonElement>(null);
+  const householdScope = lists.scope.householdId || lists.scope.code;
+  const householdRef = useRef(householdScope);
+  const sheetOpen = useRef(false);
+  sheetOpen.current = sheet !== null || useItem !== null;
+  const sheetEntry = useRef<string | null>(null);
+  const closing = useRef(false);
+  const guard = useRef(() => false);
+  const moreOpen = useRef(false);
+  const returnFocus = useRef<HTMLElement | null>(null);
+  const listsNow = useRef(lists);
+  listsNow.current = lists;
+  const queue = useAddQueue(() => listsNow.current.inventory, announce);
+
+  /** Added food reports into the open panel; once the panel is closed it reports in a toast. */
+  function announce({ item, status }: QueuedFood) {
+    if (sheetOpen.current) return;
+    lists.setToast(status === 'added' ? { message: `已加入 ${item.name}` } : {
+      message: `「${item.name}」沒有加入`,
+      link: <button type="button" className="toast-action" onClick={() => openAdd(null)}>開啟</button>,
+    });
+  }
+
+  const sameAddress = { pathname, search: here.search, hash: here.hash };
+  /**
+   * Where <dialog> is not modal, a panel can be opened over another one; the new panel replaces it.
+   * Replacing the add panel throws its form away, so it asks first, exactly as closing it would (§5.5).
+   */
+  function keepsAddPanel(next: SheetRequest['mode'] | 'use') {
+    return sheet?.mode === 'add' && next !== 'add' && guard.current();
+  }
+  function openSheet(request: SheetRequest) {
+    if (keepsAddPanel(request.mode)) return;
+    returnFocus.current = request.trigger;
+    if (request.mode === 'add') queue.forgetAdded();
+    setSheet(request);
+    // The replaced use panel must not pull focus back to its own trigger.
+    useReturnFocus.current = null;
+    setUseItem(null);
+    // A panel opened over another one takes over its history entry, so one back press closes it.
+    navigate(sameAddress, { replace: sheetEntry.current !== null, state: { sheet: request.mode } });
+  }
+  function openAdd(trigger: HTMLElement | null = null, name?: string) {
+    const filter = inventoryFilter.current;
+    openSheet({ mode: 'add', name, trigger, location: pathname === '/inventory' && filter !== 'all' ? filter : 'fridge' });
+  }
+  const openEdit = (item: FoodItem, trigger: HTMLElement | null) => openSheet({ mode: 'edit', item, trigger });
+  function openUse(item: FoodItem, trigger: HTMLElement | null) {
+    if (keepsAddPanel('use')) return;
+    useReturnFocus.current = trigger;
+    setUseItem({ item, trigger });
+    // The replaced add or edit panel must not pull focus back to its own trigger.
+    returnFocus.current = null;
+    setSheet(null);
+    navigate(sameAddress, { replace: sheetEntry.current !== null, state: { sheet: 'use' } });
+  }
+  function focusFoodAction(id: string | null) {
+    requestAnimationFrame(() => {
+      const row = id ? [...document.querySelectorAll<HTMLElement>('[data-food-id]')].find((entry) => entry.dataset.foodId === id) : null;
+      const action = row?.querySelector<HTMLElement>('[aria-label^="用掉 "]');
+      (action ?? document.querySelector<HTMLElement>('#inventory-search'))?.focus();
+    });
+  }
+  function clearPendingDelete(send: boolean, focusNext = false) {
+    const pending = pendingDelete.current;
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    pendingDelete.current = null;
+    if (send) {
+      // Once the deletion is on its way to the server, its undo could only pretend to restore the food.
+      listsNow.current.setToast((toast) => toast?.deleteId === pending.item.id ? null : toast);
+      const currentScope = listsNow.current.scope;
+      const changedHousehold = currentScope.householdId !== pending.scope.householdId || currentScope.code !== pending.scope.code;
+      if (changedHousehold) {
+        void fetch(`/api/${pending.scope.householdId ? `households/${pending.scope.householdId}/` : ''}inventory/item?id=${encodeURIComponent(pending.item.id)}${pending.item.version === undefined ? '' : `&version=${pending.item.version}`}`, {
+          method: 'DELETE', ...(pending.scope.code ? { headers: { 'x-household-code': pending.scope.code } } : {}),
+        }).then((response) => {
+          if (response.status === 409) throw new ListConflict();
+          if (!response.ok) throw new ListRequestError(response.status, `伺服器錯誤 ${response.status}`);
+          setHiddenDeletes((hidden) => hidden.filter((id) => id !== pending.item.id));
+          const activeScope = listsNow.current.scope;
+          if (activeScope.householdId === pending.scope.householdId && activeScope.code === pending.scope.code) {
+            void listsNow.current.inventory.reload();
+          }
+        }).catch((error: unknown) => {
+          setHiddenDeletes((hidden) => hidden.filter((id) => id !== pending.item.id));
+          if (error instanceof ListConflict) listsNow.current.setConflict(`「${pending.item.name}」被家人改過，所以沒有刪除。`);
+          else listsNow.current.setError('沒有刪除成功，請再試一次。');
+        });
+      } else void listsNow.current.inventory.update((current) => current.filter((item) => item.id !== pending.item.id), { wait: true, silent: true, ownConflict: true }).then((outcome) => {
+        if (focusNext && outcome === 'saved') focusFoodAction(pending.nextId);
+        if (outcome === 'failed') listsNow.current.setError('沒有刪除成功，請再試一次。');
+        if (outcome === 'conflict') {
+          if (!listsNow.current.inventory.current().some((item) => item.id === pending.item.id)) listsNow.current.setToast({ message: `「${pending.item.name}」已經被家人刪除了` });
+          else { listsNow.current.setConflict(`「${pending.item.name}」被家人改過，所以沒有刪除。`); setConflictFoodId(pending.item.id); }
+        }
+      });
+    }
+  }
+  function pausePendingDelete() {
+    const pending = pendingDelete.current;
+    if (!pending || pending.startedAt === 0) return;
+    pending.remaining = Math.max(0, pending.remaining - (Date.now() - pending.startedAt));
+    clearTimeout(pending.timer);
+    pending.startedAt = 0;
+  }
+  /** Sends the pending deletion when its remaining time runs out; a replaced or cleared deletion has already cleared this timer. */
+  function startPendingDeleteTimer(pending: PendingDelete) {
+    pending.startedAt = Date.now();
+    pending.timer = setTimeout(() => {
+      setHiddenDeletes((hidden) => hidden.filter((id) => id !== pending.item.id));
+      clearPendingDelete(true, true);
+    }, pending.remaining);
+  }
+  function resumePendingDelete() {
+    const pending = pendingDelete.current;
+    if (!pending || pending.startedAt !== 0) return;
+    startPendingDeleteTimer(pending);
+  }
+  function syncToastInteraction() {
+    const pause = toastHovered.current || toastFocused.current;
+    lists.setToast((toast) => toast ? { ...toast, pause } : toast);
+    if (pause) pausePendingDelete(); else resumePendingDelete();
+  }
+  useEffect(() => {
+    // The toast region is always rendered, so it exists once effects run.
+    const toastNode = toastElement.current!;
+    function reconcileFocus() {
+      if (toastFocused.current && !toastNode.contains(document.activeElement)) {
+        toastFocused.current = false;
+        syncToastInteraction();
+      }
+    }
+    const observer = new MutationObserver(() => {
+      // Removing a focused descendant does not reliably dispatch blur.
+      reconcileFocus();
+    });
+    observer.observe(toastNode, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [lists.toast?.message]);
+  function deleteFood(item: FoodItem, focusUndo = true) {
+    if (pendingDelete.current) clearPendingDelete(true);
+    setHiddenDeletes((hidden) => [...hidden, item.id]);
+    const rows = lists.inventory.current().filter((entry) => entry.status !== 'consumed');
+    const index = rows.findIndex((entry) => entry.id === item.id);
+    const nextId = rows[index + 1]?.id ?? rows[index - 1]?.id ?? null;
+    const pending: PendingDelete = { item, scope: lists.scope, nextId, startedAt: 0, remaining: 5000 };
+    pendingDelete.current = pending;
+    startPendingDeleteTimer(pending);
+    lists.setToast({ message: `已刪除 ${item.name}`, duration: 5000, deleteId: item.id, link: <button ref={undoDeleteButton} type="button" className="toast-action" onClick={() => {
+      if (pendingDelete.current?.item.id === item.id) clearPendingDelete(false);
+      setHiddenDeletes((hidden) => hidden.filter((id) => id !== item.id));
+      lists.setToast({ message: `已復原 ${item.name}` });
+      focusFoodAction(item.id);
+    }}>復原</button> });
+    if (focusUndo) requestAnimationFrame(() => undoDeleteButton.current?.focus());
+  }
+  async function useFood(item: FoodItem, quantity?: number): Promise<SaveOutcome> {
+    if (pendingDelete.current) clearPendingDelete(true);
+    // Read the food from the list the save is computed from, so a family deletion seen by polling is not reported as used.
+    let original = undefined as FoodItem | undefined;
+    const outcome = await lists.inventory.update((current) => {
+      original = current.find((entry) => entry.id === item.id);
+      return current.map((entry) => entry.id === item.id
+        ? quantity === undefined ? { ...entry, status: 'consumed' as const } : { ...entry, quantity }
+        : entry);
+    }, { wait: true, silent: true, ownConflict: true });
+    if (outcome === 'saved') {
+      if (!original) {
+        lists.setToast({ message: `「${item.name}」已經被家人刪除了` });
+        return 'conflict';
+      }
+      const before = original;
+      lists.setToast({ message: quantity === undefined ? `${item.name} 已用完` : `${item.name} 剩 ${quantity} ${item.unit}`, duration: 5000,
+          link: <button type="button" className="toast-action" onClick={() => {
+            void lists.inventory.update((latest) => latest.map((entry) => entry.id === before.id
+              ? { ...entry, quantity: before.quantity, status: before.status, version: entry.version } : entry), { wait: true, silent: true, ownConflict: true }).then((restored) => {
+              if (restored === 'saved') { lists.setToast({ message: `已復原 ${item.name}` }); focusFoodAction(item.id); }
+              else if (restored === 'conflict') {
+                if (!lists.inventory.current().some((entry) => entry.id === item.id)) lists.setToast({ message: `「${item.name}」已經被家人刪除了` });
+                else { lists.setConflict(`「${item.name}」已經換成最新內容，剛剛的「用掉」沒有存。`); setConflictFoodId(item.id); }
+              } else lists.setError('沒有復原成功，請再試一次。');
+            });
+          }}>復原</button> });
+      return 'saved';
+    } else if (outcome === 'conflict') {
+      if (!lists.inventory.current().some((entry) => entry.id === item.id)) lists.setToast({ message: `「${item.name}」已經被家人刪除了` });
+      else { lists.setConflict(`「${item.name}」已經換成最新內容，剛剛的「用掉」沒有存。`); setConflictFoodId(item.id); }
+    } else if (outcome === 'failed') lists.setError('沒有儲存成功，請再試一次。');
+    return outcome;
+  }
+  useEffect(() => {
+    if (householdRef.current !== householdScope) { clearPendingDelete(true); householdRef.current = householdScope; }
+  }, [householdScope]);
+  useEffect(() => {
+    const abandon = () => clearPendingDelete(false);
+    window.addEventListener('pagehide', abandon);
+    return () => { window.removeEventListener('pagehide', abandon); clearPendingDelete(false); };
+  }, []);
+  /** Leaves the open panel's history entry; the location effect below then closes the panel. */
+  function closeSheetEntry() {
+    closing.current = true;
+    navigate(-1);
+  }
+
+  // The open panel owns one history entry, so the phone's back button closes the panel before leaving the page.
+  useEffect(() => {
+    const marked = Boolean((here.state as { sheet?: string } | null)?.sheet);
+    if ((sheet || useItem) && marked) sheetEntry.current = here.key;
+    else if (marked) navigate(sameAddress, { replace: true, state: null });
+    else if ((sheet || useItem) && sheetEntry.current) {
+      sheetEntry.current = null;
+      // Only the add or edit panel can hold the back press; a use panel on its own always closes.
+      const ask = !closing.current && sheet !== null && guard.current();
+      closing.current = false;
+      if (ask) {
+        // Keep the back guard armed immediately; a second pop can arrive before the pushed entry renders.
+        sheetEntry.current = 'pending';
+        navigate(sameAddress, { state: { sheet: sheet.mode } });
+      }
+      else { setSheet(null); setUseItem(null); }
+    }
+  }, [here.key]);
+  useEffect(() => {
+    if (sheet || !returnFocus.current) return;
+    if (returnFocus.current.isConnected) returnFocus.current.focus();
+    returnFocus.current = null;
+  }, [sheet]);
+  useEffect(() => {
+    if (useItem || !useReturnFocus.current) return;
+    const target = useReturnFocus.current;
+    requestAnimationFrame(() => { if (target.isConnected) target.focus(); });
+    useReturnFocus.current = null;
+  }, [useItem]);
+
+  const app = { lists, unset, lastPage, openAdd, openEdit, inventoryFilter, openUse, deleteFood,
+    hiddenDeleteIds: hiddenDeletes, conflictFoodId, clearFoodConflict: () => { setConflictFoodId(null); lists.setConflict(null); }, setFoodMenuOpen };
   const fab = lists.ready && (pathname === '/today' || pathname === '/inventory');
 
-  return <div className="shell">
+  return <div className={`shell${lists.toast ? ' toast-visible' : ''}`}>
     <a className="skip-link" href="#main">跳到主要內容</a>
     <header className="topbar"><Link className="household-chip" to="/household">{icons.household}{householdName}</Link></header>
     <main id="main" className={fab ? 'main has-fab' : 'main'}>
@@ -89,7 +356,11 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
         <Route path="*" element={<Redirect />} />
       </Routes>
     </main>
-    {fab && <button type="button" className="fab" aria-label="加入食材" onClick={openAdd}>{icons.plus}</button>}
+    {fab && <button type="button" className="fab" aria-label="加入食材" hidden={sheet !== null || foodMenuOpen}
+      onClick={(event) => openAdd(event.currentTarget)}>{icons.plus}</button>}
+    {sheet && <FoodSheet key={sheet.mode === 'edit' ? `edit:${sheet.item.id}` : 'add'} request={sheet} lists={lists} queue={queue}
+      moreOpen={moreOpen} guard={guard} close={closeSheetEntry} />}
+    {useItem && <UseFoodSheet item={useItem.item} close={closeSheetEntry} submit={(quantity) => useFood(useItem.item, quantity)} />}
     <aside className="sidebar">
       <p className="brand">鮮日子</p>
       <nav className="tabbar" aria-label="主要導覽">
@@ -99,9 +370,22 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
       </nav>
       <p className="side-foot"><strong>{householdName}</strong>{email}</p>
     </aside>
-    <div className="toast" role="status">{lists.toast && <><span>{lists.toast.message}</span>{lists.toast.link}</>}</div>
-    {lists.conflict !== null && <Banner className="banner conflict-notice" title="儲存衝突" text={lists.conflict}>
-      <button type="button" className="btn danger" aria-label="關閉儲存衝突提示" onClick={() => lists.setConflict(null)}>關閉</button>
+    <div ref={toastElement} className="toast" role="status" onMouseEnter={() => {
+      toastHovered.current = true;
+      syncToastInteraction();
+    }} onMouseLeave={() => {
+      toastHovered.current = false;
+      syncToastInteraction();
+    }} onFocus={() => {
+      toastFocused.current = true;
+      syncToastInteraction();
+    }} onBlur={(event) => {
+      if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+      toastFocused.current = false;
+      syncToastInteraction();
+    }}>{lists.toast && <><span>{lists.toast.message}</span>{lists.toast.link}</>}</div>
+    {lists.conflict !== null && <Banner className="banner conflict-notice" title={conflictFoodId ? '家人剛更新了這筆，請重新確認' : '儲存衝突'} text={lists.conflict}>
+      <button type="button" className="btn danger" aria-label="關閉儲存衝突提示" onClick={() => { lists.setConflict(null); setConflictFoodId(null); }}>關閉</button>
     </Banner>}
     <ScrollRestoration />
   </div>;

@@ -16,7 +16,20 @@ export const icons = {
   alert: svg(1.75, <><circle cx="12" cy="12" r="9" /><path d="M12 7.5v5.5M12 16.5v.01" /></>),
   down: svg(1.75, <path d="m6 9 6 6 6-6" />),
   check: svg(2, <path d="m5 12.5 4.5 4.5L19 7.5" />),
+  minus: svg(2, <path d="M5 12h14" />),
+  search: svg(2, <><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4.5 4.5" /></>),
+  more: svg(2.5, <><circle cx="5" cy="12" r=".7" /><circle cx="12" cy="12" r=".7" /><circle cx="19" cy="12" r=".7" /></>),
+  edit: svg(1.75, <><path d="m14 5 5 5M4 20l4.2-.9L19 8.3a2.1 2.1 0 0 0-3-3L5.2 16.1 4 20Z" /></>),
+  trash: svg(1.75, <><path d="M4 7h16M10 11v6M14 11v6M6 7l1 14h10l1-14M9 7V4h6v3" /></>),
+  partial: svg(1.75, <><circle cx="12" cy="12" r="9" /><path d="M12 3v9h9" /></>),
+  bulb: svg(1.75, <><path d="M9 18h6M10 21h4M8 14a6 6 0 1 1 8 0c-.8.7-1 1.5-1 2H9c0-.5-.2-1.3-1-2Z" /></>),
 };
+
+/**
+ * Stands in for ::backdrop where <dialog> has no showModal and the panel opens with the open attribute:
+ * it dims and blocks the page, and a click on it closes the panel as a click on the native backdrop would.
+ */
+export const SheetBackdrop = ({ onClose }: { onClose: () => void }) => <div className="sheet-backdrop" aria-hidden="true" onClick={onClose} />;
 
 export function Banner({ className, title, text, detail, children }: {
   className: string; title: string; text: string; detail?: string; children: ReactNode;
@@ -71,7 +84,7 @@ export function PageHeader({ app, title, sub, children }: { app: ShellApp; title
 }
 
 export function AddFoodButton({ app }: { app: ShellApp }) {
-  return app.lists.ready && <button type="button" className="btn primary desktop-only" onClick={app.openAdd}>{icons.plus}加入食材</button>;
+  return app.lists.ready && <button type="button" className="btn primary desktop-only" onClick={(event) => app.openAdd(event.currentTarget)}>{icons.plus}加入食材</button>;
 }
 
 /** Shows list content only once both family lists are available. */
