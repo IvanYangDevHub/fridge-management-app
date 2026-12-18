@@ -179,20 +179,36 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; a
 .sheet { z-index: 26; }
 .sheet-backdrop { position: fixed; z-index: 26; inset: 0; background: #20342a66; }
 .sheet-frame, .sheet-form { display: flex; flex-direction: column; min-height: 0; max-height: 92dvh; }
-.sheet-head { display: flex; align-items: center; justify-content: space-between; flex: none; min-height: 60px; padding: 0 var(--s4); border-bottom: 1px solid var(--border); }
+.sheet-head { display: flex; align-items: center; justify-content: space-between; flex: none; min-height: 52px; padding: 0 var(--s4); border-bottom: 1px solid var(--border); }
 .sheet-head h2 { font-size: var(--fs-lg); }
 .sheet-body { flex: 1; overflow: auto; padding: var(--s4); }
-.sheet-foot { flex: none; padding: var(--s3) var(--s4) calc(var(--s3) + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: var(--surface); }
+/* The food form is compact: its blocks are spaced by one 12px gap instead of their own margins. */
+.sheet-form > .sheet-body { display: flex; flex-direction: column; gap: var(--s3); padding: var(--s3) var(--s4); }
+.sheet-form > .sheet-body > * { flex: none; margin: 0; }
+/* A focused field scrolls into view with a little room around it (see the keyboard handling). */
+.sheet-form :is(input, select, button) { scroll-margin: var(--s2); }
+.sheet-foot { flex: none; padding: var(--s3) var(--s4) calc(var(--s3) + var(--sheet-safe-bottom, env(safe-area-inset-bottom))); border-top: 1px solid var(--border); background: var(--surface); }
+.sheet-form > .sheet-foot { padding-block: var(--s2) calc(var(--s2) + var(--sheet-safe-bottom, env(safe-area-inset-bottom))); }
 .field-block { display: grid; gap: var(--s2); margin-bottom: var(--s4); }
+.field-block .field-error { margin-top: 0; }
+.name-row { display: flex; align-items: center; gap: var(--s2); }
+/* The name gives up width to a growing amount, down to about 120px (less only with a long unit at 320px). */
+.name-row > .field { flex: 1 1 120px; min-width: 0; text-overflow: ellipsis; }
+.mini-quantity { display: flex; flex: none; align-items: center; height: 48px; padding-right: var(--s3); border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: #fff; }
+.mini-quantity.changed { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); }
+.mini-quantity .step { width: 44px; height: 46px; border: 0; background: transparent; }
+.mini-quantity .quantity { min-width: 36px; height: 46px; min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; text-align: center; -moz-appearance: textfield; }
+.mini-quantity .quantity::-webkit-inner-spin-button, .mini-quantity .quantity::-webkit-outer-spin-button { margin: 0; -webkit-appearance: none; }
+.mini-unit { color: var(--text-muted); font-size: var(--fs-sm); white-space: nowrap; }
 .field-head { display: flex; align-items: center; gap: var(--s2); }
 .field-head label, .segmented legend { color: var(--text); font-size: var(--fs-sm); font-weight: 700; }
 .stepper-row { display: grid; grid-template-columns: 48px 76px 48px minmax(80px, 1fr); gap: var(--s2); align-items: center; }
 .step { display: grid; place-items: center; width: 48px; height: 48px; border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: #fff; color: var(--primary); }
 .step svg { width: 18px; height: 18px; }
 .quantity { width: 76px; padding: 0 4px; text-align: center; font-variant-numeric: tabular-nums; }
-.unit { min-width: 0; }
-.quick-picks { display: flex; flex-wrap: wrap; gap: var(--s2); }
-.quick { min-height: var(--touch); padding: 0 14px; border: 1px solid var(--border-strong); border-radius: var(--r-pill); background: #fff; font-size: var(--fs-sm); font-weight: 600; }
+/* Five quick picks always fit one row: at 320px each is about 52px wide, enough for 「不設定」. */
+.quick-picks { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+.quick { min-width: 0; min-height: var(--touch); padding: 0 2px; white-space: nowrap; border: 1px solid var(--border-strong); border-radius: var(--r-pill); background: #fff; font-size: var(--fs-sm); font-weight: 600; }
 .quick[aria-pressed=true] { border-color: var(--primary); background: var(--primary); color: #fff; }
 .date-text, .suggest-hint { color: var(--text-muted); font-size: var(--fs-sm); }
 .suggest-hint { display: flex; align-items: flex-start; gap: var(--s2); }
@@ -201,7 +217,8 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; a
 .more-toggle { display: flex; align-items: center; gap: var(--s2); width: 100%; min-height: 48px; padding: 0 var(--s3); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); text-align: left; }
 .more-toggle .muted { flex: 1; text-align: right; font-size: var(--fs-sm); }
 .more-toggle svg { width: 18px; height: 18px; color: var(--text-muted); }
-.more-fields { display: grid; gap: var(--s3); padding-top: var(--s3); }
+.more-fields { display: grid; gap: var(--s3); }
+.more-fields .field-block { margin: 0; }
 .segmented { display: flex; gap: var(--s2); margin: 0; padding: 0; border: 0; }
 .segmented legend { margin-bottom: var(--s2); }
 .segmented label { position: relative; display: flex; flex: 1; align-items: center; justify-content: center; min-height: 44px; border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: #fff; }
@@ -221,6 +238,10 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; a
 .sheet-error-actions, .sheet-foot-actions { display: flex; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s2); }
 .sheet-foot-actions > * { flex: 1; }
 @keyframes sheet-up { from { transform: translateY(100%); } }
+/* Phones with the keyboard open (set by useKeyboardInset): the panel fits the visible height and its bottom sits on the
+   keyboard, which already covers the home indicator, so the bottom safe area is dropped. */
+.sheet.keyboard-open { --sheet-safe-bottom: 0px; }
+.sheet.keyboard-open, .sheet.keyboard-open .sheet-frame, .sheet.keyboard-open .sheet-form { max-height: var(--keyboard-max-height); }
 .sheet[open] { animation: sheet-up .2s ease-out; }
 @media (min-width: 960px) {
   .sheet { inset: 0 0 0 auto; width: 440px; height: 100dvh; max-height: none; border-radius: 0; box-shadow: -6px 0 24px #20342a33; }

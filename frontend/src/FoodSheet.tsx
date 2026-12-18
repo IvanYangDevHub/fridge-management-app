@@ -1,3 +1,4 @@
+import { flushSync } from 'react-dom';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react';
 import type { AddQueue, QueuedFood } from './addQueue';
 import { addDays, describeDate, pickFor, quickDate, type QuickPick } from './expiryDates';
@@ -5,7 +6,7 @@ import { categoryNames, localDate, locationNames, units } from './food';
 import type { FoodItem, Location } from './inventoryApi';
 import { suggestFor } from './shelfLifeRules';
 import type { Lists } from './Shell';
-import { useFallbackEscape } from './sheetDialog';
+import { useFallbackEscape, useKeyboardInset } from './sheetDialog';
 import { icons, SheetBackdrop } from './ui';
 
 export type SheetRequest =
@@ -81,6 +82,7 @@ function Sheet({ title, className, onClose, children }: { title: string; classNa
     };
   }, []);
   useFallbackEscape(!modal, onClose);
+  useKeyboardInset(dialog);
   return <>{!modal && <SheetBackdrop onClose={onClose} />}<dialog ref={dialog} className={`sheet ${className}`} aria-labelledby={titleId}
     onCancel={(event) => { event.preventDefault(); onClose(); }}
     onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
@@ -161,14 +163,15 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
   }
   function choosePick(pick: QuickPick) {
     if (pick === 'custom') {
-      edit({ pick }, 'expiresAt');
+      // Show the date field before focusing it, still inside the press, so the browser lets it open the picker.
+      flushSync(() => edit({ pick }, 'expiresAt'));
       const field = dateField.current!;
       field.focus();
       try { field.showPicker?.(); } catch { /* Not every browser lets a script open the date picker. */ }
     } else edit({ pick, expiresAt: pick === 'none' ? '' : quickDate(pick, today) }, 'expiresAt');
   }
   function selectedExpiry() {
-    // The date input is always visible. Read its displayed value at submit time so a cleared
+    // The date input stays in the page (hidden unless "custom"). Read its displayed value at submit time so a cleared
     // native date field can never fall back to an older suggestion held in React state.
     return dateField.current?.value || null;
   }
@@ -261,6 +264,9 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
   const latest = [...queue.entries].reverse().find((entry) => entry.status === 'added');
   const pills = queue.entries.slice(-shownPills);
   const hidden = queue.entries.length - pills.length;
+  const amountChanged = form.quantity !== '1' || form.unit !== '份';
+  const summary = [(editing || amountChanged) && amountValid && `${amount} ${form.unit}`, locationNames[form.location], categoryNames[form.category]]
+    .filter(Boolean).join(' · ');
   const hint = suggestion && [
     form.sources.location === 'suggested' && locationNames[form.location],
     form.sources.category === 'suggested' && categoryNames[form.category],
@@ -304,30 +310,30 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
 
         <div className="field-block">
           <div className="field-head"><label htmlFor={`${ids}-name`}>食材名稱</label><span className="muted">必填</span></div>
-          <input id={`${ids}-name`} ref={nameField} className="field" value={form.name} maxLength={60} placeholder="例如：鮮奶"
-            enterKeyHint="done" autoComplete="off" required aria-invalid={nameError || undefined}
-            aria-describedby={nameError ? `${ids}-name-error` : hint?.length ? `${ids}-hint` : undefined}
-            onChange={(event) => changeName(event.target.value)} />
+          <div className="name-row">
+            <input id={`${ids}-name`} ref={nameField} className="field" value={form.name} maxLength={60} placeholder="例如：鮮奶"
+              enterKeyHint="done" autoComplete="off" required aria-invalid={nameError || undefined}
+              aria-describedby={nameError ? `${ids}-name-error` : hint?.length ? `${ids}-hint` : undefined}
+              onChange={(event) => changeName(event.target.value)} />
+            {/* The amount sits beside the name; its unit is only shown here and is chosen under "more fields". */}
+            <div className={`mini-quantity${amountChanged ? ' changed' : ''}`}>
+              <button type="button" className="step" aria-label="減少數量" disabled={!amountValid || amount - 1 <= 0}
+                onClick={() => edit({ quantity: String(amount - 1) })}>{icons.minus}</button>
+              <label className="sr-only" htmlFor={`${ids}-quantity`}>數量</label>
+              <input id={`${ids}-quantity`} ref={quantityField} className="quantity" type="number" inputMode="decimal" min="0" step="any"
+                value={form.quantity} style={{ width: `${Math.max(2, form.quantity.length) + 1}ch` }} aria-invalid={!amountValid || undefined}
+                aria-describedby={amountValid ? `${ids}-unit-text` : `${ids}-unit-text ${ids}-quantity-error`}
+                onChange={(event) => edit({ quantity: event.target.value })} />
+              <button type="button" className="step" aria-label="增加數量"
+                onClick={() => edit({ quantity: String((amountValid ? amount : 0) + 1) })}>{icons.plus}</button>
+              <span className="mini-unit" aria-hidden="true">{form.unit}</span>
+              <span className="sr-only" id={`${ids}-unit-text`}>單位：{form.unit}</span>
+            </div>
+          </div>
           {nameError && <p className="field-error" id={`${ids}-name-error`}>請輸入食材名稱</p>}
+          {!amountValid && <p className="field-error" id={`${ids}-quantity-error`}>數量要大於 0</p>}
           {hint && hint.length > 0 && <p className="suggest-hint" id={`${ids}-hint`}>{icons.bulb}
             <span>已依「{suggestion!.word}」帶入建議：{hint.join(' · ')}。可以直接改。</span></p>}
-        </div>
-
-        <div className="field-block">
-          <div className="field-head"><label htmlFor={`${ids}-quantity`}>數量</label></div>
-          <div className="stepper-row">
-            <button type="button" className="step" aria-label="減少數量" disabled={!amountValid || amount - 1 <= 0}
-              onClick={() => edit({ quantity: String(amount - 1) })}>{icons.minus}</button>
-            <input id={`${ids}-quantity`} ref={quantityField} className="field quantity" type="number" inputMode="decimal" min="0" step="any"
-              value={form.quantity} aria-invalid={!amountValid || undefined} aria-describedby={amountValid ? undefined : `${ids}-quantity-error`}
-              onChange={(event) => edit({ quantity: event.target.value })} />
-            <button type="button" className="step" aria-label="增加數量"
-              onClick={() => edit({ quantity: String((amountValid ? amount : 0) + 1) })}>{icons.plus}</button>
-            <label className="unit"><span className="sr-only">單位</span><select className="field" value={form.unit} onChange={(event) => edit({ unit: event.target.value })}>
-              {[...new Set([...units, form.unit])].map((value) => <option key={value}>{value}</option>)}
-            </select></label>
-          </div>
-          {!amountValid && <p className="field-error" id={`${ids}-quantity-error`}>數量要大於 0</p>}
         </div>
 
         <div className="field-block">
@@ -336,16 +342,23 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
             {quickPicks.map(([pick, label]) => <button type="button" key={pick} className="quick" aria-pressed={form.pick === pick}
               onClick={() => choosePick(pick)}>{label}</button>)}
           </div>
-          <input id={`${ids}-date`} ref={dateField} className="field" type="date" value={form.expiresAt}
-            aria-describedby={form.expiresAt ? `${ids}-date-text` : undefined}
-            onChange={(event) => edit({ expiresAt: event.target.value, pick: pickFor(event.target.value || null, today) }, 'expiresAt')} />
-          {form.expiresAt && <p className="date-text" id={`${ids}-date-text`}>{describeDate(form.expiresAt, today)}</p>}
+          {/* Typing a date keeps "custom" chosen, so the field does not vanish while it is being filled in. */}
+          <input id={`${ids}-date`} ref={dateField} className="field" type="date" value={form.expiresAt} hidden={form.pick !== 'custom'}
+            aria-describedby={`${ids}-date-text`}
+            onChange={(event) => edit({ expiresAt: event.target.value, pick: 'custom' }, 'expiresAt')} />
+          <p className="date-text" id={`${ids}-date-text`}>{form.expiresAt ? describeDate(form.expiresAt, today) : '未設定到期日'}</p>
         </div>
 
         <button type="button" className="more-toggle" aria-expanded={more} aria-controls={`${ids}-more`} onClick={toggleMore}>
-          <strong>更多欄位</strong><span className="muted">{locationNames[form.location]} · {categoryNames[form.category]}</span>{icons.down}
+          <strong>更多欄位</strong><span className="muted">{summary}</span>{icons.down}
         </button>
         <div id={`${ids}-more`} className="more-fields" hidden={!more}>
+          <div className="field-block">
+            <div className="field-head"><label htmlFor={`${ids}-unit`}>單位</label></div>
+            <select id={`${ids}-unit`} className="field" value={form.unit} onChange={(event) => edit({ unit: event.target.value })}>
+              {[...new Set([...units, form.unit])].map((value) => <option key={value}>{value}</option>)}
+            </select>
+          </div>
           <fieldset className="segmented">
             <legend>保存位置{!editing && form.sources.location === 'suggested' && <Tag />}</legend>
             {(Object.keys(locationNames) as Location[]).map((value) => <label key={value} className={form.location === value ? 'selected' : undefined}>
