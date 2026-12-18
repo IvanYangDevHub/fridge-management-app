@@ -187,6 +187,8 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; a
 .sheet-form > .sheet-body > * { flex: none; margin: 0; }
 /* A focused field scrolls into view with a little room around it (see the keyboard handling). */
 .sheet-form :is(input, select, button) { scroll-margin: var(--s2); }
+/* Only the panel's date field shrinks to fit a date. `auto`/`fit-content` would collapse it to 57.6px in WebKit, so it is a fixed rem that never outgrows a narrow panel. */
+.sheet-form input[type="date"] { width: min(11.25rem, 100%); min-width: 0; }
 .sheet-foot { flex: none; padding: var(--s3) var(--s4) calc(var(--s3) + var(--sheet-safe-bottom, env(safe-area-inset-bottom))); border-top: 1px solid var(--border); background: var(--surface); }
 .sheet-form > .sheet-foot { padding-block: var(--s2) calc(var(--s2) + var(--sheet-safe-bottom, env(safe-area-inset-bottom))); }
 .field-block { display: grid; gap: var(--s2); margin-bottom: var(--s4); }
@@ -221,6 +223,9 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; a
 .more-toggle svg { width: 18px; height: 18px; color: var(--text-muted); }
 .more-fields { display: grid; gap: var(--s3); }
 .more-fields .field-block { margin: 0; }
+/* Unit | category, two equal columns; the shared label-row height keeps both selects level when one label carries the "suggested" tag. */
+.more-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s3); align-items: start; }
+.more-pair .field-head { min-height: 1.5rem; }
 .segmented { display: flex; gap: var(--s2); margin: 0; padding: 0; border: 0; }
 .segmented legend { margin-bottom: var(--s2); }
 .segmented label { position: relative; display: flex; flex: 1; align-items: center; justify-content: center; min-height: 44px; border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: #fff; }

@@ -353,11 +353,20 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
           <strong>更多欄位</strong><span className="muted">{summary}</span>{icons.down}
         </button>
         <div id={`${ids}-more`} className="more-fields" hidden={!more}>
-          <div className="field-block">
-            <div className="field-head"><label htmlFor={`${ids}-unit`}>單位</label></div>
-            <select id={`${ids}-unit`} className="field" value={form.unit} onChange={(event) => edit({ unit: event.target.value })}>
-              {[...new Set([...units, form.unit])].map((value) => <option key={value}>{value}</option>)}
-            </select>
+          {/* Unit and category sit side by side; the storage location goes on the row below. */}
+          <div className="more-pair">
+            <div className="field-block">
+              <div className="field-head"><label htmlFor={`${ids}-unit`}>單位</label></div>
+              <select id={`${ids}-unit`} className="field" value={form.unit} onChange={(event) => edit({ unit: event.target.value })}>
+                {[...new Set([...units, form.unit])].map((value) => <option key={value}>{value}</option>)}
+              </select>
+            </div>
+            <div className="field-block">
+              <div className="field-head"><label htmlFor={`${ids}-category`}>分類</label>{!editing && form.sources.category === 'suggested' && <Tag />}</div>
+              <select id={`${ids}-category`} className="field" value={form.category} onChange={(event) => edit({ category: event.target.value }, 'category')}>
+                {Object.entries(categoryNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </div>
           </div>
           <fieldset className="segmented">
             <legend>保存位置{!editing && form.sources.location === 'suggested' && <Tag />}</legend>
@@ -367,12 +376,6 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
               <span>{locationNames[value]}</span>
             </label>)}
           </fieldset>
-          <div className="field-block">
-            <div className="field-head"><label htmlFor={`${ids}-category`}>分類</label>{!editing && form.sources.category === 'suggested' && <Tag />}</div>
-            <select id={`${ids}-category`} className="field" value={form.category} onChange={(event) => edit({ category: event.target.value }, 'category')}>
-              {Object.entries(categoryNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-            </select>
-          </div>
           <small>保存期限僅供建議，請依包裝與實際狀態確認。</small>
         </div>
       </div>
