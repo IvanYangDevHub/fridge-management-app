@@ -468,6 +468,27 @@ test('with the keyboard open, the focused field is scrolled into the panel\'s vi
 
     fireEvent.click(screen.getByRole('button', { name: '自訂' }));
     expect(scrolled.mock.contexts.at(-1)).toContainElement(screen.getByLabelText('到期日', { selector: 'input' }));
+
+    // A control outside any field block, like the close button, is scrolled into view by itself.
+    const closeButton = screen.getByRole('button', { name: '關閉' });
+    closeButton.focus();
+    expect(scrolled.mock.contexts.at(-1)).toBe(closeButton);
+  } finally {
+    vi.unstubAllGlobals();
+    delete (Element.prototype as Partial<Element>).scrollIntoView;
+  }
+});
+
+test('when the keyboard opens while focus is outside the panel, nothing on the page is scrolled', async () => {
+  const { move } = phoneViewport();
+  const scrolled = vi.fn();
+  Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: scrolled });
+  try {
+    setup();
+    (document.activeElement as HTMLElement).blur();
+    move(538, 0);
+    await waitFor(() => expect(openDialog()).toHaveClass('keyboard-open'));
+    expect(scrolled).not.toHaveBeenCalled();
   } finally {
     vi.unstubAllGlobals();
     delete (Element.prototype as Partial<Element>).scrollIntoView;

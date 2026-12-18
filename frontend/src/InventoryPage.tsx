@@ -47,7 +47,8 @@ function Inventory({ app, active }: { app: ShellApp; active: FoodItem[] }) {
   useEffect(() => {
     if (!menu) return;
     const trigger = menuTrigger.current;
-    const returnFocus = () => { if (trigger?.isConnected) trigger.focus({ preventScroll: true }); };
+    // Focusing a "⋯" that has left the page does nothing, so no check is needed for that.
+    const returnFocus = () => trigger?.focus({ preventScroll: true });
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Node;
       if (menuElement.current?.contains(target) || trigger?.contains(target)) return;
@@ -56,7 +57,7 @@ function Inventory({ app, active }: { app: ShellApp; active: FoodItem[] }) {
       setTimeout(() => { if (!document.activeElement || document.activeElement === document.body) returnFocus(); });
     };
     const closeOnViewportChange = () => {
-      const focusInMenu = menuElement.current?.contains(document.activeElement) ?? false;
+      const focusInMenu = menuElement.current?.contains(document.activeElement);
       setMenu(null);
       if (focusInMenu) returnFocus();
     };

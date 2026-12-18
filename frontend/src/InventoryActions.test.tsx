@@ -374,6 +374,19 @@ test('scrolling the page closes the more menu and puts focus back on its "⋯"',
   expect(more).toHaveFocus();
 });
 
+test('scrolling while focus has already left the more menu closes it but leaves focus where it is', async () => {
+  renderInventory();
+  await screen.findByText('鮮奶', { selector: 'strong' });
+  fireEvent.click(screen.getByRole('button', { name: '更多操作：白米' }));
+  const searchField = screen.getByRole('searchbox', { name: '搜尋食材' });
+  searchField.focus();
+
+  fireEvent.scroll(window);
+
+  expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  expect(searchField).toHaveFocus();
+});
+
 test('a consumed food can be restored from the success toast', async () => {
   const fetcher = renderInventory();
   await act(async () => {});
