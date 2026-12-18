@@ -4,11 +4,11 @@ import { useEffect, useRef, type RefObject } from 'react';
  * Without showModal a `<dialog open>` gets no native `cancel` event, so Escape is handled here instead:
  * it runs the same close a native cancel would (the panel may still ask first).
  */
-export function useFallbackEscape(fallback: boolean, onClose: () => void) {
+export function useFallbackEscape(enabled: boolean, onClose: () => void) {
   const latest = useRef(onClose);
   latest.current = onClose;
   useEffect(() => {
-    if (!fallback) return;
+    if (!enabled) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       event.preventDefault();
@@ -16,7 +16,7 @@ export function useFallbackEscape(fallback: boolean, onClose: () => void) {
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [fallback]);
+  }, [enabled]);
 }
 
 /** Narrower than this the panel is a bottom sheet; wider it is the desktop side panel, which the keyboard never covers. */

@@ -55,18 +55,18 @@ function Inventory({ app, active }: { app: ShellApp; active: FoodItem[] }) {
       // Runs after the press has moved focus (or not); it outlives this effect, which ends as the menu closes.
       setTimeout(() => { if (!document.activeElement || document.activeElement === document.body) returnFocus(); });
     };
-    const onScroll = () => {
+    const closeOnViewportChange = () => {
       const focusInMenu = menuElement.current?.contains(document.activeElement) ?? false;
       setMenu(null);
       if (focusInMenu) returnFocus();
     };
     document.addEventListener('pointerdown', onPointerDown, true);
-    window.addEventListener('scroll', onScroll, true);
-    window.addEventListener('resize', onScroll);
+    window.addEventListener('scroll', closeOnViewportChange, true);
+    window.addEventListener('resize', closeOnViewportChange);
     return () => {
       document.removeEventListener('pointerdown', onPointerDown, true);
-      window.removeEventListener('scroll', onScroll, true);
-      window.removeEventListener('resize', onScroll);
+      window.removeEventListener('scroll', closeOnViewportChange, true);
+      window.removeEventListener('resize', closeOnViewportChange);
     };
   }, [menu]);
   useEffect(() => {

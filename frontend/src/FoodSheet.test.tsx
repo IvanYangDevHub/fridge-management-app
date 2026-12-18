@@ -407,29 +407,29 @@ function phoneViewport(width = 402) {
   });
   return { move };
 }
-const sheetDialog = () => document.querySelector('dialog')!;
+const openDialog = () => document.querySelector('dialog')!;
 
 test('on a phone the panel sits on top of the keyboard and goes back to the bottom once the keyboard closes', async () => {
   const { move } = phoneViewport();
   try {
     setup();
-    expect(sheetDialog()).not.toHaveClass('keyboard-open');
+    expect(openDialog()).not.toHaveClass('keyboard-open');
 
     // The keyboard takes 336px: the panel's bottom moves to its top edge and the panel fits the visible height.
     move(538, 0);
-    await waitFor(() => expect(sheetDialog()).toHaveClass('keyboard-open'));
-    expect(sheetDialog().style.bottom).toBe('336px');
-    expect(sheetDialog().style.maxHeight).toBe('538px');
+    await waitFor(() => expect(openDialog()).toHaveClass('keyboard-open'));
+    expect(openDialog().style.bottom).toBe('336px');
+    expect(openDialog().style.maxHeight).toBe('538px');
 
     // Safari pans the visible area down to reveal a field; the panel follows it.
     move(538, 170, 'scroll');
-    await waitFor(() => expect(sheetDialog().style.bottom).toBe('166px'));
+    await waitFor(() => expect(openDialog().style.bottom).toBe('166px'));
 
     // The keyboard closes but iOS 26 can leave offsetTop behind: only the height decides.
     move(874, 170);
-    await waitFor(() => expect(sheetDialog()).not.toHaveClass('keyboard-open'));
-    expect(sheetDialog().style.bottom).toBe('');
-    expect(sheetDialog().style.maxHeight).toBe('');
+    await waitFor(() => expect(openDialog()).not.toHaveClass('keyboard-open'));
+    expect(openDialog().style.bottom).toBe('');
+    expect(openDialog().style.maxHeight).toBe('');
   } finally { vi.unstubAllGlobals(); }
 });
 
@@ -439,8 +439,8 @@ test('a small change in the visible height, like Safari\'s toolbar, is not taken
     setup();
     move(874 - 80, 0);
     await new Promise((resolve) => requestAnimationFrame(resolve));
-    expect(sheetDialog()).not.toHaveClass('keyboard-open');
-    expect(sheetDialog().style.bottom).toBe('');
+    expect(openDialog()).not.toHaveClass('keyboard-open');
+    expect(openDialog().style.bottom).toBe('');
   } finally { vi.unstubAllGlobals(); }
 });
 
@@ -450,8 +450,8 @@ test('the desktop side panel ignores the visual viewport', async () => {
     setup();
     move(538, 0);
     await new Promise((resolve) => requestAnimationFrame(resolve));
-    expect(sheetDialog()).not.toHaveClass('keyboard-open');
-    expect(sheetDialog().style.bottom).toBe('');
+    expect(openDialog()).not.toHaveClass('keyboard-open');
+    expect(openDialog().style.bottom).toBe('');
   } finally { vi.unstubAllGlobals(); }
 });
 
