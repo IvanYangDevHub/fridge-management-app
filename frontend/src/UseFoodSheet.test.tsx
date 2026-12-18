@@ -139,3 +139,11 @@ test('the use panel opens on full use, moves to the quantity for partial use, an
   nextFrame();
   expect(screen.getByRole('button', { name: '用掉一部分' })).toHaveFocus();
 });
+
+test('without showModal, Escape closes the use panel directly', () => {
+  // jsdom has no showModal, as in older browsers, so no native cancel event reaches the dialog.
+  const close = vi.fn();
+  render(<UseFoodSheet item={food} submit={vi.fn()} close={close} />);
+  fireEvent.keyDown(screen.getByRole('button', { name: '全部用完' }), { key: 'Escape' });
+  expect(close).toHaveBeenCalledOnce();
+});

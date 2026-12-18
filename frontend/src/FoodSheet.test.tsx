@@ -6,6 +6,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { FoodSheet } from './FoodSheet';
 import type { FoodItem } from './inventoryApi';
 import type { QueuedFood } from './addQueue';
+import styles from './styles.css?raw';
 
 const item: FoodItem = { id: 'milk', name: '鮮奶', quantity: 2, unit: '瓶', location: 'fridge', category: 'dairy', expiresAt: null, createdAt: '2026-01-01', status: 'active', version: 1 };
 function setup(mode: 'add' | 'edit' = 'add', outcome: string = 'saved', failed: QueuedFood[] = [], current: FoodItem[] = [item], name?: string, editItem: FoodItem = item, strict = false) {
@@ -18,9 +19,12 @@ function setup(mode: 'add' | 'edit' = 'add', outcome: string = 'saved', failed: 
   const lists = { inventory: { update, current: () => current }, setToast: vi.fn() };
   const moreOpen = { current: false };
   const guard = { current: () => false };
-  const sheet = <FoodSheet request={mode === 'edit' ? { mode, item: editItem, trigger: null } : { mode, name, location: 'fridge', trigger: null }} lists={lists as never} queue={queue as never} moreOpen={moreOpen} guard={guard} close={close} />;
-  render(strict ? <StrictMode>{sheet}</StrictMode> : sheet);
-  return { close, update, queue, lists, moreOpen, guard };
+  const request = mode === 'edit' ? { mode, item: editItem, trigger: null } : { mode, name, location: 'fridge' as const, trigger: null };
+  const sheet = (entries: QueuedFood[]) => <FoodSheet request={request} lists={lists as never} queue={{ ...queue, entries } as never} moreOpen={moreOpen} guard={guard} close={close} />;
+  const { rerender } = render(strict ? <StrictMode>{sheet(failed)}</StrictMode> : sheet(failed));
+  /** Renders the panel again as the queue would after it changed. */
+  const showQueue = (entries: QueuedFood[]) => rerender(sheet(entries));
+  return { close, update, queue, lists, moreOpen, guard, showQueue };
 }
 const submit = () => fireEvent.submit(document.querySelector('form')!);
 let dialogMethods: [PropertyDescriptor | undefined, PropertyDescriptor | undefined] | undefined;
@@ -308,4 +312,257 @@ test('under StrictMode, whose effects mount, clean up and mount again, saving an
   await waitFor(() => expect(close).toHaveBeenCalled());
   expect(lists.setToast).toHaveBeenCalledWith({ message: '庫存已儲存' });
   expect(screen.getByRole('button', { name: '儲存變更' })).not.toBeDisabled();
+});
+
+test('without showModal, Escape closes an untouched panel and asks first when typed content would be lost', () => {
+  // jsdom has no showModal, as in older browsers: the panel opens with the open attribute and gets no native cancel event.
+  const { close } = setup();
+  fireEvent.keyDown(screen.getByLabelText('食材名稱'), { key: 'Escape' });
+  expect(close).toHaveBeenCalledOnce();
+  cleanup();
+
+  const typed = setup();
+  fireEvent.change(screen.getByLabelText('食材名稱'), { target: { value: '未送出的牛奶' } });
+  fireEvent.keyDown(screen.getByLabelText('食材名稱'), { key: 'Escape' });
+  expect(screen.getByText('剛剛輸入的「未送出的牛奶」還沒加入，要放棄嗎？')).toBeInTheDocument();
+  expect(typed.close).not.toHaveBeenCalled();
+});
+
+test('the date field appears only for "custom"; the other picks keep a one-line date description', () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-18T04:00:00Z'));
+  try {
+    const { queue } = setup();
+    const date = screen.getByLabelText('到期日', { selector: 'input' });
+    expect(date).not.toBeVisible();
+    expect(screen.getByText('未設定到期日')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '自訂' }));
+    expect(date).toBeVisible();
+    expect(date).toHaveFocus();
+
+    fireEvent.click(screen.getByRole('button', { name: '1 週' }));
+    expect(date).not.toBeVisible();
+    expect(screen.getByText('12月25日（五），7 天後')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('食材名稱'), { target: { value: '白米' } });
+    submit();
+    expect(queue.add).toHaveBeenCalledWith(expect.objectContaining({ name: '白米', expiresAt: '2026-12-25' }));
+  } finally { vi.useRealTimers(); }
+});
+
+test('a suggestion that matches no quick pick (eggs, 21 days) counts as "custom" and shows its filled-in date', () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-18T04:00:00Z'));
+  try {
+    setup();
+    fireEvent.change(screen.getByLabelText('食材名稱'), { target: { value: '雞蛋' } });
+    expect(screen.getByRole('button', { name: '自訂' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByLabelText('到期日', { selector: 'input' })).toBeVisible();
+    expect(screen.getByLabelText('到期日', { selector: 'input' })).toHaveValue('2027-01-08');
+  } finally { vi.useRealTimers(); }
+});
+
+test('an edit whose date is not a quick pick opens with the date field shown', () => {
+  setup('edit', 'saved', [], [item], undefined, { ...item, expiresAt: '2030-05-05' });
+  expect(screen.getByLabelText('到期日', { selector: 'input' })).toBeVisible();
+  expect(screen.getByLabelText('到期日', { selector: 'input' })).toHaveValue('2030-05-05');
+});
+
+test('the unit is chosen under "more fields" while the quantity beside the name shows it, and the summary lists a changed amount', () => {
+  setup();
+  const more = screen.getByRole('button', { name: /更多欄位/ });
+  const moreFields = document.getElementById(more.getAttribute('aria-controls')!)!;
+  expect(moreFields).toContainElement(screen.getByLabelText('單位'));
+  expect(screen.getByLabelText('數量')).toHaveAccessibleDescription('單位：份');
+  expect(more).toHaveTextContent(/^更多欄位冷藏 · 其他$/);
+
+  fireEvent.click(more);
+  fireEvent.change(screen.getByLabelText('單位'), { target: { value: '瓶' } });
+  expect(screen.getByLabelText('數量')).toHaveAccessibleDescription('單位：瓶');
+  expect(more).toHaveTextContent(/^更多欄位1 瓶 · 冷藏 · 其他$/);
+  fireEvent.click(screen.getByRole('button', { name: '增加數量' }));
+  expect(more).toHaveTextContent(/^更多欄位2 瓶 · 冷藏 · 其他$/);
+});
+
+test('an invalid quantity is reported beside the name without opening "more fields"', () => {
+  setup();
+  fireEvent.change(screen.getByLabelText('食材名稱'), { target: { value: '蘋果' } });
+  fireEvent.change(screen.getByLabelText('數量'), { target: { value: '0' } });
+  submit();
+  expect(screen.getByText('數量要大於 0')).toBeVisible();
+  expect(screen.getByLabelText('數量')).toHaveFocus();
+  expect(screen.getByRole('button', { name: /更多欄位/ })).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('the edit panel\'s summary always shows the amount', () => {
+  setup('edit');
+  expect(screen.getByRole('button', { name: /更多欄位/ })).toHaveTextContent(/^更多欄位2 瓶 · 冷藏 · 乳製品$/);
+});
+
+/** A phone window (iPhone 17 Pro, 402 × 874) whose visual viewport a test can shrink and move like the iOS keyboard does. */
+function phoneViewport(width = 402, height = 874) {
+  const viewport = Object.assign(new EventTarget(), { width, height, offsetTop: 0 });
+  vi.stubGlobal('visualViewport', viewport);
+  vi.stubGlobal('innerWidth', width);
+  vi.stubGlobal('innerHeight', height);
+  const move = (height: number, offsetTop: number, type = 'resize') => act(() => {
+    Object.assign(viewport, { height, offsetTop });
+    viewport.dispatchEvent(new Event(type));
+  });
+  return { move };
+}
+const openDialog = () => document.querySelector('dialog')!;
+
+test('on a phone the panel sits on top of the keyboard and goes back to the bottom once the keyboard closes', async () => {
+  const { move } = phoneViewport();
+  try {
+    setup();
+    expect(openDialog()).not.toHaveClass('keyboard-open');
+
+    // The keyboard takes 336px: the panel's bottom moves to its top edge and the panel fits the visible height.
+    move(538, 0);
+    await waitFor(() => expect(openDialog()).toHaveClass('keyboard-open'));
+    expect(openDialog().style.bottom).toBe('336px');
+    expect(openDialog().style.maxHeight).toBe('538px');
+
+    // Safari pans the visible area down to reveal a field; the panel follows it.
+    move(538, 170, 'scroll');
+    await waitFor(() => expect(openDialog().style.bottom).toBe('166px'));
+
+    // The keyboard closes but iOS 26 can leave offsetTop behind: only the height decides.
+    move(874, 170);
+    await waitFor(() => expect(openDialog()).not.toHaveClass('keyboard-open'));
+    expect(openDialog().style.bottom).toBe('');
+    expect(openDialog().style.maxHeight).toBe('');
+  } finally { vi.unstubAllGlobals(); }
+});
+
+test('a small change in the visible height, like Safari\'s toolbar, is not taken for the keyboard', async () => {
+  const { move } = phoneViewport();
+  try {
+    setup();
+    move(874 - 80, 0);
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(openDialog()).not.toHaveClass('keyboard-open');
+    expect(openDialog().style.bottom).toBe('');
+  } finally { vi.unstubAllGlobals(); }
+});
+
+test('the desktop side panel ignores the visual viewport', async () => {
+  const { move } = phoneViewport(1280);
+  try {
+    setup();
+    move(538, 0);
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(openDialog()).not.toHaveClass('keyboard-open');
+    expect(openDialog().style.bottom).toBe('');
+  } finally { vi.unstubAllGlobals(); }
+});
+
+test('with the keyboard open, the focused field is scrolled into the panel\'s view, and so is each field focused next', async () => {
+  const { move } = phoneViewport();
+  const scrolled = vi.fn();
+  Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: scrolled });
+  try {
+    setup();
+    move(538, 0);
+    await waitFor(() => expect(scrolled).toHaveBeenCalled());
+    expect(scrolled.mock.contexts.at(-1)).toContainElement(screen.getByLabelText('食材名稱'));
+    expect(scrolled).toHaveBeenLastCalledWith({ block: 'nearest' });
+
+    fireEvent.click(screen.getByRole('button', { name: '自訂' }));
+    expect(scrolled.mock.contexts.at(-1)).toContainElement(screen.getByLabelText('到期日', { selector: 'input' }));
+
+    // A control outside any field block, like the close button, is scrolled into view by itself.
+    const closeButton = screen.getByRole('button', { name: '關閉' });
+    closeButton.focus();
+    expect(scrolled.mock.contexts.at(-1)).toBe(closeButton);
+  } finally {
+    vi.unstubAllGlobals();
+    delete (Element.prototype as Partial<Element>).scrollIntoView;
+  }
+});
+
+test('when the keyboard opens while focus is outside the panel, nothing on the page is scrolled', async () => {
+  const { move } = phoneViewport();
+  const scrolled = vi.fn();
+  Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: scrolled });
+  try {
+    setup();
+    (document.activeElement as HTMLElement).blur();
+    move(538, 0);
+    await waitFor(() => expect(openDialog()).toHaveClass('keyboard-open'));
+    expect(scrolled).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+    delete (Element.prototype as Partial<Element>).scrollIntoView;
+  }
+});
+
+test('at 320px with the keyboard open, the name field is scrolled back into view once the "added" row pushes it down', async () => {
+  // 320 × 568 (iPhone SE 1st gen) with a 300px keyboard: so little is visible that the new row pushes the name field
+  // under the "加入清單" bar. Focus never leaves the name field, so no focusin can bring it back.
+  const { move } = phoneViewport(320, 568);
+  const scrolled = vi.fn();
+  Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: scrolled });
+  try {
+    const { showQueue } = setup();
+    move(268, 0);
+    await waitFor(() => expect(scrolled).toHaveBeenCalled());
+    const name = screen.getByLabelText('食材名稱');
+    fireEvent.change(name, { target: { value: '鮮奶' } });
+    submit();
+    expect(name).toHaveFocus();
+    scrolled.mockClear();
+
+    // The queue shows the row: first while sending, then again once it is added and its text grows.
+    showQueue([{ key: 'a', item: { ...item, name: '鮮奶' }, status: 'sending', retried: false }]);
+    await waitFor(() => expect(scrolled).toHaveBeenCalled());
+    expect(scrolled.mock.contexts.at(-1)).toContainElement(name);
+    expect(scrolled).toHaveBeenLastCalledWith({ block: 'nearest' });
+    scrolled.mockClear();
+    showQueue([{ key: 'a', item: { ...item, name: '鮮奶' }, status: 'added', retried: false }]);
+    await waitFor(() => expect(scrolled).toHaveBeenCalled());
+    expect(scrolled.mock.contexts.at(-1)).toContainElement(name);
+    expect(name).toHaveFocus();
+  } finally {
+    vi.unstubAllGlobals();
+    delete (Element.prototype as Partial<Element>).scrollIntoView;
+  }
+});
+
+test('without the keyboard, the panel\'s content changing scrolls nothing', async () => {
+  phoneViewport(320, 568);
+  const scrolled = vi.fn();
+  Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: scrolled });
+  try {
+    const { showQueue } = setup();
+    showQueue([{ key: 'a', item: { ...item, name: '鮮奶' }, status: 'added', retried: false }]);
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await act(async () => {});
+    expect(screen.getByRole('status')).toHaveTextContent('已加入 鮮奶');
+    expect(scrolled).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+    delete (Element.prototype as Partial<Element>).scrollIntoView;
+  }
+});
+
+test('the "more fields" summary stays on one line and ends in "…" when it does not fit, yet is read out in full', () => {
+  const sheet = document.createElement('style');
+  sheet.textContent = styles;
+  document.head.append(sheet);
+  try {
+    setup('edit');
+    const toggle = screen.getByRole('button', { name: /更多欄位/ });
+    // At 320px "125 公克 · 冷藏 · 乳製品" broke "品" onto a second line.
+    const summary = getComputedStyle(toggle.querySelector('.muted')!);
+    expect(summary.whiteSpace).toBe('nowrap');
+    expect(summary.overflow).toBe('hidden');
+    expect(summary.textOverflow).toBe('ellipsis');
+    expect(summary.minWidth).toBe('0px');
+    // The title must not shrink to make room; the summary gives way instead.
+    expect(getComputedStyle(toggle.querySelector('strong')!).flexShrink).toBe('0');
+    expect(toggle).toHaveAccessibleName(/^更多欄位\s*2 瓶 · 冷藏 · 乳製品$/);
+  } finally { sheet.remove(); }
 });

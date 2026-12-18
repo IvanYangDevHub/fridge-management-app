@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { useEffect, useState } from 'react';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
 import { afterEach, expect, test, vi } from 'vitest';
@@ -289,6 +290,25 @@ test.each(['/today', '/inventory'])('the conflict row on %s wraps its message on
   } finally { sheet.remove(); }
 });
 
+test.each(['/today', '/inventory'])('on %s the conflict notice\'s "知道了" stays on one line and lets the message wrap instead', async (path) => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-12-17T04:00:00Z'));
+  const sheet = document.createElement('style');
+  sheet.textContent = styles;
+  document.head.append(sheet);
+  try {
+    renderInventory(path, [{ ...foods[0], expiresAt: '2026-12-17' }], true);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name: '用掉 鮮奶' }));
+    fireEvent.click(screen.getByRole('button', { name: '全部用完' }));
+    await act(async () => {});
+    // At 320px "知道了" broke into "知道／了"; the button must neither wrap nor shrink.
+    const ok = getComputedStyle(screen.getByRole('button', { name: '知道了' }));
+    expect(ok.whiteSpace).toBe('nowrap');
+    expect(ok.flexShrink).toBe('0');
+  } finally { sheet.remove(); }
+});
+
 test('the "+" steps aside while a row\'s more menu is open, so it cannot cover that row', async () => {
   renderInventory();
   const fab = () => document.querySelector<HTMLButtonElement>('.fab')!;
@@ -303,6 +323,68 @@ test('the "+" steps aside while a row\'s more menu is open, so it cannot cover t
   fireEvent.click(screen.getByRole('link', { name: '今天' }));
   await screen.findByRole('heading', { name: '今天' });
   expect(fab()).not.toHaveAttribute('hidden');
+});
+
+test('pressing outside the more menu closes it, brings the "+" back and returns a stranded focus to its "⋯"', async () => {
+  renderInventory();
+  const fab = () => document.querySelector<HTMLButtonElement>('.fab')!;
+  await screen.findByText('鮮奶', { selector: 'strong' });
+  const more = screen.getByRole('button', { name: '更多操作：白米' });
+  fireEvent.click(more);
+  expect(screen.getByRole('menu')).toBeInTheDocument();
+
+  // A press on the page's background: nothing there takes focus, so it would fall to the body.
+  fireEvent.pointerDown(document.body);
+
+  expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  expect(more).toHaveAttribute('aria-expanded', 'false');
+  expect(fab()).not.toHaveAttribute('hidden');
+  await waitFor(() => expect(more).toHaveFocus());
+});
+
+test('a press outside the more menu still acts on what it lands on, including another row\'s "⋯"', async () => {
+  renderInventory();
+  const user = userEvent.setup();
+  await screen.findByText('鮮奶', { selector: 'strong' });
+  await user.click(screen.getByRole('button', { name: '更多操作：白米' }));
+  expect(screen.getByRole('menu')).toBeInTheDocument();
+
+  await user.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
+  expect(screen.getAllByRole('menu')).toHaveLength(1);
+  expect(screen.getByRole('menuitem', { name: '編輯 鮮奶' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '更多操作：白米' })).toHaveAttribute('aria-expanded', 'false');
+
+  await user.click(screen.getByRole('button', { name: '用掉 白米' }));
+  expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  expect(screen.getByRole('dialog', { name: '用掉 白米' })).toBeInTheDocument();
+});
+
+test('scrolling the page closes the more menu and puts focus back on its "⋯"', async () => {
+  renderInventory();
+  const fab = () => document.querySelector<HTMLButtonElement>('.fab')!;
+  await screen.findByText('鮮奶', { selector: 'strong' });
+  const more = screen.getByRole('button', { name: '更多操作：白米' });
+  fireEvent.click(more);
+  expect(screen.getByRole('menuitem', { name: '編輯 白米' })).toHaveFocus();
+
+  fireEvent.scroll(window);
+
+  expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  expect(fab()).not.toHaveAttribute('hidden');
+  expect(more).toHaveFocus();
+});
+
+test('scrolling while focus has already left the more menu closes it but leaves focus where it is', async () => {
+  renderInventory();
+  await screen.findByText('鮮奶', { selector: 'strong' });
+  fireEvent.click(screen.getByRole('button', { name: '更多操作：白米' }));
+  const searchField = screen.getByRole('searchbox', { name: '搜尋食材' });
+  searchField.focus();
+
+  fireEvent.scroll(window);
+
+  expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  expect(searchField).toHaveFocus();
 });
 
 test('a consumed food can be restored from the success toast', async () => {

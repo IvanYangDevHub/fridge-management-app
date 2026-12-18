@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FoodItem } from './inventoryApi';
 import { locationNames } from './food';
+import { useFallbackEscape, useKeyboardInset } from './sheetDialog';
 import { icons, SheetBackdrop } from './ui';
 import type { SaveOutcome } from './useListSync';
 
@@ -24,6 +25,8 @@ export function UseFoodSheet({ item, close, submit }: { item: FoodItem; close: (
     useAll.current!.focus();
     return () => { if (element.open) element.close?.(); document.body.style.overflow = previousOverflow; };
   }, []);
+  useFallbackEscape(!modal, close);
+  useKeyboardInset(dialog);
   async function save(next?: number) {
     setSaving(true);
     setSaveFailed(false);

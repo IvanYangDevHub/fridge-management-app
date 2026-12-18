@@ -39,7 +39,36 @@ function Inventory({ app, active }: { app: ShellApp; active: FoodItem[] }) {
     setMenuPosition(window.innerHeight - rect.bottom < 120
       ? { right, bottom: window.innerHeight - rect.top + 4 }
       : { right, top: rect.bottom + 4 });
-    menuItem.current?.focus();
+    // The menu is fixed in place, so focusing it never needs a scroll (which would close it again).
+    menuItem.current?.focus({ preventScroll: true });
+  }, [menu]);
+  // A press outside the menu, or any scroll, closes it. The press still acts on what it lands on (another row's "⋯"
+  // opens its own menu in the same press); only a focus left stranded on the body goes back to the menu's "⋯".
+  useEffect(() => {
+    if (!menu) return;
+    const trigger = menuTrigger.current;
+    // Focusing a "⋯" that has left the page does nothing, so no check is needed for that.
+    const returnFocus = () => trigger?.focus({ preventScroll: true });
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (menuElement.current?.contains(target) || trigger?.contains(target)) return;
+      setMenu(null);
+      // Runs after the press has moved focus (or not); it outlives this effect, which ends as the menu closes.
+      setTimeout(() => { if (!document.activeElement || document.activeElement === document.body) returnFocus(); });
+    };
+    const closeOnViewportChange = () => {
+      const focusInMenu = menuElement.current?.contains(document.activeElement);
+      setMenu(null);
+      if (focusInMenu) returnFocus();
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('scroll', closeOnViewportChange, true);
+    window.addEventListener('resize', closeOnViewportChange);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('scroll', closeOnViewportChange, true);
+      window.removeEventListener('resize', closeOnViewportChange);
+    };
   }, [menu]);
   useEffect(() => {
     app.setFoodMenuOpen(menu !== null);
