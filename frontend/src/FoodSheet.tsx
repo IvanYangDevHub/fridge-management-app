@@ -5,6 +5,7 @@ import { categoryNames, localDate, locationNames, units } from './food';
 import type { FoodItem, Location } from './inventoryApi';
 import { suggestFor } from './shelfLifeRules';
 import type { Lists } from './Shell';
+import { useFallbackEscape } from './sheetDialog';
 import { icons, SheetBackdrop } from './ui';
 
 export type SheetRequest =
@@ -79,6 +80,7 @@ function Sheet({ title, className, onClose, children }: { title: string; classNa
       document.body.style.overflow = previousOverflow;
     };
   }, []);
+  useFallbackEscape(!modal, onClose);
   return <>{!modal && <SheetBackdrop onClose={onClose} />}<dialog ref={dialog} className={`sheet ${className}`} aria-labelledby={titleId}
     onCancel={(event) => { event.preventDefault(); onClose(); }}
     onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>

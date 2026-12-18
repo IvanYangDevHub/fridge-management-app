@@ -309,3 +309,17 @@ test('under StrictMode, whose effects mount, clean up and mount again, saving an
   expect(lists.setToast).toHaveBeenCalledWith({ message: '庫存已儲存' });
   expect(screen.getByRole('button', { name: '儲存變更' })).not.toBeDisabled();
 });
+
+test('without showModal, Escape closes an untouched panel and asks first when typed content would be lost', () => {
+  // jsdom has no showModal, as in older browsers: the panel opens with the open attribute and gets no native cancel event.
+  const { close } = setup();
+  fireEvent.keyDown(screen.getByLabelText('食材名稱'), { key: 'Escape' });
+  expect(close).toHaveBeenCalledOnce();
+  cleanup();
+
+  const typed = setup();
+  fireEvent.change(screen.getByLabelText('食材名稱'), { target: { value: '未送出的牛奶' } });
+  fireEvent.keyDown(screen.getByLabelText('食材名稱'), { key: 'Escape' });
+  expect(screen.getByText('剛剛輸入的「未送出的牛奶」還沒加入，要放棄嗎？')).toBeInTheDocument();
+  expect(typed.close).not.toHaveBeenCalled();
+});

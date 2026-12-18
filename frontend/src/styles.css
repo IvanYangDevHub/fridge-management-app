@@ -144,6 +144,8 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; a
 .list > .row.food-conflict { flex-wrap: wrap; }
 .food-conflict .actions { margin-left: auto; }
 .food-conflict-message { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); flex: 0 0 100%; color: var(--warn-text); font-size: var(--fs-sm); font-weight: 700; }
+/* The message text wraps; the button never does (at 320px it broke into 「知道／了」). */
+.food-conflict-message .btn { flex: none; white-space: nowrap; }
 .edit-conflict { margin-bottom: var(--s3); padding: var(--s3); border: 1px solid var(--warn-text); border-radius: var(--r-md); background: var(--warn-bg); color: var(--warn-text); }
 .edit-conflict table { width: 100%; margin-top: var(--s2); border-collapse: collapse; font-size: var(--fs-sm); }
 .edit-conflict th, .edit-conflict td { padding: 6px; border-bottom: 1px solid currentColor; text-align: left; }
