@@ -29,7 +29,8 @@ const keyboardThreshold = 120;
  * covers the bottom of the page and Safari pans the visible area instead. While the keyboard is open the bottom sheet
  * is moved onto the visible area: its bottom on the keyboard's top edge and no taller than what is visible, and the
  * focused field is scrolled into the panel's view. Browsers that do shrink the page (Android Chrome) leave no gap, so
- * nothing changes there.
+ * nothing changes there. Content that appears or grows while the keyboard is open (the "added" row after each add) can
+ * push the focused field under the footer without focus moving, so the focused field is revealed again after it.
  */
 export function useKeyboardInset(dialog: RefObject<HTMLDialogElement | null>) {
   useEffect(() => {
@@ -67,6 +68,9 @@ export function useKeyboardInset(dialog: RefObject<HTMLDialogElement | null>) {
     };
     const schedule = () => { if (!frame) frame = requestAnimationFrame(measure); };
     const onFocusIn = (event: FocusEvent) => { if (open) reveal(event.target); };
+    // Runs after React has committed the change, so scrolling measures the new layout.
+    const content = new MutationObserver(() => { if (open) reveal(document.activeElement); });
+    content.observe(element, { childList: true, subtree: true, characterData: true });
     viewport.addEventListener('resize', schedule);
     viewport.addEventListener('scroll', schedule);
     window.addEventListener('resize', schedule);
@@ -78,6 +82,7 @@ export function useKeyboardInset(dialog: RefObject<HTMLDialogElement | null>) {
       viewport.removeEventListener('scroll', schedule);
       window.removeEventListener('resize', schedule);
       element.removeEventListener('focusin', onFocusIn);
+      content.disconnect();
       clear();
     };
   }, []);

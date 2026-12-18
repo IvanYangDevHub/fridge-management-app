@@ -215,7 +215,9 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; a
 .suggest-hint svg { flex: none; width: 18px; height: 18px; color: var(--primary); }
 .tag, .pill { display: inline-flex; align-items: center; gap: var(--s1); padding: 3px 9px; border-radius: var(--r-pill); background: var(--primary-soft); color: var(--primary); font-size: var(--fs-xs); font-weight: 700; }
 .more-toggle { display: flex; align-items: center; gap: var(--s2); width: 100%; min-height: 48px; padding: 0 var(--s3); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); text-align: left; }
-.more-toggle .muted { flex: 1; text-align: right; font-size: var(--fs-sm); }
+.more-toggle strong { flex: none; }
+/* One line at any width: a long summary ends in "…" (its full text is still in the button's name). */
+.more-toggle .muted { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: right; font-size: var(--fs-sm); }
 .more-toggle svg { width: 18px; height: 18px; color: var(--text-muted); }
 .more-fields { display: grid; gap: var(--s3); }
 .more-fields .field-block { margin: 0; }

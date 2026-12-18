@@ -6,6 +6,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { FoodSheet } from './FoodSheet';
 import type { FoodItem } from './inventoryApi';
 import type { QueuedFood } from './addQueue';
+import styles from './styles.css?raw';
 
 const item: FoodItem = { id: 'milk', name: '鮮奶', quantity: 2, unit: '瓶', location: 'fridge', category: 'dairy', expiresAt: null, createdAt: '2026-01-01', status: 'active', version: 1 };
 function setup(mode: 'add' | 'edit' = 'add', outcome: string = 'saved', failed: QueuedFood[] = [], current: FoodItem[] = [item], name?: string, editItem: FoodItem = item, strict = false) {
@@ -18,9 +19,12 @@ function setup(mode: 'add' | 'edit' = 'add', outcome: string = 'saved', failed: 
   const lists = { inventory: { update, current: () => current }, setToast: vi.fn() };
   const moreOpen = { current: false };
   const guard = { current: () => false };
-  const sheet = <FoodSheet request={mode === 'edit' ? { mode, item: editItem, trigger: null } : { mode, name, location: 'fridge', trigger: null }} lists={lists as never} queue={queue as never} moreOpen={moreOpen} guard={guard} close={close} />;
-  render(strict ? <StrictMode>{sheet}</StrictMode> : sheet);
-  return { close, update, queue, lists, moreOpen, guard };
+  const request = mode === 'edit' ? { mode, item: editItem, trigger: null } : { mode, name, location: 'fridge' as const, trigger: null };
+  const sheet = (entries: QueuedFood[]) => <FoodSheet request={request} lists={lists as never} queue={{ ...queue, entries } as never} moreOpen={moreOpen} guard={guard} close={close} />;
+  const { rerender } = render(strict ? <StrictMode>{sheet(failed)}</StrictMode> : sheet(failed));
+  /** Renders the panel again as the queue would after it changed. */
+  const showQueue = (entries: QueuedFood[]) => rerender(sheet(entries));
+  return { close, update, queue, lists, moreOpen, guard, showQueue };
 }
 const submit = () => fireEvent.submit(document.querySelector('form')!);
 let dialogMethods: [PropertyDescriptor | undefined, PropertyDescriptor | undefined] | undefined;
@@ -396,11 +400,11 @@ test('the edit panel\'s summary always shows the amount', () => {
 });
 
 /** A phone window (iPhone 17 Pro, 402 × 874) whose visual viewport a test can shrink and move like the iOS keyboard does. */
-function phoneViewport(width = 402) {
-  const viewport = Object.assign(new EventTarget(), { width, height: 874, offsetTop: 0 });
+function phoneViewport(width = 402, height = 874) {
+  const viewport = Object.assign(new EventTarget(), { width, height, offsetTop: 0 });
   vi.stubGlobal('visualViewport', viewport);
   vi.stubGlobal('innerWidth', width);
-  vi.stubGlobal('innerHeight', 874);
+  vi.stubGlobal('innerHeight', height);
   const move = (height: number, offsetTop: number, type = 'resize') => act(() => {
     Object.assign(viewport, { height, offsetTop });
     viewport.dispatchEvent(new Event(type));
@@ -493,4 +497,72 @@ test('when the keyboard opens while focus is outside the panel, nothing on the p
     vi.unstubAllGlobals();
     delete (Element.prototype as Partial<Element>).scrollIntoView;
   }
+});
+
+test('at 320px with the keyboard open, the name field is scrolled back into view once the "added" row pushes it down', async () => {
+  // 320 × 568 (iPhone SE 1st gen) with a 300px keyboard: so little is visible that the new row pushes the name field
+  // under the "加入清單" bar. Focus never leaves the name field, so no focusin can bring it back.
+  const { move } = phoneViewport(320, 568);
+  const scrolled = vi.fn();
+  Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: scrolled });
+  try {
+    const { showQueue } = setup();
+    move(268, 0);
+    await waitFor(() => expect(scrolled).toHaveBeenCalled());
+    const name = screen.getByLabelText('食材名稱');
+    fireEvent.change(name, { target: { value: '鮮奶' } });
+    submit();
+    expect(name).toHaveFocus();
+    scrolled.mockClear();
+
+    // The queue shows the row: first while sending, then again once it is added and its text grows.
+    showQueue([{ key: 'a', item: { ...item, name: '鮮奶' }, status: 'sending', retried: false }]);
+    await waitFor(() => expect(scrolled).toHaveBeenCalled());
+    expect(scrolled.mock.contexts.at(-1)).toContainElement(name);
+    expect(scrolled).toHaveBeenLastCalledWith({ block: 'nearest' });
+    scrolled.mockClear();
+    showQueue([{ key: 'a', item: { ...item, name: '鮮奶' }, status: 'added', retried: false }]);
+    await waitFor(() => expect(scrolled).toHaveBeenCalled());
+    expect(scrolled.mock.contexts.at(-1)).toContainElement(name);
+    expect(name).toHaveFocus();
+  } finally {
+    vi.unstubAllGlobals();
+    delete (Element.prototype as Partial<Element>).scrollIntoView;
+  }
+});
+
+test('without the keyboard, the panel\'s content changing scrolls nothing', async () => {
+  phoneViewport(320, 568);
+  const scrolled = vi.fn();
+  Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: scrolled });
+  try {
+    const { showQueue } = setup();
+    showQueue([{ key: 'a', item: { ...item, name: '鮮奶' }, status: 'added', retried: false }]);
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await act(async () => {});
+    expect(screen.getByRole('status')).toHaveTextContent('已加入 鮮奶');
+    expect(scrolled).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+    delete (Element.prototype as Partial<Element>).scrollIntoView;
+  }
+});
+
+test('the "more fields" summary stays on one line and ends in "…" when it does not fit, yet is read out in full', () => {
+  const sheet = document.createElement('style');
+  sheet.textContent = styles;
+  document.head.append(sheet);
+  try {
+    setup('edit');
+    const toggle = screen.getByRole('button', { name: /更多欄位/ });
+    // At 320px "125 公克 · 冷藏 · 乳製品" broke "品" onto a second line.
+    const summary = getComputedStyle(toggle.querySelector('.muted')!);
+    expect(summary.whiteSpace).toBe('nowrap');
+    expect(summary.overflow).toBe('hidden');
+    expect(summary.textOverflow).toBe('ellipsis');
+    expect(summary.minWidth).toBe('0px');
+    // The title must not shrink to make room; the summary gives way instead.
+    expect(getComputedStyle(toggle.querySelector('strong')!).flexShrink).toBe('0');
+    expect(toggle).toHaveAccessibleName(/^更多欄位\s*2 瓶 · 冷藏 · 乳製品$/);
+  } finally { sheet.remove(); }
 });
