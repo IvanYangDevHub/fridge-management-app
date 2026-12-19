@@ -122,16 +122,20 @@ describe('copying the LINE command', () => {
     expect(copyButton()).not.toHaveClass('is-copied');
   });
 
-  test('falls back to selecting the field and execCommand when the clipboard API refuses', async () => {
+  test.each([
+    ['refuses', { writeText: vi.fn(async () => { throw new DOMException('denied', 'NotAllowedError'); }) }],
+    ['is missing', undefined],
+  ])('falls back to selecting the field and execCommand when the clipboard API %s, then returns focus to the button', async (_, clipboard) => {
     const execCommand = vi.fn(() => true);
     await generateCommand();
-    setClipboard({ writeText: vi.fn(async () => { throw new DOMException('denied', 'NotAllowedError'); }) });
+    setClipboard(clipboard);
     setExecCommand(execCommand);
 
     await press(copyButton());
     expect(execCommand).toHaveBeenCalledWith('copy');
     expect(shownLabel()).toBe('已複製');
     expect(screen.queryByText('無法自動複製，請手動複製。')).toBeNull();
+    expect(copyButton()).toHaveFocus();
   });
 
   test.each([

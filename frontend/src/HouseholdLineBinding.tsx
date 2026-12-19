@@ -52,7 +52,7 @@ export default function HouseholdLineBinding({ householdId, householdName }: {
     }
   }
 
-  async function copyCommand() {
+  async function copyCommand(button: HTMLButtonElement) {
     const input = inputRef.current!;
     window.clearTimeout(copiedTimer.current);
     let copied = false;
@@ -74,6 +74,8 @@ export default function HouseholdLineBinding({ householdId, householdName }: {
       }
     }
     if (copied) {
+      // The fallback had to focus the field to select it; success keeps focus on the button.
+      button.focus();
       setCopyState('copied');
       announce('已複製 LINE 綁定指令');
       copiedTimer.current = window.setTimeout(() => setCopyState('idle'), 3000);
@@ -96,7 +98,7 @@ export default function HouseholdLineBinding({ householdId, householdName }: {
           <input id={commandId} ref={inputRef} value={command} readOnly />
         </label>
         <button type="button" className={'secondary copy-btn' + (copyState === 'copied' ? ' is-copied' : '')}
-          aria-label="複製 LINE 綁定指令" onClick={() => void copyCommand()}>
+          aria-label="複製 LINE 綁定指令" onClick={(event) => void copyCommand(event.currentTarget)}>
           <span className="copy-sizer" aria-hidden="true">{checkIcon}已複製</span>
           <span className="copy-label" aria-hidden="true">{copyState === 'copied' ? <>{checkIcon}已複製</> : '複製'}</span>
         </button>
