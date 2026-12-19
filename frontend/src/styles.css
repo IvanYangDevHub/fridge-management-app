@@ -55,6 +55,37 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; a
 .item:last-child { border-bottom: 0; }
 .item p { font-size: var(--fs-sm); color: var(--text-muted); }
 
+/* #35 成員列：「移除成員」「轉移擁有權」間距 8px；窄畫面時換到 Email 下方靠右 */
+.member-row { flex-wrap: wrap; }
+.member-row > strong { flex: 1 1 10rem; min-width: 0; }
+.member-actions {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--s2);
+  max-width: 100%;
+  min-width: 0;
+  margin-left: auto;
+}
+.member-actions > button { flex-shrink: 0; white-space: nowrap; }
+
+/* #35 成員區塊確認：「確認…」「取消」間距 8px、維持靠左；長 Email 可斷行 */
+.confirm-block { display: grid; gap: var(--s3); }
+.confirm-block > p { overflow-wrap: anywhere; }
+.confirm-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+
+/* #35 LINE 綁定指令＋複製按鈕 */
+.line-command { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: var(--s2); }
+.line-command > label { min-width: 0; }
+.line-command input { min-width: 0; text-overflow: ellipsis; }
+.copy-btn { display: inline-grid; }
+.copy-btn > span { grid-area: 1 / 1; display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
+.copy-btn > .copy-sizer { visibility: hidden; }
+.copy-btn svg { width: 16px; height: 16px; }
+.line-copy-status { color: var(--text-muted); font-size: var(--fs-sm); word-break: keep-all; overflow-wrap: anywhere; }
+.line-copy-status.is-error { color: var(--danger-text); }
+
 /* Shell */
 .app-shell { width: min(100% - 32px, 640px); margin: auto; padding: calc(env(safe-area-inset-top) + 42px) 0 70px; }
 .login-head { margin-bottom: var(--s5); }

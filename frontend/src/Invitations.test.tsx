@@ -46,7 +46,10 @@ test('an owner creates a shareable invitation and can revoke it after reopening 
   const user = userEvent.setup();
   const firstVisit = render(<AuthApp />);
   await user.click(await screen.findByRole('button', { name: '管理家庭邀請' }));
-  await user.type(await screen.findByLabelText('受邀者的 Google Email'), 'family@gmail.com');
+  const invitee = await screen.findByLabelText('受邀者的 Google Email');
+  // The label spans the whole form grid so a full Gmail address fits instead of half the card.
+  expect(invitee.closest('label')).toHaveClass('full');
+  await user.type(invitee, 'family@gmail.com');
   await user.click(screen.getByRole('button', { name: '建立邀請' }));
   expect(await screen.findByLabelText('邀請連結')).toHaveValue(new URL('/#invite=invitation-token', location.origin).href);
   expect(fetcher).toHaveBeenCalledWith('/api/households/home/invitations', expect.objectContaining({
