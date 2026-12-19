@@ -77,9 +77,9 @@ export default function HouseholdMembership({ householdId, householdName, role, 
         onSuccess: () => onRemove(householdId),
       })}>退出家庭</button>}
     {role === 'owner' && members !== null && <ul>
-      {members.map((member) => <li className="item" key={member.userId}>
+      {members.map((member) => <li className="item member-row" key={member.userId}>
         <strong>{member.email}</strong>
-        {member.role === 'owner' ? <span>擁有者</span> : <div>
+        {member.role === 'owner' ? <span>擁有者</span> : <div className="member-actions">
           <button className="secondary" disabled={busy} onClick={() => choose({
             path: path + '/' + member.userId,
             method: 'DELETE',
@@ -97,13 +97,15 @@ export default function HouseholdMembership({ householdId, householdName, role, 
         </div>}
       </li>)}
     </ul>}
-    {confirmation && <div>
+    {confirmation && <div className="confirm-block">
       <p>{confirmation.prompt}</p>
-      <button className="primary" disabled={busy} onClick={() => void apply(confirmation)}>確認{confirmation.label}</button>
-      <button className="secondary" disabled={busy} onClick={() => {
-        setConfirmation(null);
-        setError('');
-      }}>取消</button>
+      <div className="confirm-actions">
+        <button className="primary" disabled={busy} onClick={() => void apply(confirmation)}>確認{confirmation.label}</button>
+        <button className="secondary" disabled={busy} onClick={() => {
+          setConfirmation(null);
+          setError('');
+        }}>取消</button>
+      </div>
     </div>}
     {error && <p role="alert">{error}</p>}
   </div>;

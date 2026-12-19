@@ -70,7 +70,7 @@ export default function HouseholdInvitations({ householdId }: { householdId: str
     {error && <p role="alert">{error}</p>}
     {pending !== null && <>
       <form className="form-grid" onSubmit={create}>
-        <label>受邀者的 Google Email
+        <label className="full">受邀者的 Google Email
           <input type="email" value={email} maxLength={254} required onChange={(event) => setEmail(event.target.value)} />
         </label>
         <button className="primary" disabled={busy || !email.trim()}>建立邀請</button>

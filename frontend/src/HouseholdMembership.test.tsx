@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, expect, test, vi } from 'vitest';
 import HouseholdApp from './HouseholdApp';
+import styles from './styles.css?raw';
 
 const home = { id: 'home', name: '台中家', role: 'member' };
 const other = { id: 'other', name: '台北家', role: 'owner' };
@@ -140,4 +141,64 @@ test('only owners can confirm household deletion after seeing the backup notice'
   expect(picker).toHaveValue('home');
   expect(screen.queryByRole('option', { name: '台北家（擁有者）' })).not.toBeInTheDocument();
   expect(fetcher).toHaveBeenCalledWith('/api/households/other?confirm=true', { method: 'DELETE' });
+});
+
+
+test('member actions sit 8px apart without shrinking, and the confirmation keeps its buttons together on the left', async () => {
+  const ownerHousehold = { ...home, role: 'owner' };
+  const longEmail = 'christopher.alexanderm.wellington@gmail.com';
+  const fetcher = vi.fn(async (url: string) => {
+    switch (url) {
+      case '/api/households': return json([ownerHousehold]);
+      case '/api/households/home/inventory':
+      case '/api/households/home/shopping': return json([]);
+      case '/api/households/home/members': return json([
+        { userId: 'owner', email: 'owner@gmail.com', role: 'owner' },
+        { userId: 'long', email: longEmail, role: 'member' },
+      ]);
+      default: throw new Error(url);
+    }
+  });
+  vi.stubGlobal('fetch', fetcher);
+  const sheet = document.createElement('style');
+  sheet.textContent = styles;
+  document.head.append(sheet);
+  try {
+    const user = userEvent.setup();
+    renderHousehold();
+    await user.click(await screen.findByRole('button', { name: '管理家庭成員' }));
+    const row = (await screen.findByText(longEmail)).closest('li')!;
+    expect(row).toHaveClass('item', 'member-row');
+    expect(getComputedStyle(row).flexWrap).toBe('wrap');
+    // The e-mail keeps at least 10rem (160px); when the buttons no longer fit beside it they wrap below, right-aligned.
+    expect(getComputedStyle(within(row).getByText(longEmail)).flexBasis).toBe('10rem');
+    const remove = within(row).getByRole('button', { name: '移除成員' });
+    const transfer = within(row).getByRole('button', { name: '轉移擁有權' });
+    const actions = remove.parentElement!;
+    expect(actions).toHaveClass('member-actions');
+    expect(transfer.parentElement).toBe(actions);
+    const layout = getComputedStyle(actions);
+    expect(layout.display).toBe('flex');
+    expect(layout.gap).toBe('var(--s2)');
+    expect(layout.justifyContent).toBe('flex-end');
+    expect(layout.marginLeft).toBe('auto');
+    for (const button of [remove, transfer]) {
+      expect(getComputedStyle(button).whiteSpace).toBe('nowrap');
+      expect(getComputedStyle(button).flexShrink).toBe('0');
+    }
+    expect(screen.getByText('owner@gmail.com').closest('li')).toHaveClass('member-row');
+
+    await user.click(remove);
+    const prompt = screen.getByText('要移除 ' + longEmail + ' 的家庭存取權嗎？');
+    const block = prompt.parentElement!;
+    expect(block).toHaveClass('confirm-block');
+    // A long e-mail in the prompt used to push the page sideways at 320px and 375px.
+    expect(getComputedStyle(prompt).overflowWrap).toBe('anywhere');
+    const confirm = screen.getByRole('button', { name: '確認移除成員' });
+    const buttons = confirm.parentElement!;
+    expect(buttons).toHaveClass('confirm-actions');
+    expect(within(buttons).getByRole('button', { name: '取消' })).toBeInTheDocument();
+    expect(getComputedStyle(buttons).gap).toBe('var(--s2)');
+    expect(getComputedStyle(buttons).justifyContent).not.toBe('flex-end');
+  } finally { sheet.remove(); }
 });
