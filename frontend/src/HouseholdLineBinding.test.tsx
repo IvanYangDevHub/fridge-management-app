@@ -180,6 +180,54 @@ describe('copying the LINE command', () => {
     expect(shownLabel()).toBe('複製');
   });
 
+  function deferredClipboard() {
+    let settle!: { resolve: () => void; reject: (error: unknown) => void };
+    const writeText = vi.fn(() => new Promise<void>((resolve, reject) => { settle = { resolve, reject }; }));
+    setClipboard({ writeText });
+    return { writeText, settle: () => settle };
+  }
+
+  test.each([
+    ['succeeds', (settle: { resolve: () => void }) => settle.resolve()],
+    ['is refused', (settle: { reject: (error: unknown) => void }) => settle.reject(new DOMException('denied', 'NotAllowedError'))],
+  ])('a copy that %s after a new command was generated leaves the new command untouched', async (_, finish) => {
+    await generateCommand();
+    const clipboard = deferredClipboard();
+    const execCommand = vi.fn(() => false);
+    setExecCommand(execCommand);
+    await press(copyButton());
+    expect(clipboard.writeText).toHaveBeenCalledWith(command);
+
+    await press(screen.getByRole('button', { name: '產生 LINE 綁定指令' }));
+    const field = screen.getByLabelText<HTMLInputElement>('LINE 綁定指令');
+    expect(field).toHaveValue('綁定 FEDCBA9876543210FEDCBA9876543210FEDCBA9876543210');
+    const generateButton = screen.getByRole('button', { name: '產生 LINE 綁定指令' });
+    generateButton.focus();
+
+    const timers = vi.getTimerCount();
+    await act(async () => { finish(clipboard.settle()); });
+    expect(execCommand).not.toHaveBeenCalled();
+    expect(shownLabel()).toBe('複製');
+    expect(copyButton()).not.toHaveClass('is-copied');
+    expect(screen.queryByText('無法自動複製，請手動複製。')).toBeNull();
+    expect(field).not.toHaveFocus();
+    expect(field.selectionStart).toBe(field.selectionEnd);
+    expect(generateButton).toHaveFocus();
+    expect(vi.getTimerCount()).toBe(timers);
+    await act(async () => { vi.advanceTimersByTime(50); });
+    expect(liveRegion()).toBeEmptyDOMElement();
+  });
+
+  test('a copy that finishes after leaving the page starts no timers', async () => {
+    const view = await generateCommand();
+    const clipboard = deferredClipboard();
+    await press(copyButton());
+    view.unmount();
+    const timers = vi.getTimerCount();
+    await act(async () => { clipboard.settle().resolve(); });
+    expect(vi.getTimerCount()).toBe(timers);
+  });
+
   test('leaving the page clears the pending timers', async () => {
     const view = await generateCommand();
     setClipboard({ writeText: vi.fn(async () => {}) });

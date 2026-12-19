@@ -18,13 +18,19 @@ export default function HouseholdLineBinding({ householdId, householdName }: {
   const inputRef = useRef<HTMLInputElement>(null);
   const copiedTimer = useRef<number>(undefined);
   const announceTimer = useRef<number>(undefined);
+  // Bumped whenever the shown command is replaced or the page is left, so a copy still waiting
+  // on the clipboard can tell its result no longer applies.
+  const generation = useRef(0);
 
   function clearTimers() {
     window.clearTimeout(copiedTimer.current);
     window.clearTimeout(announceTimer.current);
   }
 
-  useEffect(() => clearTimers, []);
+  useEffect(() => () => {
+    generation.current++;
+    clearTimers();
+  }, []);
 
   // Empty the live region first so repeating the same message is announced again.
   function announce(text: string) {
@@ -34,6 +40,7 @@ export default function HouseholdLineBinding({ householdId, householdName }: {
   }
 
   async function generate() {
+    generation.current++;
     clearTimers();
     setCopyState('idle');
     setLiveMessage('');
@@ -54,6 +61,7 @@ export default function HouseholdLineBinding({ householdId, householdName }: {
 
   async function copyCommand(button: HTMLButtonElement) {
     const input = inputRef.current!;
+    const copyGeneration = generation.current;
     window.clearTimeout(copiedTimer.current);
     let copied = false;
     try {
@@ -64,6 +72,7 @@ export default function HouseholdLineBinding({ householdId, householdName }: {
     } catch {
       // Refused or unavailable: fall back to copying the selected field below.
     }
+    if (generation.current !== copyGeneration) return;
     if (!copied) {
       try {
         input.focus();
