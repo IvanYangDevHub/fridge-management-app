@@ -19,7 +19,7 @@ export default defineConfig({
         globPatterns: ['**/*.{html,js,css,webmanifest,png}'],
         navigateFallback: '/index.html',
         // API calls (sign-in, session, members, invitations, LINE binding, lists) are never answered from a cache.
-        navigateFallbackDenylist: [/^\/api\//, /^\/webhook\//, /^\/health$/, /^\/mcp(\/|$)/],
+        navigateFallbackDenylist: [/^\/api\//, /^\/webhook\//, /^\/health$/, /^\/mcp(\/|\?|$)/],
         runtimeCaching: [],
         cleanupOutdatedCaches: true,
       },

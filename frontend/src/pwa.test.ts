@@ -177,7 +177,14 @@ test('the service worker precaches only the app shell, keeps the #37 manifest an
   expect(config).toMatch(/globPatterns:\s*\['\*\*\/\*\.\{html,js,css,webmanifest,png\}'\]/);
   expect(config).toMatch(/runtimeCaching:\s*\[\]/);
   expect(config).toMatch(/navigateFallbackDenylist:\s*\[\/\^\\\/api\\\//);
-  expect(config).toContain(String.raw`/^\/mcp(\/|$)/`);
+  // Workbox checks pathname + search for navigation requests.
+  const mcp = /^\/mcp(\/|\?|$)/;
+  expect(config).toContain(mcp.toString());
+  expect('/mcp').toMatch(mcp);
+  expect('/mcp?session=123').toMatch(mcp);
+  expect('/mcp/x').toMatch(mcp);
+  expect('/mcp/x?y=1').toMatch(mcp);
+  expect('/mcpfoo').not.toMatch(mcp);
   expect(config).not.toMatch(/googleapis|accounts\.google|gsi/);
 });
 
