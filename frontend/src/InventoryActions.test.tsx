@@ -605,6 +605,41 @@ test.each([[375, 667, 339, 630, 8, 41], [320, 700, 282, 640, 10, 64]])(
   expect(menu.style.bottom).toBe(`${expectedBottom}px`);
 });
 
+/** Makes the browser report these safe-area insets for the more menu's probe (jsdom resolves no env()). */
+function stubSafeArea(left: number, right: number) {
+  const computed = window.getComputedStyle.bind(window);
+  vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
+    const style = computed(element, pseudo);
+    if (!(element as HTMLElement).style.cssText.includes('var(--sal)')) return style;
+    return { ...style, paddingLeft: `${left}px`, paddingRight: `${right}px` } as CSSStyleDeclaration;
+  });
+}
+
+test.each([
+  // Landscape, Dynamic Island on the right: a trigger near the right edge keeps the menu 8px clear of the safe area.
+  [0, 59, 874, 360, 800, 100, 67],
+  // Dynamic Island on the left: a menu pushed toward the left edge stops 8px clear of it.
+  [59, 0, 300, 360, 20, 100, 53],
+  // No safe areas: unchanged from before.
+  [0, 0, 874, 360, 800, 100, 46],
+])('the more menu stays clear of a %ipx left / %ipx right safe area', async (left, right, width, height, x, y, expectedRight) => {
+  stubSafeArea(left, right);
+  vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(width);
+  vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(height);
+  renderInventory();
+  const trigger = await screen.findByRole('button', { name: '更多操作：鮮奶' });
+  vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue({
+    x, y, top: y, right: x + 28, bottom: y + 28, left: x, width: 28, height: 28,
+    toJSON: () => ({}),
+  });
+  fireEvent.click(trigger);
+  const menu = screen.getByRole('menu');
+  expect(menu.style.right).toBe(`${expectedRight}px`);
+  expect(menu.style.top).toBe(`${y + 32}px`);
+  // The measuring probe does not stay on the page.
+  expect(document.body.querySelectorAll('[style*="--sal"]')).toHaveLength(0);
+});
+
 test('starting a second delayed deletion immediately sends the first one', async () => {
   vi.useFakeTimers();
   const fetcher = renderInventory();

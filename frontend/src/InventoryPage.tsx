@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, type CSSProperties } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { activeFood, FoodRow, locationNames } from './food';
 import type { FoodItem, Location } from './inventoryApi';
+import { horizontalSafeArea } from './safeArea';
 import type { ShellApp } from './Shell';
 import { AddFoodButton, Empty, Gate, icons, PageHeader } from './ui';
 
@@ -34,8 +35,11 @@ function Inventory({ app, active }: { app: ShellApp; active: FoodItem[] }) {
     if (!menu || !menuTrigger.current || !menuElement.current) return;
     const rect = menuTrigger.current.getBoundingClientRect();
     const menuWidth = menuElement.current.getBoundingClientRect().width || 180;
-    const maxRight = Math.max(8, window.innerWidth - menuWidth - 8);
-    const right = Math.min(maxRight, Math.max(8, window.innerWidth - rect.right));
+    // 8px from either edge, plus the safe area on that side (landscape in an installed iOS app).
+    const safe = horizontalSafeArea();
+    const minRight = 8 + safe.right;
+    const maxRight = Math.max(minRight, window.innerWidth - menuWidth - 8 - safe.left);
+    const right = Math.min(maxRight, Math.max(minRight, window.innerWidth - rect.right));
     setMenuPosition(window.innerHeight - rect.bottom < 120
       ? { right, bottom: window.innerHeight - rect.top + 4 }
       : { right, top: rect.bottom + 4 });
