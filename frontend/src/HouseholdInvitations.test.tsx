@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import HouseholdApp from './HouseholdApp';
+import styles from './styles.css?raw';
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 const expiresAt = '2030-01-08T08:00:00Z';
@@ -97,6 +98,22 @@ function deferred() {
 }
 
 describe('the invitation link layout', () => {
+  test('the button row absorbs sub-pixel text widths so "複製" and "分享" stay on one line at 320px with 200% text', () => {
+    // WebKit measures 136.02 + 8 + 110.02 = 254.04px in a 254px row; without slack "分享" wrapped below "複製".
+    const rule = (selector: string) => {
+      const match = styles.match(new RegExp(`(?:^|\\n)${selector.replace(/[.>]/g, '\\$&')} \\{([^}]*)\\}`));
+      expect(match, selector).not.toBeNull();
+      return match![1];
+    };
+    const row = rule('.invite-link-actions');
+    expect(row).toMatch(/display: flex;/);
+    expect(row).toMatch(/flex-wrap: wrap;/);
+    expect(row).toMatch(/gap: var\(--s2\);/);
+    expect(row).toMatch(/margin-inline-end: -1px;/);
+    // The buttons keep their natural size: the slack comes from the row, not from shrinking the buttons.
+    expect(rule('.invite-link-actions > button')).toMatch(/flex: none;/);
+  });
+
   test('the full-width link is followed by a labelled group holding "複製" and, when the browser can share, "分享"', async () => {
     setShare(vi.fn(async () => {}));
     await openWithLink();

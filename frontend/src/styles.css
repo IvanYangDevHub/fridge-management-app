@@ -91,7 +91,9 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; a
 .invite-link { display: grid; gap: var(--s2); }
 .invite-link > label { min-width: 0; }
 .invite-link input { min-width: 0; text-overflow: ellipsis; }
-.invite-link-actions { display: flex; flex-wrap: wrap; gap: var(--s2); }
+/* -1px end margin absorbs sub-pixel text widths (WebKit: 136.02 + 8 + 110.02 > 254 at 320px/200% text) so the two buttons
+   stay on one line; buttons keep their natural size and still wrap when genuinely out of room. */
+.invite-link-actions { display: flex; flex-wrap: wrap; gap: var(--s2); margin-inline-end: -1px; }
 .invite-link-actions > button { flex: none; white-space: nowrap; }
 .share-btn svg { width: 16px; height: 16px; }
 
