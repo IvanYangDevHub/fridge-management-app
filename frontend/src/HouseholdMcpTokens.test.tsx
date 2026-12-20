@@ -2,6 +2,7 @@
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import styles from './styles.css?raw';
 import HouseholdMcpTokens from './HouseholdMcpTokens';
 
 const path = '/api/households/home/mcp-tokens';
@@ -336,6 +337,25 @@ test('revoke identifies duplicates, supports escape, locks all writes and handle
   expect(input()).toHaveFocus();
   tick();
   expect(live()).toHaveTextContent('已撤銷「Bot」');
+});
+
+test.each(['row', 'input'])('404 refresh removes the next token while focus is on the %s', async (target) => {
+  rows(old, token(2));
+  await mount();
+  await click(revoke(1));
+  reply(404);
+  const refresh = delay();
+  await click('確認撤銷');
+  expect(button(revoke(2))).toHaveFocus();
+  if (target === 'input') input().focus();
+
+  await refresh(200, []);
+  expect(screen.queryByRole('list')).toBeNull();
+  expect(target === 'input' ? input() : title()).toHaveFocus();
+});
+
+test('revoke errors override the confirmation paragraph colour', () => {
+  expect(styles).toMatch(/\.mcp-token \.confirm-block > \.field-error\s*\{[^}]*color:\s*var\(--danger-text\)/);
 });
 
 test.each([1, 2])('failed DELETE %i waits for hide confirmation before restoring the correct retry', async (id) => {

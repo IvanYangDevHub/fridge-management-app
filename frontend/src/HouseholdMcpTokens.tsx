@@ -255,6 +255,10 @@ export default function HouseholdMcpTokens({ householdId, householdName, onForbi
       }
       setList('ready');
       setError('');
+      if (reason === 'removed') {
+        const focusedId = document.activeElement!.closest<HTMLElement>('.mcp-token')?.dataset.tokenId;
+        if (focusedId && !rows.some((row) => row.id === focusedId)) focus.current = 'mcp-list-title';
+      }
       updateList(rows);
       // A refresh after another token's 404 may also reveal a revocation in another tab.
       if (issued && !rows.some((row) => row.id === issued.id)) {
@@ -388,7 +392,7 @@ export default function HouseholdMcpTokens({ householdId, householdName, onForbi
     const { id, name, tokenPrefix, createdAt, lastUsedAt } = item;
     const confirming = !hiding && confirmId === id;
     const revoking = busy === 'revoke';
-    return <li className="item mcp-token" key={id}>
+    return <li className="item mcp-token" key={id} data-token-id={id}>
       <div className="mcp-token-body">
         <div className="mcp-token-name"><strong>{name}</strong>
           {issued?.id === id && <span className="tag">剛建立</span>}

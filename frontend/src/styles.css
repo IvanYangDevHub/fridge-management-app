@@ -534,7 +534,7 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; a
 .mcp-token > .secondary { flex: none; margin-left: auto; }
 .mcp-token > .confirm-block { flex: 1 1 100%; padding: var(--s3); border-radius: var(--r-md); background: var(--danger-soft); }
 .mcp-token .confirm-block > p { color: var(--text); font-size: var(--fs-sm); }
-.mcp-token .confirm-block > .field-error { margin: 0; }
+.mcp-token .confirm-block > .field-error { margin: 0; color: var(--danger-text); }
 .mcp-tag-warn { background: var(--warn-bg); color: var(--warn-text); }
 .mcp-orphan { margin: 0; overflow-wrap: anywhere; }
 /* POST 回應遺失後的候選說明：只提示核對，不指定要撤銷哪一把 */
