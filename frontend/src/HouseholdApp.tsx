@@ -105,7 +105,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
             household.id === id ? { ...household, role: 'member' } : household))} />
       </Section>
       {selected.role === 'owner' && <Section title="邀請家人" className="card">
-        <HouseholdInvitations key={'invitations-' + selected.id} householdId={selected.id} />
+        <HouseholdInvitations key={'invitations-' + selected.id} householdId={selected.id} householdName={selected.name} />
       </Section>}
       <Section title="LINE 到期提醒" className="card">
         <HouseholdLineBinding key={'line-' + selected.id} householdId={selected.id} householdName={selected.name} />

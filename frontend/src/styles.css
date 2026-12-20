@@ -87,6 +87,15 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; a
 .copy-btn svg { width: 16px; height: 16px; }
 .line-copy-status { color: var(--text-muted); font-size: var(--fs-sm); word-break: keep-all; overflow-wrap: anywhere; }
 .line-copy-status.is-error { color: var(--danger-text); }
+/* #39 Invitation link with copy and share */
+.invite-link { display: grid; gap: var(--s2); }
+.invite-link > label { min-width: 0; }
+.invite-link input { min-width: 0; text-overflow: ellipsis; }
+/* -1px end margin absorbs sub-pixel text widths (WebKit: 136.02 + 8 + 110.02 > 254 at 320px/200% text) so the two buttons
+   stay on one line; buttons keep their natural size and still wrap when genuinely out of room. */
+.invite-link-actions { display: flex; flex-wrap: wrap; gap: var(--s2); margin-inline-end: -1px; }
+.invite-link-actions > button { flex: none; white-space: nowrap; }
+.share-btn svg { width: 16px; height: 16px; }
 
 /* Shell */
 .app-shell { width: min(100% - 32px - var(--sal) - var(--sar), 640px); margin: auto; padding: calc(env(safe-area-inset-top) + 42px) 0 calc(70px + var(--sab)); }
@@ -144,6 +153,33 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; a
 .row .meta { word-break: keep-all; color: var(--text-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 .row.stack { flex-wrap: wrap; }
 .row.stack .actions { width: 100%; }
+/* #39 Inventory rows are compact: only the inventory page's .row.stack, never Today's plain .row. */
+.list > .row.stack { padding-block: var(--s2); }
+@media (max-width: 959px) {
+  /* Name and buttons share the first line; the details take the whole second line. */
+  .list > .row.stack {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "name actions"
+      "meta meta";
+    align-items: center;
+    column-gap: var(--s2);
+    row-gap: 2px;
+  }
+  .list > .row.stack > .body { display: contents; }
+  .list > .row.stack .name { grid-area: name; align-self: center; }
+  .list > .row.stack .meta { grid-area: meta; }
+  .list > .row.stack > .actions { grid-area: actions; width: auto; }
+  /* The conflict message takes the first line of its own. */
+  .list > .row.stack.food-conflict {
+    grid-template-areas:
+      "msg msg"
+      "name actions"
+      "meta meta";
+  }
+  .list > .row.stack.food-conflict > .food-conflict-message { grid-area: msg; }
+}
 .status { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: var(--r-pill); background: var(--primary-soft); color: var(--primary); font-size: var(--fs-xs); font-weight: 700; white-space: nowrap; }
 .status.expired { background: var(--expired-bg); color: var(--expired-text); }
 .status.today, .status.soon { background: var(--warn-bg); color: var(--warn-text); }
