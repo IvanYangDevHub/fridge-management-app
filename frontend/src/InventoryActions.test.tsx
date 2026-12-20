@@ -989,3 +989,29 @@ test('sending a pending deletion leaves a newer, unrelated toast in place', asyn
   expect(deleteSent(fetcher)).toBe(true);
   expect(screen.getByText('庫存已儲存')).toBeInTheDocument();
 });
+
+test('the compact inventory row rules only reach the inventory page\'s .row.stack, never Today\'s rows', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-12-17T04:00:00Z'));
+  const start = styles.indexOf('/* #39 Inventory rows are compact');
+  const block = styles.slice(start, styles.indexOf('\n.status {', start));
+  const selectors = [...block.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{};]+)\{/g)]
+    .map((match) => match[1].trim()).filter((selector) => !selector.startsWith('@media'));
+  expect(selectors.length).toBeGreaterThan(5);
+  for (const selector of selectors) expect(selector).toMatch(/^\.list > \.row\.stack(?![\w-])/);
+
+  // The grid relies on this structure: .body (name + meta) and the actions are the row's children.
+  renderInventory('/inventory', [{ ...foods[0], expiresAt: '2026-12-17' }]);
+  await act(async () => {});
+  const rows = document.querySelectorAll('.list > .row.stack');
+  expect(rows).toHaveLength(1);
+  expect(rows[0].querySelector(':scope > .body > .name')).not.toBeNull();
+  expect(rows[0].querySelector(':scope > .body > .meta')).not.toBeNull();
+  expect(rows[0].querySelector(':scope > .actions')).toContainElement(screen.getByRole('button', { name: '更多操作：鮮奶' }));
+  cleanup();
+
+  renderInventory('/today', [{ ...foods[0], expiresAt: '2026-12-17' }]);
+  await act(async () => {});
+  expect(document.querySelectorAll('.list > .row')).not.toHaveLength(0);
+  expect(document.querySelectorAll('.list > .row.stack')).toHaveLength(0);
+});
