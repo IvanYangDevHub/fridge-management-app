@@ -14,7 +14,10 @@ internal sealed class InventoryStore(NpgsqlTransaction transaction, Guid househo
 
     public Task<string> Read() => List(new InventoryFilter(IncludeConsumed: true));
 
-    /// <summary>Lists items as a JSON array. Category and query match case-insensitively.</summary>
+    /// <summary>
+    /// Lists items as a JSON array. Category and query match case-insensitively. Filters see the same defaults as the
+    /// household app: a missing or unknown location counts as fridge, and a missing category as other.
+    /// </summary>
     public async Task<string> List(InventoryFilter filter)
     {
         if (filter.Location is not null && !InventoryRules.Locations.Contains(filter.Location))
@@ -26,8 +29,11 @@ internal sealed class InventoryStore(NpgsqlTransaction transaction, Guid househo
             FROM inventory_items
             WHERE household_id = @household
               AND (@consumed OR extra->>'status' IS DISTINCT FROM 'consumed')
-              AND (@location::text IS NULL OR extra->>'location' = @location)
-              AND (@category::text IS NULL OR lower(extra->>'category') = lower(@category))
+              AND (@location::text IS NULL OR
+                   CASE WHEN extra->>'location' IN ('freezer', 'pantry') THEN extra->>'location' ELSE 'fridge' END = @location)
+              AND (@category::text IS NULL OR
+                   lower(CASE WHEN jsonb_typeof(extra->'category') = 'string' THEN extra->>'category' ELSE 'other' END) =
+                   lower(@category))
               AND (@query::text IS NULL OR strpos(lower(name), lower(@query)) > 0);
             """);
         command.Parameters.AddWithValue("consumed", filter.IncludeConsumed);
@@ -159,14 +165,29 @@ internal sealed class InventoryStore(NpgsqlTransaction transaction, Guid househo
         if ((string?)current["status"] == "consumed")
             throw new HouseholdDataException($"食材「{current["name"]}」已用完。");
 
-        var have = double.TryParse(current["quantity"]?.ToString(), CultureInfo.InvariantCulture, out var amount) ? amount : 1;
-        var left = Math.Round(have - quantity.GetValueOrDefault(double.PositiveInfinity), 6);
+        var left = quantity is { } used ? await Remaining(id, used) : 0;
         var item = new JsonObject { ["name"] = (string?)current["name"] };
         if (left > 0)
             item["quantity"] = left;
         else
             item["status"] = "consumed";
         return (await Update(id, current["version"]!.GetValue<long>(), await Checked(item)))!;
+    }
+
+    /// <summary>
+    /// Subtracts in exact decimal arithmetic so the result is not skewed by binary floating point (0.3 - 0.1 is 0.2),
+    /// then returns the nearest double. Like the household app, a missing or non-positive quantity counts as 1.
+    /// </summary>
+    private async Task<double> Remaining(string id, double used)
+    {
+        await using var command = Command("""
+            SELECT (CASE WHEN jsonb_typeof(extra->'quantity') = 'number' AND (extra->'quantity')::numeric > 0
+                         THEN (extra->'quantity')::numeric ELSE 1 END - @used::numeric)::text
+            FROM inventory_items WHERE household_id = @household AND id = @id;
+            """);
+        command.Parameters.AddWithValue("id", id);
+        command.Parameters.AddWithValue("used", used.ToString("R", CultureInfo.InvariantCulture));
+        return double.Parse((string)(await command.ExecuteScalarAsync(cancellationToken))!, CultureInfo.InvariantCulture);
     }
 
     private async Task<JsonObject> Find(string id, long? expectedVersion)

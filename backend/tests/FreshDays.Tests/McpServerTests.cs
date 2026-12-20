@@ -217,6 +217,50 @@ public class McpServerTests
     }
 
     [Fact]
+    public async Task ListingAppliesTheAppDefaultsToLegacyItemsWithoutLocationOrCategory()
+    {
+        await using var harness = await McpTestHarness.Create();
+        using var browser = await harness.Browser("owner");
+        var household = await McpTestHarness.CreateHousehold(browser, "Home");
+        using var agent = await harness.Agent(browser, household);
+        var inventory = $"/api/households/{household}/inventory";
+        (await browser.PostAsJsonAsync(inventory, new { name = "Butter" })).EnsureSuccessStatusCode();
+        (await browser.PostAsJsonAsync(inventory, new { name = "Fish", location = "freezer", category = "Seafood" })).EnsureSuccessStatusCode();
+        using var odd = await browser.PostAsJsonAsync(inventory, new { name = "Odd" });
+        var oddId = (await odd.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
+        await harness.Scalar<object>("""
+            UPDATE inventory_items SET extra = extra || '{"location": "garage", "category": 5}'::jsonb WHERE id = @id
+            """, ("id", oddId));
+
+        Assert.Equal(["Butter", "Odd"], Names(await harness.Call(agent, "list_inventory", new { storageLocation = "fridge" })).Order());
+        Assert.Equal(["Fish"], Names(await harness.Call(agent, "list_inventory", new { storageLocation = "freezer" })));
+        Assert.Equal(["Butter", "Odd"], Names(await harness.Call(agent, "list_inventory", new { category = "OTHER" })).Order());
+        Assert.Equal(["Fish"], Names(await harness.Call(agent, "list_inventory", new { category = "seafood" })));
+    }
+
+    [Theory]
+    [InlineData(0.0000005, 0.0000001, 0.0000004)]
+    [InlineData(0.3, 0.1, 0.2)]
+    [InlineData(1e-300, 5e-301, 5e-301)]
+    [InlineData(1e300, 1e-300, 1e300)]
+    public async Task ConsumingKeepsTheExactRemainingQuantity(double have, double used, double left)
+    {
+        await using var harness = await McpTestHarness.Create();
+        using var browser = await harness.Browser("owner");
+        var household = await McpTestHarness.CreateHousehold(browser, "Home");
+        using var agent = await harness.Agent(browser, household);
+        var id = (await harness.Call(agent, "add_inventory_item", new { name = "Salt", quantity = have })).GetProperty("id").GetString();
+
+        var rest = await harness.Call(agent, "consume_inventory_item", new { id, quantity = used });
+        Assert.Equal("active", rest.GetProperty("status").GetString());
+        Assert.Equal(left, rest.GetProperty("quantity").GetDouble());
+
+        var done = await harness.Call(agent, "consume_inventory_item", new { id, quantity = left });
+        Assert.Equal("consumed", done.GetProperty("status").GetString());
+        Assert.Equal(left, done.GetProperty("quantity").GetDouble());
+    }
+
+    [Fact]
     public async Task ExpiringItemsUseTaipeiDatesAndAConfigurableWindow()
     {
         await using var harness = await McpTestHarness.Create();
