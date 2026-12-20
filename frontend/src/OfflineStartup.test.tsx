@@ -225,6 +225,20 @@ test('another account signing in starts from a clean device', async () => {
   expect(screen.queryByText('雞蛋')).not.toBeInTheDocument();
 });
 
+test('with storage switched off the app still starts and loads its lists, just without an offline copy', async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(window, 'localStorage')!;
+  Object.defineProperty(window, 'localStorage', { configurable: true, get: () => { throw new DOMException('blocked', 'SecurityError'); } });
+  try {
+    serve();
+    render(<AuthApp />);
+    await settle();
+    expect(screen.getByText('鮮奶', { selector: 'strong' })).toBeInTheDocument();
+    expect(document.querySelector('.side-foot')).toHaveTextContent('台中家alice@gmail.com');
+  } finally {
+    Object.defineProperty(window, 'localStorage', descriptor);
+  }
+});
+
 test('phase one neither reads nor writes the hint or any cache', async () => {
   localStorage.setItem(HINT, hint());
   sessionStorage.setItem('fresh-days-household-code', 'family');
@@ -572,4 +586,35 @@ test('entering the household page offline sends no household request', async () 
   // Arriving on the page puts focus on its title, not on the notice.
   expect(screen.getByRole('heading', { name: '家庭' })).toHaveFocus();
   expect(server.calls).toEqual([]);
+});
+
+test('opened offline, retrying from the household page checks the session first; an expired one goes to sign-in and clears everything', async () => {
+  const server = await openOffline();
+  await openTab('家庭');
+  expect(screen.getByRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
+  server.offline = false;
+  server.session = 401;
+  server.calls = [];
+  fireEvent.click(screen.getByRole('button', { name: '重試' }));
+  await settle();
+  expect(server.calls.slice(0, 2)).toEqual(['GET /api/auth/config', 'GET /api/auth/session']);
+  expect(server.calls).not.toContain('GET /api/households');
+  expect(screen.getByRole('heading', { name: '登入' })).toBeInTheDocument();
+  expect(localStorage.length).toBe(0);
+});
+
+test('opened offline on the household page, the page opens only after the session and the household list are read again', async () => {
+  history.replaceState(null, '', '/household');
+  localStorage.setItem(HINT, hint());
+  const server = serve();
+  server.offline = true;
+  render(<AuthApp />);
+  await settle();
+  expect(screen.getByRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
+  server.offline = false;
+  server.calls = [];
+  await act(async () => { window.dispatchEvent(new Event('online')); });
+  await settle();
+  expect(server.calls.slice(0, 3)).toEqual(['GET /api/auth/config', 'GET /api/auth/session', 'GET /api/households']);
+  expect(screen.getByLabelText('目前家庭')).toHaveValue('home');
 });

@@ -82,6 +82,23 @@ test('a failed sync stays read-only; it is offline again when the network is gon
   expect(result.current.status).toBe('offline');
 });
 
+test('a sync that rejects or throws fails like an unsuccessful one, and the next attempt runs again', async () => {
+  const sync = vi.fn<() => Promise<boolean>>()
+    .mockRejectedValueOnce(new Error('beforeSync failed'))
+    .mockImplementationOnce(() => { throw new Error('list read failed'); })
+    .mockResolvedValueOnce(true);
+  const { result } = renderHook(() => useConnection(sync, true));
+  expect(await act(() => result.current.reconnect())).toBe(false);
+  expect(result.current).toMatchObject({ status: 'failed', readOnly: true });
+  setOnline(false);
+  expect(await act(() => result.current.reconnect())).toBe(false);
+  expect(result.current).toMatchObject({ status: 'offline', readOnly: true });
+  setOnline(true);
+  expect(await act(() => result.current.reconnect())).toBe(true);
+  expect(sync).toHaveBeenCalledTimes(3);
+  expect(result.current).toMatchObject({ status: 'done', readOnly: false });
+});
+
 test('losing the network during a sync goes back to offline and ignores that sync', async () => {
   const run = deferred();
   const { result } = renderHook(() => useConnection(() => run.promise, true));

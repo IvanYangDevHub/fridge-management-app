@@ -41,7 +41,8 @@ export function useConnection(sync: () => Promise<boolean>, startOffline = false
     if (current.current !== 'offline' && current.current !== 'failed') return Promise.resolve(true);
     const run = generation.current;
     change('syncing');
-    const promise = syncNow.current().then((ok) => {
+    // A sync that throws or rejects counts as failed, so the bar leaves "syncing" and retrying starts a new run.
+    const promise = new Promise<boolean>((resolve) => resolve(syncNow.current())).catch(() => false).then((ok) => {
       running.current = null;
       if (generation.current !== run) return false;
       change(ok ? 'done' : navigator.onLine ? 'failed' : 'offline');

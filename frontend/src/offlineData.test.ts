@@ -91,6 +91,35 @@ test('full or blocked storage leaves the app working without an offline copy', (
   expect(readOfflineHint()).toBeNull();
 });
 
+test('storage that throws on reading, removing or listing still reads as no offline copy, and clearing does not throw', () => {
+  localStorage.setItem('fresh-days-offline-hint', 'broken');
+  localStorage.setItem('fresh-days-list-cache:alice:home', JSON.stringify({ v: 1, inventory: [], inventoryFetchedAt: 1 }));
+  const blocked = () => { throw new DOMException('blocked', 'SecurityError'); };
+  vi.spyOn(Storage.prototype, 'getItem').mockImplementation(blocked);
+  expect(readOfflineHint()).toBeNull();
+  expect(readCachedList(alice, 'inventory')).toBeNull();
+  vi.mocked(Storage.prototype.getItem).mockRestore();
+  vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(blocked);
+  vi.spyOn(Storage.prototype, 'key').mockImplementation(blocked);
+  expect(readOfflineHint()).toBeNull();
+  expect(() => clearListCaches()).not.toThrow();
+  expect(() => clearOfflineData()).not.toThrow();
+});
+
+test('storage that cannot even be reached leaves the app working without an offline copy', () => {
+  const descriptor = Object.getOwnPropertyDescriptor(window, 'localStorage')!;
+  Object.defineProperty(window, 'localStorage', { configurable: true, get: () => { throw new DOMException('blocked', 'SecurityError'); } });
+  try {
+    expect(readOfflineHint()).toBeNull();
+    expect(readCachedList(alice, 'shopping')).toBeNull();
+    expect(() => writeOfflineHint('alice', { id: 'home', name: '家' })).not.toThrow();
+    expect(() => writeCachedList(alice, 'shopping', [], 1)).not.toThrow();
+    expect(() => clearOfflineData()).not.toThrow();
+  } finally {
+    Object.defineProperty(window, 'localStorage', descriptor);
+  }
+});
+
 test('app requests report a missing network and an ended session, and pass everything else through', async () => {
   const offline = vi.fn();
   const expired = vi.fn();

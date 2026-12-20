@@ -24,22 +24,30 @@ function parse(raw: string): unknown {
   }
 }
 
-/** Storage can be full or switched off (private browsing); the app then simply works without an offline copy. */
-function store(key: string, value: unknown) {
+/**
+ * Storage can be full or switched off (private browsing, blocked site data): even reaching `localStorage` may throw.
+ * Every access goes through here, so the app then simply works without an offline copy.
+ */
+function attempt<T>(use: (storage: Storage) => T, fallback: T): T {
   try {
-    localStorage.setItem(key, JSON.stringify(value));
+    return use(localStorage);
   } catch {
-    // Nothing is cached; the next successful read tries again.
+    return fallback;
   }
 }
 
+const load = (key: string) => attempt((storage) => storage.getItem(key), null);
+const remove = (key: string) => attempt((storage) => storage.removeItem(key), undefined);
+// Nothing is cached when writing fails; the next successful read tries again.
+const store = (key: string, value: unknown) => attempt((storage) => storage.setItem(key, JSON.stringify(value)), undefined);
+
 export function readOfflineHint(): OfflineHint | null {
-  const raw = localStorage.getItem(HINT_KEY);
+  const raw = load(HINT_KEY);
   if (raw === null) return null;
   const hint = parse(raw) as Partial<OfflineHint> | null;
   if (hint?.v === 1 && nonEmpty(hint.userId) && nonEmpty(hint.householdId) && typeof hint.householdName === 'string'
     && typeof hint.savedAt === 'number') return hint as OfflineHint;
-  localStorage.removeItem(HINT_KEY);
+  remove(HINT_KEY);
   return null;
 }
 
@@ -49,20 +57,20 @@ export function writeOfflineHint(userId: string, household: { id: string; name: 
 
 /** Removes every cached list (switching households keeps no other household's lists). */
 export function clearListCaches() {
-  const keys = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index)!);
-  for (const key of keys) if (key.startsWith(CACHE_PREFIX)) localStorage.removeItem(key);
+  const keys = attempt((storage) => Array.from({ length: storage.length }, (_, index) => storage.key(index)!), []);
+  for (const key of keys) if (key.startsWith(CACHE_PREFIX)) remove(key);
 }
 
 /** Signing out, a 401, deleting the account or another account signing in: nothing of the old account stays. */
 export function clearOfflineData() {
-  localStorage.removeItem(HINT_KEY);
+  remove(HINT_KEY);
   clearListCaches();
 }
 
 const cacheKey = ({ userId, householdId }: CacheOwner) => `${CACHE_PREFIX}${userId}:${householdId}`;
 
 function readRecord(owner: CacheOwner): CacheRecord | null {
-  const raw = localStorage.getItem(cacheKey(owner));
+  const raw = load(cacheKey(owner));
   const record = raw === null ? null : parse(raw) as CacheRecord | null;
   return record?.v === 1 ? record : null;
 }
