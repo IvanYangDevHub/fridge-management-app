@@ -367,6 +367,42 @@ describe('sharing the invitation link', () => {
     expect(pending.fn).toHaveBeenCalledTimes(3);
   });
 
+  test.each([
+    ['reloading', async () => {
+      await press(reloadButton());
+      await settle();
+      await createInvitation();
+    }],
+    ['creating a new invitation', createInvitation],
+    ['revoking the shown invitation', async () => {
+      await press(screen.getByRole('button', { name: /撤銷/ }));
+      await settle();
+      await createInvitation();
+    }],
+  ])('after %s while a share is open, the new link can be shared once and the old share ending does not unblock it', async (_, replaceLink) => {
+    const shares: { resolve: () => void; reject: (error: unknown) => void }[] = [];
+    const share = vi.fn(() => new Promise<void>((resolve, reject) => { shares.push({ resolve, reject }); }));
+    setShare(share);
+    await openWithLink();
+    await press(shareButton());
+    await replaceLink();
+    expect(linkField()).toHaveValue(secondLink);
+
+    await press(shareButton());
+    await press(shareButton());
+    expect(share).toHaveBeenCalledTimes(2);
+    expect(share.mock.calls[1]).toEqual([expect.objectContaining({ url: secondLink })]);
+
+    await act(async () => { shares[0].reject(new DOMException('denied', 'NotAllowedError')); });
+    expect(shownMessage()).toBeNull();
+    await press(shareButton());
+    expect(share).toHaveBeenCalledTimes(2);
+
+    await act(async () => { shares[1].resolve(); });
+    await press(shareButton());
+    expect(share).toHaveBeenCalledTimes(3);
+  });
+
   test('a share that fails after a new invitation replaced the link shows nothing', async () => {
     const pending = deferred();
     setShare(pending.fn);

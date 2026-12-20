@@ -31,10 +31,12 @@ export default function HouseholdInvitations({ householdId, householdName }: {
   const inviteInputRef = useRef<HTMLInputElement>(null);
   const copiedTimer = useRef<number>(undefined);
   const announceTimer = useRef<number>(undefined);
-  const sharing = useRef(false);
   // Bumped whenever the shown link is replaced or the page is left, so a copy or share still
   // waiting on the browser can tell its result no longer applies.
   const generation = useRef(0);
+  // The generation of the share sheet still open, if any. A share from an earlier generation
+  // no longer blocks "分享" for the current link, and its ending cannot unblock a newer one.
+  const sharing = useRef<number | null>(null);
   const path = `/api/households/${householdId}/invitations`;
   const inviteUrl = issued ? new URL(`/#invite=${issued.token}`, window.location.origin).href : '';
 
@@ -161,9 +163,9 @@ export default function HouseholdInvitations({ householdId, householdName }: {
 
   async function shareInvite() {
     // The share sheet is already open: another tap must not open a second one.
-    if (sharing.current) return;
-    sharing.current = true;
     const shareGeneration = generation.current;
+    if (sharing.current === shareGeneration) return;
+    sharing.current = shareGeneration;
     clearTimers();
     setCopyState('idle');
     setMessage('');
@@ -187,7 +189,7 @@ export default function HouseholdInvitations({ householdId, householdName }: {
         announce(shareFailedMessage);
       }
     } finally {
-      sharing.current = false;
+      if (sharing.current === shareGeneration) sharing.current = null;
     }
   }
 
