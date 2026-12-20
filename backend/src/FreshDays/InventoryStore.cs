@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Npgsql;
@@ -133,7 +134,7 @@ internal sealed class InventoryStore(NpgsqlTransaction transaction, Guid househo
             ["createdAt"] = now.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture),
         };
         Set(item, "expiresAt", draft.ExpiresAt);
-        return await Create(await Checked(item));
+        return Bounded(await Create(await Checked(item)));
     }
 
     /// <summary>Changes only the provided fields. An empty <c>ExpiresAt</c> clears the expiry date.</summary>
@@ -151,7 +152,7 @@ internal sealed class InventoryStore(NpgsqlTransaction transaction, Guid househo
         Set(item, "category", changes.Category);
         if (changes.ExpiresAt is { } date)
             item["expiresAt"] = date.Length == 0 ? null : date;
-        return (await Update(id, version, await Checked(item)))!;
+        return Bounded((await Update(id, version, await Checked(item)))!);
     }
 
     /// <summary>Marks an item used up, or reduces its quantity and marks it used up when nothing is left.</summary>
@@ -171,7 +172,7 @@ internal sealed class InventoryStore(NpgsqlTransaction transaction, Guid househo
             item["quantity"] = left;
         else
             item["status"] = "consumed";
-        return (await Update(id, current["version"]!.GetValue<long>(), await Checked(item)))!;
+        return Bounded((await Update(id, current["version"]!.GetValue<long>(), await Checked(item)))!);
     }
 
     /// <summary>
@@ -205,6 +206,17 @@ internal sealed class InventoryStore(NpgsqlTransaction transaction, Guid househo
         return await Problem(element) is { } problem ? throw new HouseholdDataException(problem) : element;
     }
 
+    /// <summary>
+    /// Rejects an MCP write whose stored result the household app could not send back within its request limit.
+    /// The check runs on the stored JSON (which PostgreSQL prints with extra spaces, so it errs on the safe side);
+    /// throwing aborts the surrounding transaction, so nothing is persisted.
+    /// </summary>
+    private static string Bounded(string stored) =>
+        Encoding.UTF8.GetByteCount(stored) > InventoryRules.MaxAgentItemBytes
+            ? throw new HouseholdDataException(
+                $"食材資料太大（超過 {InventoryRules.MaxAgentItemBytes:N0} 位元組），請縮短單位、分類等文字後再試。")
+            : stored;
+
     private static void Set(JsonObject item, string field, JsonNode? value)
     {
         if (value is not null)
@@ -232,6 +244,13 @@ internal sealed record InventoryDraft(string? Name = null, double? Quantity = nu
 internal static class InventoryRules
 {
     public const int MaxExpiryWindow = 365;
+
+    /// <summary>
+    /// Largest stored item, in UTF-8 bytes of its JSON, that an MCP write may leave behind. The household app sends
+    /// the whole item back when it is edited, so this stays well inside the 1 MiB REST request limit to leave room for
+    /// a longer name, an expiry date and other fields the app adds.
+    /// </summary>
+    public const int MaxAgentItemBytes = 1_000_000;
     public static readonly string[] Locations = ["fridge", "freezer", "pantry"];
 
     private static readonly Dictionary<string, string> Explanations = new()

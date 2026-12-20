@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Mvc;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
 using Npgsql;
@@ -10,6 +11,12 @@ namespace FreshDays;
 internal static class McpServerSetup
 {
     public const string Policy = "FreshDaysMcp";
+
+    /// <summary>
+    /// Request body cap for <c>/mcp</c>, tighter than Kestrel's 30 MB default. It leaves room for the largest item
+    /// an agent may store even when the client escapes every non-ASCII character (which about doubles CJK text).
+    /// </summary>
+    public const long MaxRequestBytes = 4 * 1024 * 1024;
 
     public static void AddFreshDaysMcp(this IServiceCollection services)
     {
@@ -31,7 +38,8 @@ internal static class McpServerSetup
         if (!phaseTwo)
             return;
 
-        app.MapMcp(McpTokenEndpoints.McpEndpoint).RequireAuthorization(Policy);
+        app.MapMcp(McpTokenEndpoints.McpEndpoint).RequireAuthorization(Policy)
+            .WithMetadata(new RequestSizeLimitAttribute(MaxRequestBytes));
     }
 }
 

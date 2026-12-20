@@ -1,7 +1,12 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Metadata;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol;
@@ -214,6 +219,68 @@ public class McpServerTests
         var butter = (await legacy.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString();
         Assert.Equal("consumed", (await harness.Call(agent, "consume_inventory_item", new { id = butter, quantity = 1 }))
             .GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task AgentWritesKeepItemsSmallEnoughForTheAppToSaveBack()
+    {
+        await using var harness = await McpTestHarness.Create();
+        using var browser = await harness.Browser("owner");
+        var household = await McpTestHarness.CreateHousehold(browser, "Home");
+        using var agent = await harness.Agent(browser, household);
+        var inventory = $"/api/households/{household}/inventory";
+        var oversized = new string('u', InventoryRules.MaxAgentItemBytes);
+
+        Assert.Contains("太大", await harness.Fail(agent, "add_inventory_item", new { name = "Rice", unit = oversized }));
+        Assert.Contains("太大", await harness.Fail(agent, "add_inventory_item", new { name = "Rice", category = oversized }));
+        Assert.Empty((await browser.GetFromJsonAsync<JsonElement>(inventory)).EnumerateArray());
+
+        // The largest item an agent may store still fits the app's full-item save, even after a longer name.
+        var large = await harness.Call(agent, "add_inventory_item", new
+        {
+            name = "Rice", unit = new string('u', InventoryRules.MaxAgentItemBytes - 1_000),
+        });
+        var id = large.GetProperty("id").GetString()!;
+        var stored = (await browser.GetFromJsonAsync<JsonElement>(inventory))[0];
+        var edited = JsonNode.Parse(stored.GetRawText())!;
+        edited["name"] = new string('飯', 100);
+        edited["expiresAt"] = null;
+        using var saved = await browser.PutAsync($"{inventory}/item?id={id}",
+            new StringContent(edited.ToJsonString(new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }),
+                Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+
+        Assert.Contains("太大", await harness.Fail(agent, "update_inventory_item", new { id, version = 2, category = new string('c', 5_000) }));
+        Assert.Contains("太大", await harness.Fail(agent, "update_inventory_item", new { id, version = 2, unit = oversized }));
+        var unchanged = (await browser.GetFromJsonAsync<JsonElement>(inventory))[0];
+        Assert.Equal(2, unchanged.GetProperty("version").GetInt64());
+        Assert.Equal("other", unchanged.GetProperty("category").GetString());
+        var shrunk = await harness.Call(agent, "update_inventory_item", new { id, version = 2, unit = "包" });
+        Assert.Equal("包", shrunk.GetProperty("unit").GetString());
+
+        // An item the app saved right at its own limit cannot be grown further by an agent.
+        using var full = await browser.PostAsJsonAsync(inventory, new { name = "Beans", quantity = 2, unit = oversized });
+        Assert.Equal(HttpStatusCode.Created, full.StatusCode);
+        var beans = (await full.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString();
+        Assert.Contains("太大", await harness.Fail(agent, "consume_inventory_item", new { id = beans, quantity = 1 }));
+        Assert.Equal(1L, await harness.Scalar<long>("SELECT version FROM inventory_items WHERE id = @id", ("id", beans!)));
+    }
+
+    [Fact]
+    public async Task TheMcpEndpointCapsRequestBodiesGenerouslyAboveTheItemLimit()
+    {
+        await using var harness = await McpTestHarness.Create();
+        var endpoints = harness.Factory.Services.GetRequiredService<EndpointDataSource>().Endpoints
+            .OfType<RouteEndpoint>().Where(endpoint => endpoint.RoutePattern.RawText?.Trim('/') == "mcp").ToList();
+
+        Assert.NotEmpty(endpoints);
+        foreach (var endpoint in endpoints)
+        {
+            var limit = endpoint.Metadata.GetMetadata<IRequestSizeLimitMetadata>()?.MaxRequestBodySize;
+            Assert.NotNull(limit);
+            // Clients that escape every non-ASCII character need about twice the stored size, plus the JSON-RPC envelope.
+            Assert.InRange(limit.Value, 2L * InventoryRules.MaxAgentItemBytes + 64 * 1024, 30_000_000L);
+        }
     }
 
     [Fact]
