@@ -63,6 +63,33 @@ internal static class ShoppingStore
         return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
     }
 
+    public static bool ValidName(string? name) => !string.IsNullOrWhiteSpace(name) && name.Length <= 100 && !name.Contains('\0');
+
+    /// <summary>Adds an unchecked item after trimming and validating its name.</summary>
+    public static Task<string> Create(NpgsqlTransaction transaction, Guid householdId, string? name,
+        CancellationToken cancellationToken)
+    {
+        name = name?.Trim();
+        if (!ValidName(name))
+            throw new HouseholdDataException("name 必填，且不可超過 100 個字。");
+        return Add(transaction, householdId, Guid.NewGuid().ToString(), name!, false, cancellationToken);
+    }
+
+    /// <summary>Sets an item as bought or not bought; flips its state when <paramref name="completed"/> is null.</summary>
+    public static async Task<string> Toggle(NpgsqlTransaction transaction, Guid householdId, string id, bool? completed,
+        long? expectedVersion, CancellationToken cancellationToken)
+    {
+        HouseholdAccess.RequireId(id);
+        await using var command = Command(transaction, householdId, $"""
+            SELECT ({ItemJson})::text FROM shopping_items WHERE household_id = @household AND id = @id FOR UPDATE;
+            """);
+        command.Parameters.AddWithValue("id", id);
+        var current = HouseholdAccess.Versioned((string?)await command.ExecuteScalarAsync(cancellationToken), id,
+            expectedVersion, "採買項目");
+        return (await Update(transaction, householdId, id, (string)current["name"]!,
+            completed ?? !current["completed"]!.GetValue<bool>(), current["version"]!.GetValue<long>(), cancellationToken))!;
+    }
+
     private static NpgsqlCommand Command(NpgsqlTransaction transaction, Guid householdId, string sql)
     {
         var command = new NpgsqlCommand(sql, transaction.Connection, transaction);
