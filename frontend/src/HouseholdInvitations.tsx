@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { appFetch } from './network';
 
 type PendingInvitation = { id: string; email: string; expiresAt: string };
 type CreatedInvitation = PendingInvitation & { token: string };
@@ -69,7 +70,7 @@ export default function HouseholdInvitations({ householdId, householdName }: {
     setBusy(true);
     setError('');
     try {
-      const response = await fetch(path);
+      const response = await appFetch(path);
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       setPending(await response.json() as PendingInvitation[]);
       resetLinkFeedback();
@@ -86,7 +87,7 @@ export default function HouseholdInvitations({ householdId, householdName }: {
     setBusy(true);
     setError('');
     try {
-      const response = await fetch(path, {
+      const response = await appFetch(path, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: email.trim() }),
@@ -108,7 +109,7 @@ export default function HouseholdInvitations({ householdId, householdName }: {
     setBusy(true);
     setError('');
     try {
-      const response = await fetch(`${path}/${id}`, { method: 'DELETE' });
+      const response = await appFetch(`${path}/${id}`, { method: 'DELETE' });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       setPending((current) => current!.filter((invitation) => invitation.id !== id));
       if (issued?.id === id) {

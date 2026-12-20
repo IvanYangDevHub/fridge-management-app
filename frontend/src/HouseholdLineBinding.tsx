@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { appFetch } from './network';
 
 const copyFailedMessage = '無法自動複製，請手動複製。';
 
@@ -48,7 +49,7 @@ export default function HouseholdLineBinding({ householdId, householdName }: {
     setCommand('');
     setFailed(false);
     try {
-      const response = await fetch(`/api/households/${householdId}/line-binding`, { method: 'POST' });
+      const response = await appFetch(`/api/households/${householdId}/line-binding`, { method: 'POST' });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const result: { command: string } = await response.json();
       setCommand(result.command);

@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { useLocation } from 'react-router';
 import { PAIRING_CODE_REJECTED } from './listRequest';
+import { lockProps, OfflineRetry, useWriteLock } from './offline';
 import type { ShellApp } from './Shell';
 
 const svg = (strokeWidth: number, children: ReactNode) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -22,6 +23,7 @@ export const icons = {
   edit: svg(1.75, <><path d="m14 5 5 5M4 20l4.2-.9L19 8.3a2.1 2.1 0 0 0-3-3L5.2 16.1 4 20Z" /></>),
   trash: svg(1.75, <><path d="M4 7h16M10 11v6M14 11v6M6 7l1 14h10l1-14M9 7V4h6v3" /></>),
   partial: svg(1.75, <><circle cx="12" cy="12" r="9" /><path d="M12 3v9h9" /></>),
+  wifiOff: svg(1.75, <><path d="M2 8.8a15 15 0 0 1 20 0" /><path d="M5 12.4a10.5 10.5 0 0 1 14 0" /><path d="M8.5 16a5.5 5.5 0 0 1 7 0" /><path d="M12 19.5v.01" /><path d="m3 3 18 18" /></>),
   bulb: svg(1.75, <><path d="M9 18h6M10 21h4M8 14a6 6 0 1 1 8 0c-.8.7-1 1.5-1 2H9c0-.5-.2-1.3-1-2Z" /></>),
 };
 
@@ -84,13 +86,21 @@ export function PageHeader({ app, title, sub, children }: { app: ShellApp; title
 }
 
 export function AddFoodButton({ app }: { app: ShellApp }) {
-  return app.lists.ready && <button type="button" className="btn primary desktop-only" onClick={(event) => app.openAdd(event.currentTarget)}>{icons.plus}加入食材</button>;
+  const lock = useWriteLock();
+  return app.lists.ready && app.lists.inventory.ready && <button type="button" className="btn primary desktop-only" {...lockProps(lock)} onClick={(event) => {
+    if (!lock.block(event)) app.openAdd(event.currentTarget);
+  }}>{icons.plus}加入食材</button>;
 }
 
-/** Shows list content only once both family lists are available. */
-export function Gate({ app, rows, children }: { app: ShellApp; rows: number; children: ReactNode }) {
+/**
+ * Shows list content once both family lists are available. Offline, a page shows its own list from the cache even
+ * when the other list has none, and a page whose list has no copy at all explains that instead (§3.1).
+ */
+export function Gate({ app, rows, list, children }: { app: ShellApp; rows: number; list: 'inventory' | 'shopping'; children: ReactNode }) {
   const { lists } = app;
   if (!lists.configured) return app.unset;
+  if (lists[list].unreachable) return <OfflineRetry icon={icons.wifiOff} title="目前沒有網路"
+    text="本機還沒有可以瀏覽的清單資料。連線後會自動載入。" retry={lists.connection.reconnect} />;
   if (lists.loadError) return <Banner className="banner" title="無法載入清單" text="請確認網路連線後再試一次。"
     detail={lists.loadError === PAIRING_CODE_REJECTED ? lists.loadError : undefined}>
     <button type="button" className="btn danger" onClick={lists.reload}>重試</button>

@@ -1,9 +1,30 @@
 /// <reference types="vitest/config" />
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [
+    react(),
+    VitePWA({
+      // A new version waits until the family chooses "更新" (or reopens the app); it never reloads a page by itself.
+      registerType: 'prompt',
+      // The app registers the service worker itself (src/pwaUpdate.ts) so it can show its own update prompt.
+      injectRegister: false,
+      // public/manifest.webmanifest (#37) stays the only manifest; the plugin must not generate or link another one.
+      manifest: false,
+      workbox: {
+        // App shell only: the built HTML, hashed JS/CSS, the manifest and the four #37 icons.
+        // List data is cached by the app itself (src/offlineData.ts), never by the service worker.
+        globPatterns: ['**/*.{html,js,css,webmanifest,png}'],
+        navigateFallback: '/index.html',
+        // API calls (sign-in, session, members, invitations, LINE binding, lists) are never answered from a cache.
+        navigateFallbackDenylist: [/^\/api\//, /^\/webhook\//, /^\/health$/],
+        runtimeCaching: [],
+        cleanupOutdatedCaches: true,
+      },
+    }),
+  ],
   test: { setupFiles: ['./vitest.setup.ts'], css: { include: [/styles\.css/] } },
   server: {
     port: 5173,

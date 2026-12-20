@@ -5,6 +5,7 @@ import { addDays, describeDate, pickFor, quickDate, type QuickPick } from './exp
 import { categoryNames, localDate, locationNames, units } from './food';
 import type { FoodItem, Location } from './inventoryApi';
 import { suggestFor } from './shelfLifeRules';
+import { lockProps, useSheetLock } from './offline';
 import type { Lists } from './Shell';
 import { useFallbackEscape, useKeyboardInset } from './sheetDialog';
 import { icons, SheetBackdrop } from './ui';
@@ -122,6 +123,8 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
   const dateField = useRef<HTMLInputElement>(null);
   const mounted = useRef(true);
   const ids = useId();
+  // Offline the panel stays open with everything typed; only sending is locked (§2.3).
+  const lock = useSheetLock();
 
   useEffect(() => {
     // StrictMode mounts, cleans up and mounts again, so a remount must undo the cleanup.
@@ -182,6 +185,8 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
 
   async function submit(event: FormEvent) {
     event.preventDefault();
+    // Before the name check: offline, the only thing to hear is why nothing was sent.
+    if (lock.block()) return;
     const name = form.name.trim();
     if (!name) {
       setNameError(true);
@@ -211,7 +216,7 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
     if (!mounted.current) return;
     setSaving(false);
     if (outcome === 'saved') { lists.setToast({ message: '庫存已儲存' }); close(); }
-    else if (outcome === 'failed') setSaveFailed(true);
+    else if (outcome === 'failed' || outcome === 'unreachable') setSaveFailed(true);
     else if (outcome === 'conflict') {
       const latest = lists.inventory.current().find((item) => item.id === base.id);
       if (latest) setEditConflict(latest); else setEditDeleted(true);
@@ -224,10 +229,12 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
     setBaseItem(latest); setForm(fromItem(latest, form.home, today)); setEditConflict(null);
   }
   function resaveMyVersion(latest: FoodItem) {
+    if (lock.block()) return;
     setBaseItem(latest); setEditConflict(null);
     void persistEdit(latest, currentFields());
   }
   async function readdMyVersion() {
+    if (lock.block()) return;
     const item: FoodItem = { id: crypto.randomUUID(), createdAt: new Date().toISOString(), status: 'active', ...currentFields() };
     setSaving(true);
     const outcome = await lists.inventory.update((current) => [item, ...current], { wait: true, silent: true });
@@ -278,9 +285,9 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
       <div className="sheet-body">
         {editConflict && <div className="edit-conflict" role="alert"><strong>家人剛更新了這筆，請重新確認</strong><p>你的修改還沒有存。家人改過的地方：</p>
           <table><thead><tr><th>欄位</th><th>家人的版本</th><th>你的修改</th></tr></thead><tbody>{comparisonRows(editConflict).map(([label, family, mine]) => <tr key={label}><th>{label}</th><td>{family}</td><td>{mine}</td></tr>)}</tbody></table>
-          <div className="sheet-error-actions"><button type="button" className="btn secondary" onClick={() => acceptFamilyVersion(editConflict)}>改用家人的版本</button><button type="button" className="btn primary" onClick={() => resaveMyVersion(editConflict)}>用我的修改再存一次</button></div>
+          <div className="sheet-error-actions"><button type="button" className="btn secondary" onClick={() => acceptFamilyVersion(editConflict)}>改用家人的版本</button><button type="button" className="btn primary" {...lockProps(lock)} onClick={() => resaveMyVersion(editConflict)}>用我的修改再存一次</button></div>
         </div>}
-        {editDeleted && <div className="edit-conflict" role="alert"><strong>這筆已經被家人刪除</strong><div className="sheet-error-actions"><button type="button" className="btn secondary" onClick={close}>關閉</button><button type="button" className="btn primary" onClick={() => void readdMyVersion()}>用我的內容重新加入</button></div></div>}
+        {editDeleted && <div className="edit-conflict" role="alert"><strong>這筆已經被家人刪除</strong><div className="sheet-error-actions"><button type="button" className="btn secondary" onClick={close}>關閉</button><button type="button" className="btn primary" {...lockProps(lock)} onClick={() => void readdMyVersion()}>用我的內容重新加入</button></div></div>}
         {saveFailed && <div className="sheet-error" role="alert"><strong>沒有儲存成功，請再試一次。</strong></div>}
         {failed.length > 0 && <div className="sheet-error" role="alert">
           <strong>{failed.length === 1 ? `「${failed[0].item.name}」沒有加入` : `有 ${failed.length} 筆沒有加入`}</strong>
@@ -290,7 +297,7 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
             <button type="button" className="btn danger" onClick={() => putBack(replacing, true)}>取代</button>
             <button type="button" className="btn ghost" onClick={() => setReplacing(null)}>取消</button>
           </div> : <div className="sheet-error-actions">
-            <button type="button" className="btn danger" onClick={() => queue.retry()}>{failed.length === 1 ? '再試一次' : '全部再試一次'}</button>
+            <button type="button" className="btn danger" {...lockProps(lock)} onClick={() => { if (!lock.block()) queue.retry(); }}>{failed.length === 1 ? '再試一次' : '全部再試一次'}</button>
             {failed.length === 1 && <button type="button" className="btn ghost" onClick={() => putBack(failed[0])}>放回表單修改</button>}
           </div>}
         </div>}
@@ -381,6 +388,8 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
       </div>
 
       <div className="sheet-foot">
+        {lock.readOnly && <p className="sheet-offline-note" id="sheet-offline-note" role="status">
+          {!lock.silent && (editing ? '目前離線，內容已保留，連線後可儲存' : '目前離線，內容已保留，連線後可加入')}</p>}
         {confirming ? <div className="sheet-confirm" role="alert">
           <p>{confirming}</p>
           <div className="sheet-foot-actions">
@@ -389,8 +398,8 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
           </div>
         </div> : editing ? <div className="sheet-foot-actions">
           <button type="button" className="btn secondary" onClick={close}>取消編輯</button>
-          <button type="submit" className="btn primary" disabled={saving}>{saving && <Spinner />}儲存變更</button>
-        </div> : <button type="submit" className="btn primary block" disabled={!form.name.trim()}>{icons.plus}加入清單</button>}
+          <button type="submit" className="btn primary" {...lockProps(lock, saving)}>{saving && <Spinner />}儲存變更</button>
+        </div> : <button type="submit" className="btn primary block" {...lockProps(lock, false, !form.name.trim())}>{icons.plus}加入清單</button>}
       </div>
     </form>
   </Sheet>;

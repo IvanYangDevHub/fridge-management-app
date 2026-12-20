@@ -166,3 +166,51 @@ test('on phones a page-colored strip covers the status bar for content scrolling
   expect(Number(/z-index:\s*(\d+)/.exec(strip)![1])).toBeGreaterThan(Number(declaration('.inventory-tools', 'z-index')));
   expect(Number(/z-index:\s*(\d+)/.exec(strip)![1])).toBeLessThan(Number(declaration('.tabbar', 'z-index')));
 });
+
+test('the service worker precaches only the app shell, keeps the #37 manifest and never answers API calls', async () => {
+  const { default: config } = await import('../vite.config.ts?raw');
+  // vite-plugin-pwa: an update waits for "更新"; the app registers the worker itself and owns the update prompt.
+  expect(config).toMatch(/registerType:\s*'prompt'/);
+  expect(config).toMatch(/injectRegister:\s*false/);
+  // public/manifest.webmanifest stays the only manifest (no generated one, no second <link>).
+  expect(config).toMatch(/manifest:\s*false/);
+  expect(config).toMatch(/globPatterns:\s*\['\*\*\/\*\.\{html,js,css,webmanifest,png\}'\]/);
+  expect(config).toMatch(/runtimeCaching:\s*\[\]/);
+  expect(config).toMatch(/navigateFallbackDenylist:\s*\[\/\^\\\/api\\\//);
+  expect(config).not.toMatch(/googleapis|accounts\.google|gsi/);
+});
+
+test('the offline bar and the update prompt sit between the existing layers (§0)', () => {
+  const z = (selector: string, media?: string) => Number(declaration(selector, 'z-index', media));
+  expect(z('.offline-bar')).toBe(12);
+  expect(z('.offline-bar')).toBeGreaterThan(11);
+  expect(z('.offline-bar')).toBeLessThan(z('.tabbar'));
+  expect(z('.update-prompt')).toBe(22);
+  expect(z('.update-prompt')).toBeGreaterThan(z('.fab'));
+  expect(z('.update-prompt')).toBeLessThan(z('.more-menu'));
+  expect(z('.update-prompt')).toBeLessThan(z('.toast'));
+  expect(declaration('.offline-bar', 'top')).toBe('var(--sat)');
+  expect(declaration('.offline-bar', 'padding')).toBe('10px max(var(--s4), var(--sar)) 10px max(var(--s4), var(--sal))');
+  expect(declaration('.update-prompt', 'left')).toBe('calc(var(--s4) + var(--sal))');
+  expect(declaration('.update-prompt', 'right')).toBe('calc(var(--s4) + var(--sar))');
+  expect(declaration('.update-prompt', 'bottom')).toBe('calc(var(--tabbar-h) + var(--sab) + var(--s3) + var(--toast-h) + var(--float-gap))');
+  expect(declaration('.shell.update-visible .fab', 'bottom', 'max-width: 959px'))
+    .toBe('calc(var(--tabbar-h) + var(--sab) + var(--s4) + var(--toast-h) + var(--float-gap) + var(--update-h) + var(--s3))');
+  expect(declaration('.shell.offline-visible .inventory-tools', 'top')).toBe('calc(var(--sat) + var(--offline-h))');
+  // Short landscape phones: the bar scrolls away so the tools and the moved "+" never overlap.
+  expect(declaration('.offline-bar', 'position', 'max-width: 959px) and (max-height: 480px')).toBe('relative');
+  expect(declaration('.shell.offline-visible .inventory-tools', 'top', 'max-width: 959px) and (max-height: 480px')).toBe('var(--sat)');
+  // Narrow phones with the update prompt shown: the bar scrolls away too, so the raised "+" never covers the filter chips.
+  expect(declaration('.shell.update-visible .offline-bar', 'position', 'max-width: 359px')).toBe('relative');
+  expect(declaration('.shell.update-visible .offline-bar', 'top', 'max-width: 359px')).toBe('auto');
+  expect(declaration('.shell.offline-visible.update-visible .inventory-tools', 'top', 'max-width: 359px')).toBe('var(--sat)');
+});
+
+test('offline-locked controls stay readable: neutral gray at full opacity, not the faded disabled look', () => {
+  const locked = rule(':is(.shell, .sheet) :is(.btn, .icon-btn, .use-option, .fab)[aria-disabled="true"]');
+  expect(locked).toContain('opacity: 1');
+  expect(locked).toContain('color: var(--text-muted)');
+  expect(locked).toContain('background: var(--surface-2)');
+  expect(rule('.check.is-locked input')).toContain('opacity: 1');
+  expect(styles).toMatch(/@media \(prefers-reduced-motion: reduce\) \{[^}]*\.offline-bar \.spinner, \.offline-empty \.spinner \{ animation: none; \}/);
+});

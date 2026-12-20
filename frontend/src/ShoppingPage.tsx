@@ -1,4 +1,5 @@
 import { useRef, useState, type FormEvent } from 'react';
+import { lockProps, useWriteLock } from './offline';
 import type { ShellApp } from './Shell';
 import type { ShoppingItem } from './shoppingApi';
 import { Empty, Gate, icons, PageHeader } from './ui';
@@ -7,13 +8,14 @@ export default function ShoppingPage({ app }: { app: ShellApp }) {
   const todo = app.lists.shopping.entries.filter((item) => !item.completed);
   return <>
     <PageHeader app={app} title="採買清單"
-      sub={app.lists.ready ? (todo.length ? `${todo.length} 項待買` : '沒有待買項目') : undefined} />
-    <Gate app={app} rows={4}><Shopping app={app} todo={todo} /></Gate>
+      sub={app.lists.ready && app.lists.shopping.ready ? (todo.length ? `${todo.length} 項待買` : '沒有待買項目') : undefined} />
+    <Gate app={app} rows={4} list="shopping"><Shopping app={app} todo={todo} /></Gate>
   </>;
 }
 
 function Shopping({ app, todo }: { app: ShellApp; todo: ShoppingItem[] }) {
   const { entries, pending, update } = app.lists.shopping;
+  const lock = useWriteLock();
   const [text, setText] = useState('');
   const field = useRef<HTMLInputElement>(null);
   const name = text.trim();
@@ -22,19 +24,29 @@ function Shopping({ app, todo }: { app: ShellApp; todo: ShoppingItem[] }) {
 
   async function add(event: FormEvent) {
     event.preventDefault();
+    // Before the field is emptied, so what was typed stays there offline.
+    if (lock.block(event)) return;
     setText('');
     field.current!.focus();
     if (await update([{ id: crypto.randomUUID(), name, completed: false }, ...entries]) !== 'saved') setText(name);
   }
 
+  const locked = lock.readOnly && !pending;
   const rows = (items: ShoppingItem[]) => <div className="card"><ul className="list">{items.map((item) => <li className="row" key={item.id}>
-    <label className="check">
-      <input type="checkbox" disabled={pending} checked={item.completed}
-        onChange={() => void update(entries.map((entry) => entry.id === item.id ? { ...entry, completed: !entry.completed } : entry))} />
+    <label className={`check${locked ? ' is-locked' : ''}`}>
+      {/* A press on the box or its label, or Space, is a click: cancelling it keeps the box as it was. */}
+      <input type="checkbox" {...lockProps(lock, pending)} checked={item.completed} onClick={(event) => lock.block(event)}
+        onChange={() => {
+          if (lock.block()) return;
+          void update(entries.map((entry) => entry.id === item.id ? { ...entry, completed: !entry.completed } : entry));
+        }} />
       <span>{item.name}</span>
     </label>
-    <button type="button" className="icon-btn" disabled={pending} aria-label={`移除 ${item.name}`}
-      onClick={() => void update(entries.filter((entry) => entry.id !== item.id))}>{icons.x}</button>
+    <button type="button" className="icon-btn" {...lockProps(lock, pending)} aria-label={`移除 ${item.name}`}
+      onClick={(event) => {
+        if (lock.block(event)) return;
+        void update(entries.filter((entry) => entry.id !== item.id));
+      }}>{icons.x}</button>
   </li>)}</ul></div>;
 
   return <div className="narrow">
@@ -43,7 +55,7 @@ function Shopping({ app, todo }: { app: ShellApp; todo: ShoppingItem[] }) {
         <input ref={field} className="field" value={text} onChange={(event) => setText(event.target.value)} placeholder="要買什麼？"
           maxLength={100} enterKeyHint="done" aria-invalid={duplicate} aria-describedby={duplicate ? 'shopping-duplicate' : undefined} />
       </label>
-      <button className="btn primary" disabled={!name || duplicate || pending}>加入</button>
+      <button className="btn primary" {...lockProps(lock, pending, !name || duplicate)}>加入</button>
     </form>
     {duplicate && <p className="field-error" id="shopping-duplicate">清單裡已經有「{name}」</p>}
     {entries.length === 0 && <Empty icon={icons.shopping} title="採買清單是空的" text="在上方輸入想買的東西，或從「今天」的料理建議加入缺少的材料。" />}

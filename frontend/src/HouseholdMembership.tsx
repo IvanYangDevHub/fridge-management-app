@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { appFetch } from './network';
 
 type Member = { userId: string; email: string; role: 'owner' | 'member' };
 type MembershipChange = {
@@ -27,7 +28,7 @@ export default function HouseholdMembership({ householdId, householdName, role, 
     setBusy(true);
     setError('');
     try {
-      const response = await fetch(path);
+      const response = await appFetch(path);
       if (!response.ok) throw new Error('HTTP ' + response.status);
       setMembers(await response.json() as Member[]);
     } catch {
@@ -41,7 +42,7 @@ export default function HouseholdMembership({ householdId, householdName, role, 
     setBusy(true);
     setError('');
     try {
-      const response = await fetch(change.path, { method: change.method });
+      const response = await appFetch(change.path, { method: change.method });
       if (!response.ok) throw new Error('HTTP ' + response.status);
       setConfirmation(null);
       change.onSuccess();
