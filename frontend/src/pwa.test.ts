@@ -200,6 +200,10 @@ test('the offline bar and the update prompt sit between the existing layers (§0
   // Short landscape phones: the bar scrolls away so the tools and the moved "+" never overlap.
   expect(declaration('.offline-bar', 'position', 'max-width: 959px) and (max-height: 480px')).toBe('relative');
   expect(declaration('.shell.offline-visible .inventory-tools', 'top', 'max-width: 959px) and (max-height: 480px')).toBe('var(--sat)');
+  // Narrow phones with the update prompt shown: the bar scrolls away too, so the raised "+" never covers the filter chips.
+  expect(declaration('.shell.update-visible .offline-bar', 'position', 'max-width: 359px')).toBe('relative');
+  expect(declaration('.shell.update-visible .offline-bar', 'top', 'max-width: 359px')).toBe('auto');
+  expect(declaration('.shell.offline-visible.update-visible .inventory-tools', 'top', 'max-width: 359px')).toBe('var(--sat)');
 });
 
 test('offline-locked controls stay readable: neutral gray at full opacity, not the faded disabled look', () => {

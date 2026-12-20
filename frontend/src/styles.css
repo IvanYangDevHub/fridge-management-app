@@ -466,6 +466,12 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; a
   .offline-bar { position: relative; top: auto; }
   .shell.offline-visible .inventory-tools { top: var(--sat); }
 }
+/* Narrow phones with the update prompt shown: like the short-landscape rule, the offline bar scrolls away,
+   so the sticky tools return below the status bar and the raised "+" never covers the filter chips. */
+@media (max-width: 359px) {
+  .shell.update-visible .offline-bar { position: relative; top: auto; }
+  .shell.offline-visible.update-visible .inventory-tools { top: var(--sat); }
+}
 @media (min-width: 960px) {
   .offline-bar { position: static; margin: 0 0 var(--s4); padding: 10px var(--s4); border: 1px solid #ead9b0; border-radius: var(--r-md); }
   .offline-bar.is-syncing, .offline-bar.is-done { border-color: var(--border); }
