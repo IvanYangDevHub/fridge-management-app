@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import HouseholdInvitations from './HouseholdInvitations';
 import HouseholdMembership from './HouseholdMembership';
 import HouseholdLineBinding from './HouseholdLineBinding';
+import HouseholdMcpTokens from './HouseholdMcpTokens';
 import { appFetch, isNetworkError } from './network';
 import { OfflineRetry } from './offline';
 import { clearListCaches, clearOfflineData, readOfflineHint, writeOfflineHint } from './offlineData';
@@ -34,6 +35,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
   /** The household list could not be reached before it was ever read: the lists use the hinted household. */
   const [useHint, setUseHint] = useState(startOffline);
   const [attempt, setAttempt] = useState(0);
+  const [mcpReload, setMcpReload] = useState(0);
   const [name, setName] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -83,6 +85,12 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
     void loadHouseholds(controller.signal);
     return () => controller.abort();
   }, [attempt, preferredHouseholdId]);
+
+  function reloadHouseholds() {
+    setLoading(true);
+    setAttempt((value) => value + 1);
+    setMcpReload((value) => value + 1);
+  }
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -182,6 +190,10 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
       </Section>}
       <Section title="LINE 到期提醒" className="card">
         <HouseholdLineBinding key={'line-' + selected.id} householdId={selected.id} householdName={selected.name} />
+      </Section>
+      <Section title="AI Agent 連線（MCP Token）" className="card">
+        <HouseholdMcpTokens key={`mcp-${selected.id}-${mcpReload}`} householdId={selected.id} householdName={selected.name}
+          onForbidden={reloadHouseholds} />
       </Section>
     </>}
   </>;

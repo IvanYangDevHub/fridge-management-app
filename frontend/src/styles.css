@@ -477,3 +477,71 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; a
   .offline-bar.is-syncing, .offline-bar.is-done { border-color: var(--border); }
   .update-prompt { left: calc(248px + var(--s5)); right: auto; bottom: calc(var(--s5) + var(--toast-h) + var(--float-gap)); width: 380px; }
 }
+
+/* #44 AI Agent 連線（MCP Token） */
+.mcp-tokens { overflow-wrap: anywhere; --mono: ui-monospace, 'SFMono-Regular', 'Cascadia Mono', Menlo, Consolas, 'Liberation Mono', monospace; }
+.mcp-tokens h3 { margin: 0; font-size: var(--fs-md); line-height: 1.4; }
+.mcp-tokens h3:focus { outline: none; }
+.mcp-tokens h3:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 4px; }
+.mcp-note { color: var(--text-muted); font-size: var(--fs-sm); }
+/* 建立表單：提示文字不吃 label 的粗體；上限／錯誤訊息佔整列 */
+.mcp-create small { color: var(--text-muted); font-size: var(--fs-sm); font-weight: 400; line-height: 1.5; }
+.mcp-create > p { grid-column: 1 / -1; margin: 0; }
+/* 忙碌與鎖定：沿用 #41 實色忙碌樣式（白字綠底 6.4:1，不降透明度）；被其他寫入鎖住的按鈕改用 #41 中性灰，保留焦點與尺寸 */
+.mcp-tokens :is(.primary, .secondary)[aria-disabled="true"] { opacity: 1; color: var(--text-muted); background: var(--surface-2); cursor: not-allowed; }
+.mcp-tokens .primary.is-busy[aria-disabled="true"] { color: #fff; background: var(--primary); cursor: progress; }
+.mcp-tokens .primary .spinner { width: 16px; height: 16px; }
+.mcp-limit, .mcp-orphan { display: flex; align-items: flex-start; gap: var(--s2); color: var(--warn-text); font-size: var(--fs-sm); font-weight: 700; }
+.mcp-limit svg, .mcp-orphan svg { flex: none; width: 18px; height: 18px; margin-top: 3px; }
+/* 一次性明碼區（不是巢狀卡片：只有警示列帶底色） */
+.mcp-issued { display: grid; gap: var(--s3); }
+.mcp-warning { display: flex; align-items: flex-start; gap: var(--s2); padding: var(--s3); border: 1px solid #e6cd94; border-radius: var(--r-md); background: var(--warn-bg); color: var(--warn-text); font-size: var(--fs-sm); }
+.mcp-warning > svg { flex: none; width: 20px; height: 20px; margin-top: 2px; }
+.mcp-warning strong { display: block; font-size: var(--fs-md); }
+.mcp-warning p { line-height: 1.55; }
+.mcp-field input { font-family: var(--mono); letter-spacing: 0; }
+.mcp-field input:focus { text-overflow: clip; }
+.mcp-header-note { font-size: var(--fs-sm); color: var(--text-muted); }
+.mcp-tokens code { font-family: var(--mono); font-size: .8125rem; }
+.mcp-header-note code { padding: 1px 6px; border-radius: 6px; background: var(--surface-2); color: var(--text); overflow-wrap: anywhere; }
+.mcp-example > summary { display: inline-flex; align-items: center; gap: 6px; min-height: var(--touch); color: var(--primary); font-size: var(--fs-sm); font-weight: 700; cursor: pointer; list-style: none; border-radius: var(--r-sm); }
+.mcp-example > summary::-webkit-details-marker { display: none; }
+.mcp-example > summary svg { width: 20px; height: 20px; transition: transform .18s ease-out; }
+.mcp-example[open] > summary svg { transform: rotate(180deg); }
+.mcp-example-body { display: grid; justify-items: start; gap: var(--s2); padding-bottom: var(--s1); }
+.mcp-example-body > p { font-size: var(--fs-sm); color: var(--text-muted); }
+.mcp-example pre { justify-self: stretch; min-width: 0; margin: 0; padding: var(--s3); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); color: var(--text); font-family: var(--mono); font-size: .8125rem; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.mcp-example pre::selection, .mcp-field input::selection { background: #cfe3d2; }
+/* 清單 */
+.mcp-list { display: grid; gap: var(--s2); padding-top: var(--s3); border-top: 1px solid var(--border); }
+.mcp-list-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: var(--s3); }
+.mcp-count { color: var(--text-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; word-break: keep-all; overflow-wrap: anywhere; }
+.mcp-count.is-full { color: var(--warn-text); font-weight: 700; }
+.mcp-status.is-error { color: var(--danger-text); }
+.mcp-status { color: var(--primary); font-size: var(--fs-sm); font-weight: 700; overflow-wrap: anywhere; }
+.mcp-list .banner { flex-wrap: wrap; margin: 0; }
+/* 文字 200% 時按鈕會把說明擠成 2px 寬：說明至少 10rem，放不下時按鈕換到下一行 */
+.mcp-list .banner-text { flex: 1 1 10rem; }
+.mcp-list .banner > .btn { margin-left: auto; }
+.mcp-token { flex-wrap: wrap; }
+.mcp-token:first-child { padding-top: var(--s1); }
+.mcp-token-body { display: grid; gap: 2px; flex: 1 1 11rem; min-width: 0; }
+.mcp-token-name { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--s2); row-gap: 2px; }
+.mcp-token-name strong { min-width: 0; overflow-wrap: anywhere; }
+.mcp-token .mcp-prefix { color: var(--text); font-size: .8125rem; overflow-wrap: anywhere; }
+.mcp-token .mcp-meta { display: flex; flex-wrap: wrap; column-gap: var(--s3); font-variant-numeric: tabular-nums; }
+.mcp-token .mcp-meta > span { word-break: keep-all; overflow-wrap: anywhere; }
+.mcp-token > .secondary { flex: none; margin-left: auto; }
+.mcp-token > .confirm-block { flex: 1 1 100%; padding: var(--s3); border-radius: var(--r-md); background: var(--danger-soft); }
+.mcp-token .confirm-block > p { color: var(--text); font-size: var(--fs-sm); }
+.mcp-token .confirm-block > .field-error { margin: 0; }
+.mcp-tag-warn { background: var(--warn-bg); color: var(--warn-text); }
+.mcp-orphan { margin: 0; overflow-wrap: anywhere; }
+/* POST 回應遺失後的候選說明：只提示核對，不指定要撤銷哪一把 */
+.mcp-candidate { display: grid; justify-items: start; gap: var(--s2); }
+.mcp-skeleton .row { min-height: 64px; }
+@media (prefers-reduced-motion: reduce) { .mcp-example > summary svg { transition: none; } }
+/* 鍵盤焦點捲動時避開固定的底部分頁列與頂部安全區（< 960px 分頁列為 fixed） */
+@media (max-width: 959px) {
+  .mcp-tokens :is(a, button, input, summary, pre, [tabindex]) { scroll-margin-block: calc(var(--sat) + var(--s3)) calc(var(--tabbar-h) + var(--sab) + var(--s3)); }
+}

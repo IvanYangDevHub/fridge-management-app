@@ -177,6 +177,7 @@ test('the service worker precaches only the app shell, keeps the #37 manifest an
   expect(config).toMatch(/globPatterns:\s*\['\*\*\/\*\.\{html,js,css,webmanifest,png\}'\]/);
   expect(config).toMatch(/runtimeCaching:\s*\[\]/);
   expect(config).toMatch(/navigateFallbackDenylist:\s*\[\/\^\\\/api\\\//);
+  expect(config).toContain(String.raw`/^\/mcp(\/|$)/`);
   expect(config).not.toMatch(/googleapis|accounts\.google|gsi/);
 });
 

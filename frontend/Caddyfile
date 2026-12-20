@@ -1,8 +1,13 @@
 {$SITE_DOMAIN} {
-	encode zstd gzip
+	@compressed not path /mcp /mcp/*
+	encode @compressed zstd gzip
 
-	@backend path /api/* /webhook/line /health
+	@backend path /api/* /webhook/line /health /mcp /mcp/*
 	handle @backend {
+		@mcp path /mcp /mcp/*
+		reverse_proxy @mcp backend:8080 {
+			flush_interval -1
+		}
 		reverse_proxy backend:8080
 	}
 
