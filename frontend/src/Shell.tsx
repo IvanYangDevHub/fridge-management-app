@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Link, Navigate, NavLink, Route, Routes, ScrollRestoration, useLocation, useNavigate } from 'react-router';
 import { useAddQueue, type QueuedFood } from './addQueue';
 import { FoodSheet, type SheetRequest } from './FoodSheet';
@@ -6,19 +6,34 @@ import { UseFoodSheet } from './UseFoodSheet';
 import { readInventory, saveInventory, type FoodItem, type Location } from './inventoryApi';
 import { ListConflict, ListRequestError, type ListScope } from './listRequest';
 import InventoryPage from './InventoryPage';
+import { appFetch, isNetworkError } from './network';
+import { lockProps, OfflineBar, OfflineContext, useAnnouncer, useConnection, useHeightVariable, useWriteLock, type WriteLock } from './offline';
+import type { CacheOwner } from './offlineData';
 import { readShopping, saveShopping } from './shoppingApi';
 import ShoppingPage from './ShoppingPage';
 import TodayPage from './TodayPage';
 import { Banner, icons, PageHeader } from './ui';
+import { UpdateContext, UpdatePrompt } from './UpdatePrompt';
 import { useListSync, type ListFeedback } from './useListSync';
 import type { SaveOutcome } from './useListSync';
 
 /** `deleteId` marks the undo toast of a delayed deletion, so it can be taken away once that deletion is sent. */
 type Toast = { message: string; link?: ReactNode; duration?: number; pause?: boolean; deleteId?: string };
 type PendingDelete = { item: FoodItem; scope: ListScope; nextId: string | null; timer?: ReturnType<typeof setTimeout>; startedAt: number; remaining: number };
+/** A deletion sent without an answer (§2.4): the food is shown again, marked, until the next sync settles it. */
+type UnconfirmedDelete = { id: string; name: string };
+
+export type ListsOptions = {
+  /** Where the lists are cached for opening offline; phase one (pairing codes) never caches. */
+  userId?: string;
+  /** The app was opened offline from the offline hint (§3.3). */
+  startOffline?: boolean;
+  /** Runs first when the connection comes back, for example to check the session; false stops the sync. */
+  beforeSync?: () => Promise<boolean>;
+};
 
 /** Both family lists, read once for the whole app so every page shares them. */
-export function useLists(scope: ListScope) {
+export function useLists(scope: ListScope, options: ListsOptions = {}) {
   const [toast, setToast] = useState<Toast | null>(null);
   const [conflict, setConflict] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -29,8 +44,19 @@ export function useLists(scope: ListScope) {
     } else if (feedback.conflict) setConflict(feedback.message);
     else setError(feedback.message);
   }
-  const inventory = useListSync(scope, readInventory, saveInventory, '庫存已儲存', report);
-  const shopping = useListSync(scope, readShopping, saveShopping, '採買清單已儲存', report);
+  const owner: CacheOwner | undefined = options.userId && scope.householdId ? { userId: options.userId, householdId: scope.householdId } : undefined;
+  // A read that succeeds while offline or failed to sync shows the server is reachable, so everything is read again (§1.4).
+  const onFetched = () => void connection.reconnect();
+  const inventory = useListSync(scope, readInventory, saveInventory, '庫存已儲存', report, { list: 'inventory', owner, onFetched });
+  const shopping = useListSync(scope, readShopping, saveShopping, '採買清單已儲存', report, { list: 'shopping', owner, onFetched });
+  const beforeSync = useRef(options.beforeSync);
+  beforeSync.current = options.beforeSync;
+  const connection = useConnection(async () => {
+    if (beforeSync.current && !await beforeSync.current()) return false;
+    const [inventorySynced, shoppingSynced] = await Promise.all([inventory.sync(), shopping.sync()]);
+    return inventorySynced && shoppingSynced;
+  }, options.startOffline);
+  const fetchedAt = [inventory.fetchedAt, shopping.fetchedAt].filter((time) => time !== null);
 
   useEffect(() => {
     setConflict(null);
@@ -38,14 +64,18 @@ export function useLists(scope: ListScope) {
   }, [scope.householdId, scope.code]);
   useEffect(() => {
     if (!toast || toast.pause) return;
-    const timer = setTimeout(() => setToast(null), toast.duration ?? 3000);
+    // Only this toast goes: one shown at the very moment it expires (a deletion's countdown ending) stays.
+    const timer = setTimeout(() => setToast((current) => current === toast ? null : current), toast.duration ?? 3000);
     return () => clearTimeout(timer);
   }, [toast]);
 
   return {
-    scope, inventory, shopping, toast, setToast, conflict, setConflict, error, setError,
+    scope, inventory, shopping, toast, setToast, conflict, setConflict, error, setError, connection,
     configured: Boolean(scope.householdId || scope.code),
-    ready: inventory.ready && shopping.ready,
+    // Offline, a list without a cached copy does not hold back the other one (§3.3).
+    ready: (inventory.ready || shopping.ready) && (inventory.ready || inventory.unreachable) && (shopping.ready || shopping.unreachable),
+    /** When the shown lists were last read from the server: the older of the two (§1.3). */
+    updatedAt: fetchedAt.length ? Math.min(...fetchedAt) : null,
     loadError: inventory.loadError || shopping.loadError,
     reload() {
       inventory.reload();
@@ -65,6 +95,8 @@ export type ShellApp = {
   openUse: (item: FoodItem, trigger: HTMLElement | null) => void;
   deleteFood: (item: FoodItem, focusUndo?: boolean) => void;
   hiddenDeleteIds: string[];
+  /** Food whose deletion was sent but never answered (§2.4): shown again and marked until the next sync. */
+  unconfirmedDeleteIds: string[];
   conflictFoodId: string | null;
   clearFoodConflict: () => void;
   /** A row's "⋯" menu is open; the "+" hides meanwhile so it cannot cover that row. */
@@ -78,6 +110,15 @@ const tabs = [
   { to: '/household', label: '家庭', icon: icons.household },
 ];
 
+/** A toast button that writes, so it follows the offline lock however long the toast stays. */
+function WriteAction({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+  const lock = useWriteLock();
+  return <button type="button" className="toast-action" {...lockProps(lock)} onClick={(event) => {
+    if (lock.block(event)) return;
+    onClick();
+  }}>{children}</button>;
+}
+
 function Redirect() {
   const { search, hash } = useLocation();
   return <Navigate to={{ pathname: '/today', search, hash }} replace />;
@@ -88,6 +129,27 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
 }) {
   const here = useLocation();
   const { pathname } = here;
+  const { connection } = lists;
+  const updateAvailable = useContext(UpdateContext).available;
+  const [silent, announceOffline] = useAnnouncer();
+  const lock: WriteLock = {
+    readOnly: connection.readOnly,
+    describedBy: 'offline-status',
+    block(event) {
+      if (!connection.readOnly) return false;
+      event?.preventDefault();
+      announceOffline();
+      return true;
+    },
+  };
+  const readOnlyNow = useRef(lock.readOnly);
+  readOnlyNow.current = lock.readOnly;
+  const [unconfirmedDeletes, setUnconfirmedDeletes] = useState<UnconfirmedDelete[]>([]);
+  const toastHeight = useHeightVariable('--toast-h');
+  const toastRef = useCallback((element: HTMLDivElement | null) => {
+    toastElement.current = element;
+    toastHeight(element);
+  }, [toastHeight]);
   const navigate = useNavigate();
   const lastPage = useRef<string>(null);
   const inventoryFilter = useRef<'all' | Location>('all');
@@ -174,31 +236,48 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
       listsNow.current.setToast((toast) => toast?.deleteId === pending.item.id ? null : toast);
       const currentScope = listsNow.current.scope;
       const changedHousehold = currentScope.householdId !== pending.scope.householdId || currentScope.code !== pending.scope.code;
+      // The food stays hidden until the server answers (§2.4).
+      const reveal = () => setHiddenDeletes((hidden) => hidden.filter((id) => id !== pending.item.id));
       if (changedHousehold) {
-        void fetch(`/api/${pending.scope.householdId ? `households/${pending.scope.householdId}/` : ''}inventory/item?id=${encodeURIComponent(pending.item.id)}${pending.item.version === undefined ? '' : `&version=${pending.item.version}`}`, {
+        void appFetch(`/api/${pending.scope.householdId ? `households/${pending.scope.householdId}/` : ''}inventory/item?id=${encodeURIComponent(pending.item.id)}${pending.item.version === undefined ? '' : `&version=${pending.item.version}`}`, {
           method: 'DELETE', ...(pending.scope.code ? { headers: { 'x-household-code': pending.scope.code } } : {}),
         }).then((response) => {
           if (response.status === 409) throw new ListConflict();
           if (!response.ok) throw new ListRequestError(response.status, `伺服器錯誤 ${response.status}`);
-          setHiddenDeletes((hidden) => hidden.filter((id) => id !== pending.item.id));
+          reveal();
           const activeScope = listsNow.current.scope;
           if (activeScope.householdId === pending.scope.householdId && activeScope.code === pending.scope.code) {
             void listsNow.current.inventory.reload();
           }
         }).catch((error: unknown) => {
-          setHiddenDeletes((hidden) => hidden.filter((id) => id !== pending.item.id));
-          if (error instanceof ListConflict) listsNow.current.setConflict(`「${pending.item.name}」被家人改過，所以沒有刪除。`);
+          reveal();
+          if (isNetworkError(error)) listsNow.current.setToast({ message: `無法確認「${pending.item.name}」是否已刪除，請稍後到原本的家庭確認`, duration: 5000 });
+          else if (error instanceof ListConflict) listsNow.current.setConflict(`「${pending.item.name}」被家人改過，所以沒有刪除。`);
           else listsNow.current.setError('沒有刪除成功，請再試一次。');
         });
       } else void listsNow.current.inventory.update((current) => current.filter((item) => item.id !== pending.item.id), { wait: true, silent: true, ownConflict: true }).then((outcome) => {
+        reveal();
         if (focusNext && outcome === 'saved') focusFoodAction(pending.nextId);
         if (outcome === 'failed') listsNow.current.setError('沒有刪除成功，請再試一次。');
+        if (outcome === 'unreachable') {
+          // The server may or may not have deleted it: show it again, marked, and settle it after the next sync.
+          setUnconfirmedDeletes((entries) => [...entries, { id: pending.item.id, name: pending.item.name }]);
+          listsNow.current.setToast({ message: `無法確認「${pending.item.name}」是否已刪除，連線後會重新整理清單`, duration: 5000 });
+        }
         if (outcome === 'conflict') {
           if (!listsNow.current.inventory.current().some((item) => item.id === pending.item.id)) listsNow.current.setToast({ message: `「${pending.item.name}」已經被家人刪除了` });
           else { listsNow.current.setConflict(`「${pending.item.name}」被家人改過，所以沒有刪除。`); setConflictFoodId(pending.item.id); }
         }
       });
     }
+  }
+  /** A deletion whose countdown ends offline is not sent; the food comes back where it was (§2.4). */
+  function abandonPendingDelete() {
+    const pending = pendingDelete.current;
+    if (!pending) return;
+    clearPendingDelete(false);
+    setHiddenDeletes((hidden) => hidden.filter((id) => id !== pending.item.id));
+    listsNow.current.setToast({ message: `目前離線，「${pending.item.name}」沒有刪除` });
   }
   function pausePendingDelete() {
     const pending = pendingDelete.current;
@@ -211,8 +290,8 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
   function startPendingDeleteTimer(pending: PendingDelete) {
     pending.startedAt = Date.now();
     pending.timer = setTimeout(() => {
-      setHiddenDeletes((hidden) => hidden.filter((id) => id !== pending.item.id));
-      clearPendingDelete(true, true);
+      if (readOnlyNow.current) abandonPendingDelete();
+      else clearPendingDelete(true, true);
     }, pending.remaining);
   }
   function resumePendingDelete() {
@@ -275,7 +354,7 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
       }
       const before = original;
       lists.setToast({ message: quantity === undefined ? `${item.name} 已用完` : `${item.name} 剩 ${quantity} ${item.unit}`, duration: 5000,
-          link: <button type="button" className="toast-action" onClick={() => {
+          link: <WriteAction onClick={() => {
             void lists.inventory.update((latest) => latest.map((entry) => entry.id === before.id
               ? { ...entry, quantity: before.quantity, status: before.status, version: entry.version } : entry), { wait: true, silent: true, ownConflict: true }).then((restored) => {
               if (restored === 'saved') { lists.setToast({ message: `已復原 ${item.name}` }); focusFoodAction(item.id); }
@@ -284,17 +363,30 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
                 else { lists.setConflict(`「${item.name}」已經換成最新內容，剛剛的「用掉」沒有存。`); setConflictFoodId(item.id); }
               } else lists.setError('沒有復原成功，請再試一次。');
             });
-          }}>復原</button> });
+          }}>復原</WriteAction> });
       return 'saved';
     } else if (outcome === 'conflict') {
       if (!lists.inventory.current().some((entry) => entry.id === item.id)) lists.setToast({ message: `「${item.name}」已經被家人刪除了` });
       else { lists.setConflict(`「${item.name}」已經換成最新內容，剛剛的「用掉」沒有存。`); setConflictFoodId(item.id); }
-    } else if (outcome === 'failed') lists.setError('沒有儲存成功，請再試一次。');
+    } else if (outcome === 'failed' || outcome === 'unreachable') lists.setError('沒有儲存成功，請再試一次。');
     return outcome;
   }
   useEffect(() => {
-    if (householdRef.current !== householdScope) { clearPendingDelete(true); householdRef.current = householdScope; }
+    if (householdRef.current === householdScope) return;
+    if (readOnlyNow.current) abandonPendingDelete();
+    else clearPendingDelete(true);
+    householdRef.current = householdScope;
+    setUnconfirmedDeletes([]);
   }, [householdScope]);
+  // Once the lists are up to date again, every unanswered deletion is settled by what the server still has (§2.4).
+  useEffect(() => {
+    if (connection.status !== 'done' || !unconfirmedDeletes.length) return;
+    const [only] = unconfirmedDeletes;
+    const kept = lists.inventory.current().some((item) => item.id === only.id);
+    lists.setToast({ message: unconfirmedDeletes.length > 1 ? '已重新整理清單，請確認剛才的刪除結果'
+      : kept ? `「${only.name}」沒有刪除，需要的話請再刪除一次` : `「${only.name}」已刪除` });
+    setUnconfirmedDeletes([]);
+  }, [connection.status]);
   useEffect(() => {
     const abandon = () => clearPendingDelete(false);
     window.addEventListener('pagehide', abandon);
@@ -337,13 +429,21 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
   }, [useItem]);
 
   const app = { lists, unset, lastPage, openAdd, openEdit, inventoryFilter, openUse, deleteFood,
-    hiddenDeleteIds: hiddenDeletes, conflictFoodId, clearFoodConflict: () => { setConflictFoodId(null); lists.setConflict(null); }, setFoodMenuOpen };
-  const fab = lists.ready && (pathname === '/today' || pathname === '/inventory');
+    hiddenDeleteIds: hiddenDeletes, unconfirmedDeleteIds: unconfirmedDeletes.map((entry) => entry.id),
+    conflictFoodId, clearFoodConflict: () => { setConflictFoodId(null); lists.setConflict(null); }, setFoodMenuOpen };
+  const fab = lists.ready && lists.inventory.ready && (pathname === '/today' || pathname === '/inventory');
+  // §1.5: the household page and a list page without any copy to show explain being offline themselves.
+  const pageList = pathname === '/shopping' ? lists.shopping : lists.inventory;
+  const offlineBar = pathname !== '/household' && !pageList.unreachable;
+  // Classes rather than :has(), which the stylesheet does not use: the "+" and the inventory tools make room for these.
+  const shellState = (lists.toast ? ' toast-visible' : '') + (offlineBar && connection.status !== 'online' ? ' offline-visible' : '')
+    + (updateAvailable ? ' update-visible' : '');
 
-  return <div className={`shell${lists.toast ? ' toast-visible' : ''}`}>
+  return <OfflineContext.Provider value={lock}><div className={`shell${shellState}`}>
     <a className="skip-link" href="#main">跳到主要內容</a>
     <header className="topbar"><Link className="household-chip" to="/household">{icons.household}{householdName}</Link></header>
     <main id="main" className={fab ? 'main has-fab' : 'main'}>
+      {offlineBar && <OfflineBar connection={connection} updatedAt={lists.updatedAt} silent={silent} />}
       {notice}
       <Routes>
         <Route path="/today" element={<TodayPage app={app} />} />
@@ -356,8 +456,11 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
         <Route path="*" element={<Redirect />} />
       </Routes>
     </main>
-    {fab && <button type="button" className="fab" aria-label="加入食材" hidden={sheet !== null || foodMenuOpen}
-      onClick={(event) => openAdd(event.currentTarget)}>{icons.plus}</button>}
+    {fab && <button type="button" className="fab" aria-label="加入食材" hidden={sheet !== null || foodMenuOpen} {...lockProps(lock)}
+      onClick={(event) => {
+        if (lock.block(event)) return;
+        openAdd(event.currentTarget);
+      }}>{icons.plus}</button>}
     {sheet && <FoodSheet key={sheet.mode === 'edit' ? `edit:${sheet.item.id}` : 'add'} request={sheet} lists={lists} queue={queue}
       moreOpen={moreOpen} guard={guard} close={closeSheetEntry} />}
     {useItem && <UseFoodSheet item={useItem.item} close={closeSheetEntry} submit={(quantity) => useFood(useItem.item, quantity)} />}
@@ -370,7 +473,8 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
       </nav>
       <p className="side-foot"><strong>{householdName}</strong>{email}</p>
     </aside>
-    <div ref={toastElement} className="toast" role="status" onMouseEnter={() => {
+    <UpdatePrompt />
+    <div ref={toastRef} className="toast" role="status" onMouseEnter={() => {
       toastHovered.current = true;
       syncToastInteraction();
     }} onMouseLeave={() => {
@@ -388,5 +492,5 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
       <button type="button" className="btn danger" aria-label="關閉儲存衝突提示" onClick={() => { lists.setConflict(null); setConflictFoodId(null); }}>關閉</button>
     </Banner>}
     <ScrollRestoration />
-  </div>;
+  </div></OfflineContext.Provider>;
 }

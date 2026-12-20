@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FoodItem } from './inventoryApi';
 import { locationNames } from './food';
+import { lockProps, useSheetLock } from './offline';
 import { useFallbackEscape, useKeyboardInset } from './sheetDialog';
 import { icons, SheetBackdrop } from './ui';
 import type { SaveOutcome } from './useListSync';
@@ -17,6 +18,8 @@ export function UseFoodSheet({ item, close, submit }: { item: FoodItem; close: (
   const [modal, setModal] = useState(true);
   const remaining = quantity.trim() === '' ? NaN : Number(quantity);
   const valid = Number.isFinite(remaining) && remaining >= 0 && remaining < item.quantity;
+  // Offline the panel stays open and can still be filled in; only saving is locked (§2.3).
+  const lock = useSheetLock();
   useEffect(() => {
     const element = dialog.current!;
     const previousOverflow = document.body.style.overflow;
@@ -40,10 +43,11 @@ export function UseFoodSheet({ item, close, submit }: { item: FoodItem; close: (
     <div className="sheet-frame">
       <div className="sheet-head"><h2 id="use-title">用掉 {item.name}</h2><button className="icon-btn" aria-label="關閉" onClick={close}>{icons.x}</button></div>
       <div className="sheet-body">
+        {lock.readOnly && <p className="sheet-offline-note" id="sheet-offline-note" role="status">{!lock.silent && '目前離線，可以先填寫，連線後可儲存'}</p>}
         {saveFailed && <div className="sheet-error" role="alert">沒有儲存成功，請再試一次。</div>}
         <p>目前 {item.quantity} {item.unit} · {locationNames[item.location]}</p>
         {!partial ? <div className="use-options">
-          <button ref={useAll} aria-label="全部用完" type="button" className="use-option" disabled={saving} onClick={() => void save()}><span>{saving && <i className="spinner" aria-hidden="true" />}{icons.check}<strong>全部用完</strong></span><small>從庫存移到已用完，可以復原</small></button>
+          <button ref={useAll} aria-label="全部用完" type="button" className="use-option" {...lockProps(lock, saving)} onClick={() => { if (!lock.block()) void save(); }}><span>{saving && <i className="spinner" aria-hidden="true" />}{icons.check}<strong>全部用完</strong></span><small>從庫存移到已用完，可以復原</small></button>
           <button ref={usePartial} aria-label="用掉一部分" type="button" className="use-option" onClick={() => { setPartial(true); requestAnimationFrame(() => quantityField.current?.focus()); }}><span>{icons.partial}<strong>用掉一部分</strong></span><small>更新剩下的數量</small></button>
         </div> : <>
           <div className="field-block"><label htmlFor="remaining-quantity">剩下多少？</label><div className="stepper-row">
@@ -57,7 +61,7 @@ export function UseFoodSheet({ item, close, submit }: { item: FoodItem; close: (
       </div>
       <div className="sheet-foot">{!partial ? <button type="button" className="btn secondary block" onClick={close}>取消</button> : <div className="sheet-foot-actions">
         <button type="button" className="btn secondary" onClick={() => { setPartial(false); requestAnimationFrame(() => usePartial.current?.focus()); }}>返回</button>
-        <button type="button" className="btn primary" disabled={!valid || saving} onClick={() => void save(remaining === 0 ? undefined : remaining)}>{saving && <i className="spinner" aria-hidden="true" />}{remaining === 0 ? '全部用完' : `更新為 ${Number.isFinite(remaining) ? remaining : ''} ${item.unit}`}</button>
+        <button type="button" className="btn primary" {...lockProps(lock, saving, !valid)} onClick={() => { if (!lock.block()) void save(remaining === 0 ? undefined : remaining); }}>{saving && <i className="spinner" aria-hidden="true" />}{remaining === 0 ? '全部用完' : `更新為 ${Number.isFinite(remaining) ? remaining : ''} ${item.unit}`}</button>
       </div>}</div>
     </div>
   </dialog></>;

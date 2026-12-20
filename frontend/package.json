@@ -25,6 +25,7 @@
     "jsdom": "^28.1.0",
     "typescript": "~5.9.3",
     "vite": "^7.2.0",
+    "vite-plugin-pwa": "^2.0.0",
     "vitest": "^4.1.12"
   }
 }

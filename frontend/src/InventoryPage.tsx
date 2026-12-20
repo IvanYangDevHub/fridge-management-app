@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, type CSSProperties } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { activeFood, FoodRow, locationNames } from './food';
 import type { FoodItem, Location } from './inventoryApi';
+import { lockProps, useWriteLock } from './offline';
 import { horizontalSafeArea } from './safeArea';
 import type { ShellApp } from './Shell';
 import { AddFoodButton, Empty, Gate, icons, PageHeader } from './ui';
@@ -13,13 +14,14 @@ const matches = (filter: Filter) => (item: FoodItem) => filter === 'all' || item
 export default function InventoryPage({ app }: { app: ShellApp }) {
   const active = activeFood(app.lists.inventory.entries).filter((item) => !app.hiddenDeleteIds.includes(item.id));
   return <>
-    <PageHeader app={app} title="庫存" sub={`${active.length} 項`}><AddFoodButton app={app} /></PageHeader>
-    <Gate app={app} rows={5}><Inventory app={app} active={active} /></Gate>
+    <PageHeader app={app} title="庫存" sub={app.lists.inventory.unreachable ? undefined : `${active.length} 項`}><AddFoodButton app={app} /></PageHeader>
+    <Gate app={app} rows={5} list="inventory"><Inventory app={app} active={active} /></Gate>
   </>;
 }
 
 function Inventory({ app, active }: { app: ShellApp; active: FoodItem[] }) {
   const { lists } = app;
+  const lock = useWriteLock();
   const { search, pathname, hash, state } = useLocation();
   const navigate = useNavigate();
   const [filter, setFilter] = useState<Filter>('all');
@@ -90,6 +92,13 @@ function Inventory({ app, active }: { app: ShellApp; active: FoodItem[] }) {
     navigate({ pathname, search: params.toString() ? `?${params}` : '', hash }, { replace: true, state });
   }
   app.inventoryFilter.current = filter;
+  /** Offline, "編輯" and "刪除" stay in the menu but only close it and say why (§2.2). */
+  function blockMenuItem() {
+    if (!lock.block()) return false;
+    setMenu(null);
+    menuTrigger.current?.focus();
+    return true;
+  }
   const needle = query.trim().toLocaleLowerCase();
   const searched = active.filter((item) => !needle || item.name.toLocaleLowerCase().includes(needle));
   const visible = searched.filter(matches(filter));
@@ -97,7 +106,9 @@ function Inventory({ app, active }: { app: ShellApp; active: FoodItem[] }) {
   return <>
     {active.length === 0 && !query
       ? <Empty icon={icons.inventory} title="冰箱還是空的" text="按右下角的「＋」加入第一項食材。">
-        <button type="button" className="btn primary" onClick={(event) => app.openAdd(event.currentTarget)}>{icons.plus}加入食材</button>
+        <button type="button" className="btn primary" {...lockProps(lock)} onClick={(event) => {
+          if (!lock.block(event)) app.openAdd(event.currentTarget);
+        }}>{icons.plus}加入食材</button>
       </Empty>
       : <div className="narrow">
         <div className="inventory-tools">
@@ -114,11 +125,15 @@ function Inventory({ app, active }: { app: ShellApp; active: FoodItem[] }) {
         </div>
         {needle && <p className="search-count" role="status">{countReady ? `找到 ${visible.length} 項` : ''}</p>}
         </div>
-        {visible.length ? <div className="card"><ul className="list">{visible.map((item) => <FoodRow className={`row stack${app.conflictFoodId === item.id ? ' food-conflict' : ''}`} item={item} key={item.id}>
+        {visible.length ? <div className="card"><ul className="list">{visible.map((item) => <FoodRow className={`row stack${app.conflictFoodId === item.id ? ' food-conflict' : ''}`} item={item} key={item.id}
+          unconfirmed={app.unconfirmedDeleteIds.includes(item.id)}>
           {app.conflictFoodId === item.id && <p className="food-conflict-message" role="alert">家人剛更新了這筆，請重新確認
             <button type="button" className="btn ghost" onClick={app.clearFoodConflict}>知道了</button></p>}
           <div className="actions">
-            <button className="btn secondary" disabled={lists.inventory.pending} aria-haspopup="dialog" aria-label={`用掉 ${item.name}`} onClick={(event) => { app.clearFoodConflict(); app.openUse(item, event.currentTarget); }}>用掉</button>
+            <button className="btn secondary" {...lockProps(lock, lists.inventory.pending)} aria-haspopup="dialog" aria-label={`用掉 ${item.name}`} onClick={(event) => {
+              if (lock.block(event)) return;
+              app.clearFoodConflict(); app.openUse(item, event.currentTarget);
+            }}>用掉</button>
             <button ref={menu === item.id ? menuTrigger : undefined} className={`icon-btn more-button${menu === item.id ? ' open' : ''}`} type="button" aria-label={`更多操作：${item.name}`}
               aria-haspopup="menu" aria-expanded={menu === item.id} onClick={(event) => { menuTrigger.current = event.currentTarget; setMenu(menu === item.id ? null : item.id); }}
               onKeyDown={(event) => { if (event.key === 'ArrowDown') { event.preventDefault(); setMenu(item.id); } }}>
@@ -134,12 +149,18 @@ function Inventory({ app, active }: { app: ShellApp; active: FoodItem[] }) {
               else if (event.key === 'End') { event.preventDefault(); controls.at(-1)?.focus(); }
               else if (event.key === 'Tab') setMenu(null);
             }}>
-              <button ref={menuItem} type="button" role="menuitem" aria-label={`編輯 ${item.name}`} onClick={() => { setMenu(null); app.clearFoodConflict(); app.openEdit(item, menuTrigger.current); }}>{icons.edit}編輯</button>
-              <button type="button" role="menuitem" aria-label={`刪除 ${item.name}`} onClick={(event) => { setMenu(null); app.clearFoodConflict(); app.deleteFood(item, event.detail === 0); }}>{icons.trash}刪除</button>
+              <button ref={menuItem} type="button" role="menuitem" aria-label={`編輯 ${item.name}`} {...lockProps(lock)} onClick={() => {
+                if (blockMenuItem()) return;
+                setMenu(null); app.clearFoodConflict(); app.openEdit(item, menuTrigger.current);
+              }}>{icons.edit}編輯</button>
+              <button type="button" role="menuitem" aria-label={`刪除 ${item.name}`} {...lockProps(lock)} onClick={(event) => {
+                if (blockMenuItem()) return;
+                setMenu(null); app.clearFoodConflict(); app.deleteFood(item, event.detail === 0);
+              }}>{icons.trash}刪除</button>
             </div>}
           </div>
         </FoodRow>)}</ul></div>
-          : needle && !searched.length ? <div className="card empty"><h2>找不到「{query.trim()}」</h2><p>換個關鍵字試試，或直接把它加進庫存。</p><div className="empty-actions"><button type="button" className="btn ghost" onClick={() => changeQuery('')}>清除搜尋</button><button type="button" className="btn primary" onClick={(event) => app.openAdd(event.currentTarget, query.trim())}>加入「{query.trim()}」</button></div></div>
+          : needle && !searched.length ? <div className="card empty"><h2>找不到「{query.trim()}」</h2><p>換個關鍵字試試，或直接把它加進庫存。</p><div className="empty-actions"><button type="button" className="btn ghost" onClick={() => changeQuery('')}>清除搜尋</button><button type="button" className="btn primary" {...lockProps(lock)} onClick={(event) => { if (!lock.block(event)) app.openAdd(event.currentTarget, query.trim()); }}>加入「{query.trim()}」</button></div></div>
             : needle && filter !== 'all' ? <div className="card filter-empty"><div><p>{filterNames[filter]}裡找不到「{query.trim()}」</p><small>其他位置有 {searched.length} 項。</small></div><button type="button" className="btn ghost" onClick={() => setFilter('all')}>看全部位置</button></div>
             : <div className="card filter-empty"><p>{filterNames[filter]}裡沒有食材。</p><button type="button" className="btn ghost" onClick={() => setFilter('all')}>看全部</button></div>}
       </div>}

@@ -1,11 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { ListConflict, ListRequestError, type ListScope } from './listRequest';
+import { isNetworkError } from './network';
+import { readCachedList, writeCachedList, type CacheOwner, type ListName } from './offlineData';
 
 type ListRead<T> = (scope: ListScope, signal: AbortSignal) => Promise<T[]>;
 type ListSave<T> = (scope: ListScope, previous: T[], next: T[], signal: AbortSignal) => Promise<T[]>;
 export type ListFeedback = { message: string; conflict?: boolean; saved?: boolean };
-/** How a save ended. `skipped`: another save was running (without `wait`) or the household closed. */
-export type SaveOutcome = 'saved' | 'conflict' | 'failed' | 'skipped';
+/**
+ * How a save ended. `skipped`: another save was running (without `wait`) or the household closed.
+ * `unreachable`: the request never got an answer, so whether the server applied it is unknown (§2.4).
+ */
+export type SaveOutcome = 'saved' | 'conflict' | 'failed' | 'unreachable' | 'skipped';
 export type SaveOptions = {
   /** Wait for a running save to finish instead of skipping this one. */
   wait?: boolean;
@@ -18,12 +23,17 @@ export type SaveOptions = {
   ownConflict?: boolean;
 };
 
+/** Where this list is cached for opening offline, and who hears about every successful read. */
+export type ListOffline = { list: ListName; owner?: CacheOwner; onFetched?: () => void };
+
 type Requests = {
   controller: AbortController;
   revision: number;
-  reading: boolean;
+  /** The read in flight, resolving to whether it brought the list up to date. */
+  reading: Promise<boolean> | null;
   refreshDue: boolean;
   refresh: () => Promise<void>;
+  sync: () => Promise<boolean>;
   saving: boolean;
   idle: Promise<void>;
 };
@@ -31,15 +41,26 @@ type Requests = {
 const readDenied = (error: unknown) =>
   error instanceof ListRequestError && (error.status === 401 || error.status === 403);
 
+/**
+ * One family list, read Network-First: every read goes to the server and, when it succeeds, refreshes the cached copy
+ * and its time. A read that cannot reach the server before anything is shown falls back to the cached copy, or
+ * marks the list `unreachable` when there is none (§3.1).
+ */
 export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<T>, save: ListSave<T>,
-  savedMessage: string, report: (feedback: ListFeedback) => void) {
+  savedMessage: string, report: (feedback: ListFeedback) => void, offline: ListOffline = { list: 'inventory' }) {
   const [entries, setEntries] = useState<T[]>([]);
   const [ready, setReady] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [pending, setPending] = useState(false);
+  const [unreachable, setUnreachable] = useState(false);
+  /** When the shown entries were last read from the server (ms), cached or not. */
+  const [fetchedAt, setFetchedAt] = useState<number | null>(null);
   const requests = useRef<Requests>(null);
   const latest = useRef(entries);
   latest.current = entries;
+  const offlineNow = useRef(offline);
+  offlineNow.current = offline;
+  const owner = offline.owner && `${offline.owner.userId}:${offline.owner.householdId}`;
   function show(next: T[]) {
     latest.current = next;
     setEntries(next);
@@ -49,36 +70,68 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
     if (!householdId && !code) return;
 
     const controller = new AbortController();
-    const state: Requests = { controller, revision: 0, reading: false, saving: false, refreshDue: true, refresh, idle: Promise.resolve() };
+    const state: Requests = { controller, revision: 0, reading: null, saving: false, refreshDue: true, refresh, sync, idle: Promise.resolve() };
     requests.current = state;
+    const { list, owner: cacheOwner } = offlineNow.current;
     let loaded = false;
     setReady(false);
     setLoadError('');
     setPending(false);
+    setUnreachable(false);
+    setFetchedAt(null);
+
+    /** One read from the server. Resolves to whether the list is now up to date; a closed household counts as done. */
+    async function fetchList() {
+      const revision = state.revision;
+      try {
+        const result = await read({ householdId, code }, controller.signal);
+        if (controller.signal.aborted) return true;
+        // A save changed the list meanwhile; the read after that save brings it up to date.
+        if (revision !== state.revision) return true;
+        const now = Date.now();
+        show(result);
+        setReady(true);
+        setLoadError('');
+        setUnreachable(false);
+        setFetchedAt(now);
+        loaded = true;
+        if (cacheOwner) writeCachedList(cacheOwner, list, result, now);
+        offlineNow.current.onFetched?.();
+        return true;
+      } catch (error) {
+        if (controller.signal.aborted) return true;
+        if (revision !== state.revision) return false;
+        if (!loaded && isNetworkError(error)) {
+          const cached = cacheOwner && readCachedList<T>(cacheOwner, list);
+          if (cached) {
+            show(cached.entries);
+            setFetchedAt(cached.fetchedAt);
+            setReady(true);
+            loaded = true;
+          } else setUnreachable(true);
+        } else if (!loaded || readDenied(error)) {
+          loaded = false;
+          setReady(false);
+          setUnreachable(false);
+          setLoadError((error as Error).message);
+        }
+        return false;
+      }
+    }
 
     async function refresh() {
       if (!state.refreshDue || controller.signal.aborted || state.reading || state.saving) return;
       state.refreshDue = false;
-      state.reading = true;
-      const revision = state.revision;
-      try {
-        const result = await read({ householdId, code }, controller.signal);
-        if (controller.signal.aborted || revision !== state.revision) return;
-        show(result);
-        setReady(true);
-        setLoadError('');
-        loaded = true;
-      } catch (error) {
-        if (controller.signal.aborted || revision !== state.revision) return;
-        if (!loaded || readDenied(error)) {
-          loaded = false;
-          setReady(false);
-          setLoadError((error as Error).message);
-        }
-      } finally {
-        state.reading = false;
-        void refresh();
-      }
+      state.reading = fetchList();
+      await state.reading;
+      state.reading = null;
+      void refresh();
+    }
+
+    /** Reads now, after any read already in flight, and tells whether the list is up to date (§1.4). */
+    async function sync() {
+      await state.reading;
+      return fetchList();
     }
 
     void refresh();
@@ -90,7 +143,7 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
       controller.abort();
       clearInterval(timer);
     };
-  }, [householdId, code, read]);
+  }, [householdId, code, read, owner]);
 
   /** Saves one change. `next` may be computed from the newest entries, which is what queued saves need. */
   async function update(next: T[] | ((current: T[]) => T[]), options: SaveOptions = {}): Promise<SaveOutcome> {
@@ -120,6 +173,8 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
       if (conflict ? !options.ownConflict : !options.silent) {
         report({ message: conflict ? '清單已被其他成員更新，正在重新載入…' : (error as Error).message, conflict });
       }
+      // Without a network there is nothing to reload, and the server may or may not have applied the change.
+      if (isNetworkError(error)) return 'unreachable';
       if (!householdId) return conflict ? 'conflict' : 'failed';
 
       try {
@@ -150,8 +205,13 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
     await state.refresh();
   }
 
+  /** Brings the list up to date after the connection returns; true when there is no list to read. */
+  function sync() {
+    return requests.current?.sync() ?? Promise.resolve(true);
+  }
+
   /** The newest entries, including a save that finished after the last render. */
   const current = () => latest.current;
 
-  return { entries, loadError, pending, ready, update, reload, current };
+  return { entries, loadError, pending, ready, unreachable, fetchedAt, update, reload, sync, current };
 }

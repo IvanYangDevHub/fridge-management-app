@@ -2,11 +2,18 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createBrowserRouter, RouterProvider, useNavigate } from 'react-router';
 import LegacyApp from './App';
 import HouseholdApp from './HouseholdApp';
+import { isNetworkError, UNAUTHORIZED_EVENT } from './network';
+import { clearOfflineData, readOfflineHint, type OfflineHint } from './offlineData';
+import { UpdateContext, useServiceWorkerUpdate } from './UpdatePrompt';
 
 export type Session = { userId: string; email: string; canClaimLegacy: boolean };
 type Product = { mode: 'phase-one' } | { mode: 'phase-two'; googleClientId: string };
-type Startup = { mode: 'loading' } | { mode: 'error' } |
-  { mode: 'phase-one' } | { mode: 'phase-two'; googleClientId: string; session: Session | null };
+type Signed = { mode: 'phase-one' } | { mode: 'phase-two'; googleClientId: string; session: Session | null };
+/** `offline`: the start requests could not reach the server, but the offline hint knows who was signed in (§3.3). */
+type Startup = { mode: 'loading' } | { mode: 'error' } | Signed | { mode: 'offline'; hint: OfflineHint; session: Session };
+
+/** With an offline hint, start requests still unanswered after this long open the app offline. */
+const startupTimeout = 10_000;
 type GoogleButtonApi = {
   initialize(options: { client_id: string; callback: (response: { credential: string }) => void }): void;
   renderButton(element: HTMLElement, options: { theme: string; size: string; locale: string }): void;
@@ -25,8 +32,29 @@ function checked(response: Response) {
 
 export default function AuthApp() {
   const [router] = useState(() => createBrowserRouter([{ path: '*', Component: Startup }]));
-  return <RouterProvider router={router} />;
+  const update = useServiceWorkerUpdate();
+  return <UpdateContext.Provider value={update}><RouterProvider router={router} /></UpdateContext.Provider>;
 }
+
+/**
+ * The product mode and the session. Phase one never touches the offline hint; in phase two a 401 or another account
+ * clears it, together with every cached list.
+ */
+async function readStartup(signal?: AbortSignal): Promise<Signed> {
+  const options = { signal };
+  const product: Product = await checked(await fetch('/api/auth/config', options)).json();
+  if (product.mode === 'phase-one') return product;
+  const current = await fetch('/api/auth/session', options);
+  if (current.status === 401) {
+    clearOfflineData();
+    return { ...product, session: null };
+  }
+  const session = await checked(current).json() as Session;
+  if (readOfflineHint()?.userId !== session.userId) clearOfflineData();
+  return { ...product, session };
+}
+
+const offlineStartup = (hint: OfflineHint): Startup => ({ mode: 'offline', hint, session: { userId: hint.userId, email: '', canClaimLegacy: false } });
 
 function Startup() {
   const [startup, setStartup] = useState<Startup>({ mode: 'loading' });
@@ -34,26 +62,35 @@ function Startup() {
 
   useEffect(() => {
     const controller = new AbortController();
-    const options = { signal: controller.signal };
-    async function load() {
-      const product: Product = await checked(await fetch('/api/auth/config', options)).json();
-      if (product.mode === 'phase-one') {
-        setStartup(product);
-        return;
-      }
-      const current = await fetch('/api/auth/session', options);
-      const session = current.status === 401 ? null : await checked(current).json() as Session;
-      setStartup({ ...product, session });
-    }
-
-    void load().catch(() => {
-      if (!controller.signal.aborted) setStartup({ mode: 'error' });
-    });
-    return () => controller.abort();
+    const hint = readOfflineHint();
+    const openOffline = () => setStartup((current) => current.mode === 'loading' ? offlineStartup(hint!) : current);
+    // A known account is not kept on "正在連線…" by a very poor signal; a late answer still takes over.
+    const timer = hint ? setTimeout(openOffline, startupTimeout) : undefined;
+    void readStartup(controller.signal).then(setStartup, (error: unknown) => {
+      if (controller.signal.aborted) return;
+      if (hint && isNetworkError(error)) openOffline();
+      else setStartup((current) => current.mode === 'offline' ? current : { mode: 'error' });
+    }).finally(() => clearTimeout(timer));
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
   }, [attempt]);
+
+  /** The connection returned to an app opened offline: true when the same account is still signed in. */
+  const recheck = useCallback(async (userId: string) => {
+    try {
+      const signed = await readStartup();
+      setStartup(signed);
+      return signed.mode === 'phase-two' && signed.session?.userId === userId;
+    } catch {
+      return false;
+    }
+  }, []);
 
   if (startup.mode === 'phase-one') return <LegacyApp />;
   if (startup.mode === 'phase-two') return <GoogleSignIn clientId={startup.googleClientId} initialSession={startup.session} />;
+  if (startup.mode === 'offline') return <GoogleSignIn clientId="" initialSession={startup.session} offline recheck={recheck} />;
 
   return <main className="app-shell"><section className="card">
     <h1 className="brand">鮮日子</h1>
@@ -65,8 +102,17 @@ function Startup() {
   </section></main>;
 }
 
-function GoogleSignIn({ clientId, initialSession }: { clientId: string; initialSession: Session | null }) {
+function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
+  clientId: string; initialSession: Session | null; offline?: boolean; recheck?: (userId: string) => Promise<boolean>;
+}) {
   const [session, setSession] = useState(initialSession);
+  // An app opened offline becomes the signed-in app in place once the session is confirmed (§3.3).
+  const [givenSession, setGivenSession] = useState(initialSession);
+  if (initialSession !== givenSession) {
+    setGivenSession(initialSession);
+    setSession(initialSession);
+  }
+  const [hint] = useState(readOfflineHint);
   const [invitationToken, setInvitationToken] = useState(() => new URLSearchParams(location.hash.slice(1)).get('invite'));
   const [preferredHouseholdId, setPreferredHouseholdId] = useState('');
   const [householdVersion, setHouseholdVersion] = useState(0);
@@ -93,10 +139,21 @@ function GoogleSignIn({ clientId, initialSession }: { clientId: string; initialS
   }, []);
 
   function clearSession() {
+    clearOfflineData();
     setSession(null);
     setPreferredHouseholdId('');
     setConfirmAccountDeletion(false);
   }
+
+  // Any app request answered 401 means the session is over (§3.3).
+  useEffect(() => {
+    function expired() {
+      clearSession();
+      setMessage('登入已過期，請重新登入。');
+    }
+    window.addEventListener(UNAUTHORIZED_EVENT, expired);
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, expired);
+  }, []);
 
   async function deleteAccount() {
     setBusy(true);
@@ -193,7 +250,10 @@ function GoogleSignIn({ clientId, initialSession }: { clientId: string; initialS
     </main>;
   }
 
+  const offlineHousehold = hint?.userId === session.userId ? { id: hint.householdId, name: hint.householdName } : undefined;
   return <HouseholdApp key={`${session.userId}:${householdVersion}`} preferredHouseholdId={preferredHouseholdId} email={session.email}
+    userId={session.userId} offlineHousehold={offlineHousehold} startOffline={offline}
+    revalidate={offline ? () => recheck!(session.userId) : undefined}
     notice={<>
       {invitationToken && <section className="card invite-card" aria-label="家庭邀請">
         <p><strong>收到家庭邀請</strong></p>

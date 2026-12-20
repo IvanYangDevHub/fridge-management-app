@@ -1,3 +1,5 @@
+import { appFetch } from './network';
+
 export type ListScope = { householdId?: string; code: string };
 
 /** A rejected pairing code: the only load error shown to the family word for word. */
@@ -17,7 +19,7 @@ export async function listRequest<T>(scope: ListScope, list: 'inventory' | 'shop
   const itemPath = item
     ? `/item?id=${encodeURIComponent(item.id)}${item.version === undefined ? '' : `&version=${item.version}`}`
     : '';
-  const response = await fetch(`/api/${path}${itemPath}`, {
+  const response = await appFetch(`/api/${path}${itemPath}`, {
     method,
     signal,
     headers: { ...(scope.code ? { 'x-household-code': scope.code } : {}), ...(data ? { 'content-type': 'application/json' } : {}) },
