@@ -10,6 +10,8 @@
   --r-sm: 9px; --r-md: 12px; --r-lg: 16px; --r-pill: 999px;
   --touch: 44px; --tabbar-h: 64px; --fab: 56px;
   --shadow-float: 0 6px 20px #20342a26;
+  /* Safe areas (notch / Dynamic Island / home indicator); all 0 outside an installed iOS app or on desktop. */
+  --sat: env(safe-area-inset-top, 0px); --sar: env(safe-area-inset-right, 0px); --sab: env(safe-area-inset-bottom, 0px); --sal: env(safe-area-inset-left, 0px);
   font-family: 'Noto Sans TC', system-ui, sans-serif; color: var(--text); background: var(--bg);
 }
 * { box-sizing: border-box; }
@@ -87,29 +89,29 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; a
 .line-copy-status.is-error { color: var(--danger-text); }
 
 /* Shell */
-.app-shell { width: min(100% - 32px, 640px); margin: auto; padding: calc(env(safe-area-inset-top) + 42px) 0 70px; }
+.app-shell { width: min(100% - 32px - var(--sal) - var(--sar), 640px); margin: auto; padding: calc(env(safe-area-inset-top) + 42px) 0 calc(70px + var(--sab)); }
 .login-head { margin-bottom: var(--s5); }
 .brand { margin: 0; font-family: 'Playfair Display', 'Noto Sans TC', serif; font-size: 2.6rem; font-weight: 700; }
 .app-shell .card { display: grid; gap: var(--s3); }
 .skip-link { position: absolute; left: var(--s4); top: -100px; z-index: 40; padding: var(--s2) var(--s3); border-radius: var(--r-sm); color: #fff; background: var(--primary); }
 .skip-link:focus { top: calc(env(safe-area-inset-top) + var(--s2)); }
-.topbar { display: flex; align-items: center; min-height: var(--touch); max-width: 640px; margin: 0 auto; padding: env(safe-area-inset-top) var(--s4) 0; }
+.topbar { display: flex; align-items: center; min-height: var(--touch); max-width: 640px; margin: 0 auto; padding: var(--sat) max(var(--s4), var(--sar)) 0 max(var(--s4), var(--sal)); }
 .household-chip { display: inline-flex; align-items: center; gap: 6px; min-height: var(--touch); color: var(--text-muted); font-size: var(--fs-sm); font-weight: 600; text-decoration: none; }
 .household-chip svg { width: 16px; height: 16px; }
-.main { max-width: 640px; margin: 0 auto; padding: var(--s2) var(--s4) calc(var(--tabbar-h) + env(safe-area-inset-bottom) + var(--s5)); }
-.main.has-fab { padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + var(--fab) + var(--s6)); }
+.main { max-width: 640px; margin: 0 auto; padding: var(--s2) max(var(--s4), var(--sar)) calc(var(--tabbar-h) + var(--sab) + var(--s5)) max(var(--s4), var(--sal)); }
+.main.has-fab { padding-bottom: calc(var(--tabbar-h) + var(--sab) + var(--fab) + var(--s6)); }
 .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--s3); margin-bottom: var(--s4); }
 .page-head .sub { min-height: calc(var(--fs-sm) * 1.6); margin-top: 2px; color: var(--text-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 .desktop-only, .sidebar .brand, .side-foot { display: none !important; }
 .sidebar { display: contents; }
-.tabbar { position: fixed; z-index: 20; inset: auto 0 0; display: grid; grid-template-columns: repeat(4, 1fr); height: calc(var(--tabbar-h) + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom); background: var(--surface); border-top: 1px solid var(--border); }
+.tabbar { position: fixed; z-index: 20; inset: auto 0 0; display: grid; grid-template-columns: repeat(4, 1fr); height: calc(var(--tabbar-h) + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom); padding-left: var(--sal); padding-right: var(--sar); background: var(--surface); border-top: 1px solid var(--border); }
 .tab { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: var(--touch); color: var(--text-muted); font-size: var(--fs-xs); font-weight: 600; text-decoration: none; }
 .tab-icon { display: grid; place-items: center; width: 56px; height: 30px; border-radius: var(--r-pill); }
 .tab svg { width: 24px; height: 24px; }
 .tab[aria-current=page] { color: var(--primary); font-weight: 700; }
 .tab[aria-current=page] .tab-icon { background: var(--primary-soft); }
 @media (hover: hover) { .tab:hover { color: var(--text); } }
-.fab { position: fixed; z-index: 21; right: var(--s4); bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + var(--s4)); display: grid; place-items: center; width: var(--fab); height: var(--fab); border: 0; border-radius: var(--r-lg); color: #fff; background: var(--primary); box-shadow: var(--shadow-float); transition: bottom .18s ease-out; }
+.fab { position: fixed; z-index: 21; right: calc(var(--s4) + var(--sar)); bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + var(--s4)); display: grid; place-items: center; width: var(--fab); height: var(--fab); border: 0; border-radius: var(--r-lg); color: #fff; background: var(--primary); box-shadow: var(--shadow-float); transition: bottom .18s ease-out; }
 .fab svg { width: 26px; height: 26px; }
 .shell.toast-visible .fab { bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + var(--s4) + 64px); }
 
@@ -151,7 +153,10 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; a
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip { padding: 2px 10px; border: 1px solid var(--border-strong); border-radius: var(--r-pill); }
 .filters { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--s1); margin-bottom: var(--s4); padding: var(--s1); border-radius: var(--r-md); background: var(--surface-2); }
-.inventory-tools { position: sticky; z-index: 10; top: 0; margin: calc(-1 * var(--s2)) calc(-1 * var(--s4)) var(--s3); padding: var(--s2) var(--s4); background: var(--bg); }
+.inventory-tools { position: sticky; z-index: 10; top: var(--sat); margin: calc(-1 * var(--s2)) calc(-1 * var(--s4)) var(--s3); padding: var(--s2) var(--s4); background: var(--bg); }
+/* Installed iOS app: the top bar scrolls away, so a page-colored strip stays behind the status bar; scrolled content
+   (and the sticky inventory tools, which stop just below it) never shows through. Zero height everywhere else. */
+@media (max-width: 959px) { .shell::before { content: ''; position: fixed; z-index: 11; inset: 0 0 auto; height: var(--sat); background: var(--bg); } }
 .inventory-search { display: flex; align-items: center; min-height: 48px; padding-left: var(--s3); border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--surface); }
 .inventory-search > svg { flex: none; width: 20px; height: 20px; margin-right: var(--s2); color: var(--text-muted); }
 .inventory-search input { flex: 1; min-width: 0; height: 46px; border: 0; outline: 0; background: transparent; }
@@ -210,17 +215,17 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; a
 .sheet { z-index: 26; }
 .sheet-backdrop { position: fixed; z-index: 26; inset: 0; background: #20342a66; }
 .sheet-frame, .sheet-form { display: flex; flex-direction: column; min-height: 0; max-height: 92dvh; }
-.sheet-head { display: flex; align-items: center; justify-content: space-between; flex: none; min-height: 52px; padding: 0 var(--s4); border-bottom: 1px solid var(--border); }
+.sheet-head { display: flex; align-items: center; justify-content: space-between; flex: none; min-height: 52px; padding: 0 max(var(--s4), var(--sar)) 0 max(var(--s4), var(--sal)); border-bottom: 1px solid var(--border); }
 .sheet-head h2 { font-size: var(--fs-lg); }
-.sheet-body { flex: 1; overflow: auto; padding: var(--s4); }
+.sheet-body { flex: 1; overflow: auto; padding: var(--s4) max(var(--s4), var(--sar)) var(--s4) max(var(--s4), var(--sal)); }
 /* The food form is compact: its blocks are spaced by one 12px gap instead of their own margins. */
-.sheet-form > .sheet-body { display: flex; flex-direction: column; gap: var(--s3); padding: var(--s3) var(--s4); }
+.sheet-form > .sheet-body { display: flex; flex-direction: column; gap: var(--s3); padding: var(--s3) max(var(--s4), var(--sar)) var(--s3) max(var(--s4), var(--sal)); }
 .sheet-form > .sheet-body > * { flex: none; margin: 0; }
 /* A focused field scrolls into view with a little room around it (see the keyboard handling). */
 .sheet-form :is(input, select, button) { scroll-margin: var(--s2); }
 /* Only the panel's date field shrinks to fit a date. `auto`/`fit-content` would collapse it to 57.6px in WebKit, so it is a fixed rem that never outgrows a narrow panel. */
 .sheet-form input[type="date"] { width: min(11.25rem, 100%); min-width: 0; }
-.sheet-foot { flex: none; padding: var(--s3) var(--s4) calc(var(--s3) + var(--sheet-safe-bottom, env(safe-area-inset-bottom))); border-top: 1px solid var(--border); background: var(--surface); }
+.sheet-foot { flex: none; padding: var(--s3) max(var(--s4), var(--sar)) calc(var(--s3) + var(--sheet-safe-bottom, env(safe-area-inset-bottom))) max(var(--s4), var(--sal)); border-top: 1px solid var(--border); background: var(--surface); }
 .sheet-form > .sheet-foot { padding-block: var(--s2) calc(var(--s2) + var(--sheet-safe-bottom, env(safe-area-inset-bottom))); }
 .field-block { display: grid; gap: var(--s2); margin-bottom: var(--s4); }
 .field-block .field-error { margin-top: 0; }
@@ -280,6 +285,12 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; a
    keyboard, which already covers the home indicator, so the bottom safe area is dropped. */
 .sheet.keyboard-open { --sheet-safe-bottom: 0px; }
 .sheet.keyboard-open, .sheet.keyboard-open .sheet-frame, .sheet.keyboard-open .sheet-form { max-height: var(--keyboard-max-height); }
+/* Phone sheets never reach under the status bar, even when the keyboard lets them grow to the visible height. The
+   gap below the status bar is --s2, shrinking to 0 with no top safe area, so nothing changes without one. */
+@media (max-width: 959px) {
+  .sheet, .sheet-frame, .sheet-form { max-height: min(92dvh, calc(100dvh - var(--sat) - min(var(--s2), var(--sat)))); }
+  .sheet.keyboard-open, .sheet.keyboard-open .sheet-frame, .sheet.keyboard-open .sheet-form { max-height: min(var(--keyboard-max-height), calc(100dvh - var(--sat) - min(var(--s2), var(--sat)))); }
+}
 .sheet[open] { animation: sheet-up .2s ease-out; }
 @media (min-width: 960px) {
   .sheet { inset: 0 0 0 auto; width: 440px; height: 100dvh; max-height: none; border-radius: 0; box-shadow: -6px 0 24px #20342a33; }
@@ -303,8 +314,8 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; a
 /* Break the title only at its punctuation (overflow-wrap still rescues an overlong one), so no lone character wraps. */
 .conflict-notice .banner-text strong { word-break: keep-all; overflow-wrap: anywhere; }
 .banner-text p, .banner-text small { font-size: var(--fs-sm); color: inherit; }
-.conflict-notice { position: fixed; z-index: 30; inset: calc(env(safe-area-inset-top) + var(--s3)) var(--s3) auto; margin: 0; align-items: center; box-shadow: var(--shadow-float); animation: drop .18s ease-out; }
-.toast { position: fixed; z-index: 30; inset: auto var(--s4) calc(var(--tabbar-h) + env(safe-area-inset-bottom) + var(--s3)); display: flex; align-items: center; justify-content: space-between; gap: var(--s3); min-height: 48px; padding: var(--s1) var(--s2) var(--s1) var(--s4); border-radius: var(--r-md); background: var(--text); color: #fff; font-size: var(--fs-sm); box-shadow: var(--shadow-float); animation: rise .18s ease-out; }
+.conflict-notice { position: fixed; z-index: 30; inset: calc(var(--sat) + var(--s3)) calc(var(--s3) + var(--sar)) auto calc(var(--s3) + var(--sal)); margin: 0; align-items: center; box-shadow: var(--shadow-float); animation: drop .18s ease-out; }
+.toast { position: fixed; z-index: 30; inset: auto calc(var(--s4) + var(--sar)) calc(var(--tabbar-h) + var(--sab) + var(--s3)) calc(var(--s4) + var(--sal)); display: flex; align-items: center; justify-content: space-between; gap: var(--s3); min-height: 48px; padding: var(--s1) var(--s2) var(--s1) var(--s4); border-radius: var(--r-md); background: var(--text); color: #fff; font-size: var(--fs-sm); box-shadow: var(--shadow-float); animation: rise .18s ease-out; }
 .toast:empty { display: none; }
 .toast a { padding: 0 var(--s3); color: #cfe8d5; }
 .sk { border-radius: 6px; background: linear-gradient(90deg, var(--surface-2), #e3ebe1, var(--surface-2)); background-size: 200% 100%; animation: shimmer 1.4s ease-in-out infinite; }
