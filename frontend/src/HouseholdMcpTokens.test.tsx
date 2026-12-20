@@ -485,9 +485,32 @@ test('refresh removes the reveal if another device has already revoked that toke
   await reveal();
   await click(revoke(1));
   reply(404);
-  rows(token(3));
+  const refresh = delay();
   await click('確認撤銷');
+  const secret = screen.getByLabelText('Token');
+  secret.focus();
+  expect(secret).toHaveFocus();
+  await refresh(200, [token(3)]);
   expect(document.body.innerHTML).not.toContain(issued.token);
   expect(title()).toHaveFocus();
   expect(button(revoke(3))).toBeVisible();
+});
+
+test('refresh clears the reveal and keeps focus on a surviving revoke button', async () => {
+  rows(old, token(5));
+  await mount();
+  reply(201, issued);
+  await create();
+  expect(document.body.innerHTML).toContain(issued.token);
+  await click(revoke(1));
+  reply(404);
+  const refresh = delay();
+  await click('確認撤銷');
+  const remaining = button(revoke(5));
+  expect(remaining).toHaveFocus();
+
+  await refresh(200, [token(5)]);
+  expect(document.querySelector('.mcp-issued')).toBeNull();
+  expect(document.body.innerHTML).not.toContain(issued.token);
+  expect(remaining).toHaveFocus();
 });

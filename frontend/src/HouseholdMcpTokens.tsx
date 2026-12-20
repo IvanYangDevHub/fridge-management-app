@@ -264,7 +264,7 @@ export default function HouseholdMcpTokens({ householdId, householdName, onForbi
       if (issued && !rows.some((row) => row.id === issued.id)) {
         setIssued(null);
         showHideConfirm(false);
-        focus.current = 'mcp-list-title';
+        if (document.activeElement!.closest('.mcp-issued')) focus.current = 'mcp-list-title';
       }
       if (reason === 'retry' || reason === 'restore') focus.current = 'mcp-list-title';
       if (snapshot) {
