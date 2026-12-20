@@ -163,7 +163,8 @@ internal sealed class InventoryStore(NpgsqlTransaction transaction, Guid househo
             throw new HouseholdDataException(InventoryRules.Explain("quantity"));
 
         var current = await Find(id, expectedVersion);
-        if ((string?)current["status"] == "consumed")
+        // Phase one stored any JSON value for status; like the household app, only the string "consumed" counts as used up.
+        if (current["status"] is JsonValue status && status.TryGetValue<string>(out var text) && text == "consumed")
             throw new HouseholdDataException($"食材「{current["name"]}」已用完。");
 
         var left = quantity is { } used ? await Remaining(id, used) : 0;

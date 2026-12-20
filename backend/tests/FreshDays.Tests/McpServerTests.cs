@@ -306,6 +306,63 @@ public class McpServerTests
     }
 
     [Theory]
+    [InlineData("true")]
+    [InlineData("false")]
+    [InlineData("0")]
+    [InlineData("1.5")]
+    [InlineData("null")]
+    [InlineData("""{"state": "consumed"}""")]
+    [InlineData("""["consumed"]""")]
+    [InlineData("\"Consumed\"")]
+    public async Task ConsumingTreatsLegacyNonConsumedStatusesAsActive(string status)
+    {
+        await using var harness = await McpTestHarness.Create();
+        using var browser = await harness.Browser("owner");
+        var household = await McpTestHarness.CreateHousehold(browser, "Home");
+        using var agent = await harness.Agent(browser, household);
+        var id = (await harness.Call(agent, "add_inventory_item", new { name = "Jam", quantity = 3, expiresAt = "2026-12-22" }))
+            .GetProperty("id").GetString()!;
+        // Phase one stored any JSON value for status; the household app shows anything but "consumed" as active.
+        await harness.Scalar<object>("UPDATE inventory_items SET extra = jsonb_set(extra, '{status}', @status::jsonb) WHERE id = @id",
+            ("status", status), ("id", id));
+
+        Assert.Equal(["Jam"], Names(await harness.Call(agent, "list_inventory")));
+        Assert.Equal(["Jam"], Names(await harness.Call(agent, "list_expiring_items")));
+        var fewer = await harness.Call(agent, "consume_inventory_item", new { id, quantity = 1 });
+        Assert.Equal(2, fewer.GetProperty("quantity").GetDouble());
+        var finished = await harness.Call(agent, "consume_inventory_item", new { id });
+        Assert.Equal("consumed", finished.GetProperty("status").GetString());
+        Assert.Contains("已用完", await harness.Fail(agent, "consume_inventory_item", new { id }));
+    }
+
+    [Fact]
+    public async Task WritesKeepWorkingOnLegacyItemsWithOddlyTypedFields()
+    {
+        await using var harness = await McpTestHarness.Create();
+        using var browser = await harness.Browser("owner");
+        var household = await McpTestHarness.CreateHousehold(browser, "Home");
+        using var agent = await harness.Agent(browser, household);
+        var id = (await harness.Call(agent, "add_inventory_item", new { name = "Tofu" })).GetProperty("id").GetString()!;
+        await harness.Scalar<object>("""
+            UPDATE inventory_items SET extra = extra ||
+                '{"quantity": "2", "unit": 7, "location": false, "category": [1], "createdAt": {}}'::jsonb
+            WHERE id = @id
+            """, ("id", id));
+        var shopping = (await harness.Call(agent, "add_shopping_item", new { name = "Rice" })).GetProperty("id").GetString()!;
+        await harness.Scalar<object>("UPDATE shopping_items SET completed = '\"yes\"'::jsonb WHERE id = @id", ("id", shopping));
+
+        var version = (await harness.Call(agent, "list_inventory")).GetProperty("items")[0].GetProperty("version").GetInt64();
+        var renamed = await harness.Call(agent, "update_inventory_item", new { id, version, name = "Silken tofu" });
+        Assert.Equal("Silken tofu", renamed.GetProperty("name").GetString());
+        Assert.Equal(7, renamed.GetProperty("unit").GetInt32());
+        var used = await harness.Call(agent, "consume_inventory_item", new { id, quantity = 0.5 });
+        Assert.Equal(0.5, used.GetProperty("quantity").GetDouble());
+
+        Assert.True((await harness.Call(agent, "list_shopping_items")).GetProperty("items")[0].GetProperty("completed").GetBoolean());
+        Assert.False((await harness.Call(agent, "toggle_shopping_item", new { id = shopping })).GetProperty("completed").GetBoolean());
+    }
+
+    [Theory]
     [InlineData(0.0000005, 0.0000001, 0.0000004)]
     [InlineData(0.3, 0.1, 0.2)]
     [InlineData(1e-300, 5e-301, 5e-301)]
