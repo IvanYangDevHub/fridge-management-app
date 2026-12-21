@@ -51,8 +51,10 @@ test('Google sign-in submits the credential and lets the eligible owner claim an
     .mockResolvedValueOnce(json([]))
     .mockResolvedValueOnce(json([])) // OAuth grants
     .mockResolvedValueOnce(json([])) // MCP tokens after claiming the household
+    .mockResolvedValueOnce(json(signedIn)) // OAuth session check
     .mockResolvedValueOnce(json([])) // OAuth grants
     .mockResolvedValueOnce(json([])) // MCP tokens on returning to household settings
+    .mockResolvedValueOnce(json(signedIn)) // OAuth session check
     .mockResolvedValueOnce(response(204));
   vi.stubGlobal('fetch', fetcher);
   render(<AuthApp />);

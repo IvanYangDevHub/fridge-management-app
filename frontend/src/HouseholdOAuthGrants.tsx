@@ -77,18 +77,16 @@ export default function HouseholdOAuthGrants({ userId, householdId, householdNam
     try {
       const method = reason === 'revoke' ? 'DELETE' : 'GET';
       const response = await appFetch(url, { method, signal, cache: 'no-store' });
-      if (response.status === 200) {
+      if (response.status === 200 && method === 'GET') {
         const data: Grant[] = await response.json();
         // The same household URL can return another member's personal grants.
-        if (reason === 'reload' || reason === 'removed') {
-          const session = await appFetch('/api/auth/session', { method: 'GET', signal, cache: 'no-store' });
-          if (!session.ok) throw new Error('Session check failed');
-          const account = await session.json();
-          if (signal.aborted) return;
-          if (!userId || account.userId !== userId) {
-            window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
-            return;
-          }
+        const session = await appFetch('/api/auth/session', { method: 'GET', signal, cache: 'no-store' });
+        if (!session.ok) throw new Error('Session check failed');
+        const account = await session.json();
+        if (signal.aborted) return;
+        if (!userId || account.userId !== userId) {
+          window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+          return;
         }
         rows = data.map((row) => ({ ...row, clientName: cleanName(row.clientName) }))
           .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || a.grantId.localeCompare(b.grantId));

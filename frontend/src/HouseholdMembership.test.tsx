@@ -10,7 +10,7 @@ import styles from './styles.css?raw';
 const home = { id: 'home', name: '台中家', role: 'member' };
 const other = { id: 'other', name: '台北家', role: 'owner' };
 const renderHousehold = () => render(<RouterProvider router={createMemoryRouter(
-  [{ path: '*', element: <HouseholdApp preferredHouseholdId="home" /> }], { initialEntries: ['/household'] })} />);
+  [{ path: '*', element: <HouseholdApp userId="me" preferredHouseholdId="home" /> }], { initialEntries: ['/household'] })} />);
 const json = (value: unknown) => new Response(JSON.stringify(value));
 const status = (code: number) => new Response(null, { status: code });
 
@@ -109,6 +109,7 @@ test('only owners can confirm household deletion after seeing the backup notice'
   const fetcher = vi.fn(async (path: string) => {
     switch (path) {
       case '/api/households': return json([home, other]);
+      case '/api/auth/session': return json({ userId: 'me' });
       case '/api/households/home/oauth-grants':
       case '/api/households/home/mcp-tokens':
       case '/api/households/other/oauth-grants':

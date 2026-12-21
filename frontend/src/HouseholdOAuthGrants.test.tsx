@@ -13,6 +13,8 @@ const json = (value: unknown) => Response.json(value);
 const status = (code: number) => new Response(null, { status: code });
 const button = (name: string) => screen.getByRole('button', { name });
 const title = () => screen.getByRole('heading');
+const initialList = (rows: unknown[]) => vi.fn().mockResolvedValueOnce(json(rows))
+  .mockResolvedValueOnce(json({ userId: 'me' }));
 const start = (fetcher: ReturnType<typeof vi.fn>, onForbidden = vi.fn()) => {
   vi.stubGlobal('fetch', fetcher);
   return render(<HouseholdOAuthGrants userId="me" householdId="home" householdName="家" onForbidden={onForbidden} />);
@@ -21,7 +23,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 test('distinguishes grants, orders them, locks confirmation and removes only the chosen grant', async () => {
   let finish!: (r: Response) => void;
-  const fetcher = vi.fn().mockResolvedValueOnce(json([third, second, grant]))
+  const fetcher = initialList([third, second, grant])
     .mockReturnValueOnce(new Promise((resolve) => { finish = resolve; })).mockImplementation(() => status(204));
   start(fetcher);
   expect(screen.getByRole('status')).toHaveTextContent('正在載入');
@@ -45,7 +47,7 @@ test('distinguishes grants, orders them, locks confirmation and removes only the
   fireEvent.click(button('撤銷中…'));
   fireEvent.click(next);
   fireEvent.click(button('取消'));
-  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(fetcher).toHaveBeenCalledTimes(3);
   expect(fetcher).toHaveBeenLastCalledWith('/api/households/home/oauth-grants/abcdefgh1', expect.objectContaining({ method: 'DELETE' }));
   await act(async () => finish(status(204)));
   expect(next).toHaveFocus();
@@ -64,7 +66,7 @@ test('distinguishes grants, orders them, locks confirmation and removes only the
 
 test.each(['missing', 'stay', 'copy', 'failed', 'failed-copy'])('404 refresh focus %s', async (scenario) => {
   let finish!: (r: Response) => void;
-  start(vi.fn().mockResolvedValueOnce(json([grant, second])).mockResolvedValueOnce(status(404))
+  start(initialList([grant, second]).mockResolvedValueOnce(status(404))
     .mockReturnValueOnce(new Promise((resolve) => { finish = resolve; })).mockResolvedValueOnce(json({ userId: 'me' })));
   const [first, next] = await screen.findAllByText('撤銷');
   fireEvent.click(first);
@@ -111,7 +113,7 @@ test('load retry, restore and forbidden reload', async () => {
 test('failure keeps confirmation, 401 signals expiry, 403 clears the card', async () => {
   const expired = vi.fn();
   window.addEventListener(UNAUTHORIZED_EVENT, expired, { once: true });
-  start(vi.fn().mockResolvedValueOnce(json([grant])).mockResolvedValueOnce(status(401)).mockResolvedValueOnce(status(403)));
+  start(initialList([grant]).mockResolvedValueOnce(status(401)).mockResolvedValueOnce(status(403)));
   fireEvent.click(await screen.findByText('撤銷'));
   fireEvent.click(button('確認撤銷'));
   expect(await screen.findByRole('alert')).toHaveTextContent('無法撤銷');
@@ -124,19 +126,19 @@ test('failure keeps confirmation, 401 signals expiry, 403 clears the card', asyn
 
 test('a late delete cannot affect the next household', async () => {
   let finish!: (r: Response) => void;
-  const fetcher = vi.fn().mockResolvedValueOnce(json([grant])).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }))
-    .mockResolvedValueOnce(json([grant]));
+  const fetcher = initialList([grant]).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }))
+    .mockResolvedValueOnce(json([grant])).mockResolvedValueOnce(json({ userId: 'me' }));
   const { rerender } = start(fetcher);
   fireEvent.click(await screen.findByText('撤銷'));
   fireEvent.click(button('確認撤銷'));
   rerender(<HouseholdOAuthGrants userId="me" key="other" householdId="other" householdName="別家" onForbidden={vi.fn()} />);
   await act(async () => finish(status(204)));
-  expect(fetcher.mock.calls[1][1].signal.aborted).toBe(true);
+  expect(fetcher.mock.calls[2][1].signal.aborted).toBe(true);
   expect(await screen.findByText('撤銷')).toBeVisible();
 });
 
 test('a disabled focus target falls back to the list heading', async () => {
-  start(vi.fn().mockResolvedValueOnce(json([grant])));
+  start(initialList([grant]));
   const revoke = await screen.findByText('撤銷');
   fireEvent.click(revoke);
   revoke.setAttribute('disabled', '');
@@ -152,15 +154,29 @@ test('initial 403 preserves focus outside the grants panel', async () => {
   expect(button('家庭設定')).toHaveFocus();
 });
 
-test.each(['restore', 'removed', 'expired', 'missing'])('checks the account before publishing grants on %s', async (scenario) => {
+test.each(['me', undefined])('withholds initial grants when the displayed user is %s and the session belongs to another account', async (userId) => {
   const expired = vi.fn();
   window.addEventListener(UNAUTHORIZED_EVENT, expired, { once: true });
-  const fetcher = vi.fn().mockResolvedValueOnce(json([grant]));
+  let finish!: (response: Response) => void;
+  const fetcher = vi.fn().mockResolvedValueOnce(json([{ ...grant, clientName: 'Other account' }]))
+    .mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+  vi.stubGlobal('fetch', fetcher);
+  render(<HouseholdOAuthGrants userId={userId} householdId="home" householdName="家" onForbidden={vi.fn()} />);
+  await waitFor(() => expect(fetcher).toHaveBeenLastCalledWith('/api/auth/session', expect.objectContaining({ method: 'GET', cache: 'no-store' })));
+  expect(screen.queryByText('Other account')).toBeNull();
+  await act(async () => finish(json({ userId: 'other' })));
+  expect(expired).toHaveBeenCalledOnce();
+  expect(screen.queryByText('Other account')).toBeNull();
+});
+
+test.each(['restore', 'removed', 'expired'])('checks the account before publishing grants on %s', async (scenario) => {
+  const expired = vi.fn();
+  window.addEventListener(UNAUTHORIZED_EVENT, expired, { once: true });
+  const fetcher = initialList([grant]);
   if (scenario === 'removed') fetcher.mockResolvedValueOnce(status(404));
   fetcher.mockResolvedValueOnce(json([{ ...grant, clientName: 'Other account' }]))
     .mockResolvedValueOnce(scenario === 'expired' ? status(401) : json({ userId: 'other' }));
-  vi.stubGlobal('fetch', fetcher);
-  render(<HouseholdOAuthGrants userId={scenario === 'missing' ? undefined : 'me'} householdId="home" householdName="家" onForbidden={vi.fn()} />);
+  start(fetcher);
   const revoke = await screen.findByText('撤銷');
   if (scenario === 'removed') {
     fireEvent.click(revoke);
@@ -175,13 +191,13 @@ test.each(['restore', 'removed', 'expired', 'missing'])('checks the account befo
 
 test('ignores a session check that finishes after another restore', async () => {
   let finish!: (r: Response) => void;
-  const fetcher = vi.fn().mockResolvedValueOnce(json([])).mockResolvedValueOnce(json([grant]))
+  const fetcher = initialList([]).mockResolvedValueOnce(json([grant]))
     .mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }))
     .mockResolvedValueOnce(json([])).mockResolvedValueOnce(json({ userId: 'me' }));
   start(fetcher);
   await screen.findByText(/還沒有授權/);
   fireEvent(window, new PageTransitionEvent('pageshow', { persisted: true }));
-  await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(3));
+  await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(4));
   fireEvent(window, new PageTransitionEvent('pageshow', { persisted: true }));
   await screen.findByText(/還沒有授權/);
   await act(async () => finish(json({ userId: 'me' })));
