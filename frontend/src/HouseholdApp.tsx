@@ -193,7 +193,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
         <HouseholdLineBinding key={'line-' + selected.id} householdId={selected.id} householdName={selected.name} />
       </Section>
       <Section title="已授權的 AI 應用程式" className="card">
-        <HouseholdOAuthGrants key={`oauth-${selected.id}-${mcpReload}`} householdId={selected.id} householdName={selected.name}
+        <HouseholdOAuthGrants userId={userId} key={`oauth-${selected.id}-${mcpReload}`} householdId={selected.id} householdName={selected.name}
           onForbidden={reloadHouseholds} />
       </Section>
       <Section title="AI Agent 連線（MCP Token）" className="card">

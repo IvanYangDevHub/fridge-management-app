@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { CopyField } from './HouseholdMcpTokens';
-import { appFetch } from './network';
+import { appFetch, UNAUTHORIZED_EVENT } from './network';
 import { cleanName } from './oauth';
 import { Banner } from './ui';
 
@@ -9,6 +9,12 @@ type Grant = {
   grantId: string; clientId: string; clientName: string; scopes: string[];
   createdAt: string; lastUsedAt: string | null; expiresAt: string;
 };
+type LoadReason = 'initial' | 'reload' | 'removed';
+function hasListFocus() {
+  const active = document.activeElement!;
+  return active.closest('.oauth-grants') && !active.closest('.line-command');
+}
+
 type Busy = 'refresh' | 'revoke' | null;
 const title = 'oauth-grants-title';
 const format = (iso: string) => new Date(iso).toLocaleString('zh-TW', {
@@ -28,8 +34,8 @@ function identify(item: Grant, grants: Grant[]) {
   return `${client}，授權識別碼 ${item.grantId.slice(0, length)}`;
 }
 
-export default function HouseholdOAuthGrants({ householdId, householdName, onForbidden }: {
-  householdId: string; householdName: string; onForbidden: () => void;
+export default function HouseholdOAuthGrants({ userId, householdId, householdName, onForbidden }: {
+  userId: string | undefined; householdId: string; householdName: string; onForbidden: () => void;
 }) {
   const path = `/api/households/${householdId}/oauth-grants`;
   const [list, setList] = useState<'loading' | 'ready' | 'error' | 'forbidden'>('loading');
@@ -62,16 +68,28 @@ export default function HouseholdOAuthGrants({ householdId, householdName, onFor
     setBusy(value);
   }
 
-  async function request(url: string, method: 'GET' | 'DELETE', finish: (code: number, rows: Grant[]) => void) {
+  async function request(url: string, reason: LoadReason | 'revoke', finish: (code: number, rows: Grant[]) => void) {
     controller.current?.abort();
     controller.current = new AbortController();
     const { signal } = controller.current;
     let code = 0;
     let rows: Grant[] = [];
     try {
+      const method = reason === 'revoke' ? 'DELETE' : 'GET';
       const response = await appFetch(url, { method, signal, cache: 'no-store' });
       if (response.status === 200) {
         const data: Grant[] = await response.json();
+        // The same household URL can return another member's personal grants.
+        if (reason === 'reload' || reason === 'removed') {
+          const session = await appFetch('/api/auth/session', { method: 'GET', signal, cache: 'no-store' });
+          if (!session.ok) throw new Error('Session check failed');
+          const account = await session.json();
+          if (signal.aborted) return;
+          if (!userId || account.userId !== userId) {
+            window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+            return;
+          }
+        }
         rows = data.map((row) => ({ ...row, clientName: cleanName(row.clientName) }))
           .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || a.grantId.localeCompare(b.grantId));
       }
@@ -88,22 +106,22 @@ export default function HouseholdOAuthGrants({ householdId, householdName, onFor
       setConfirm('');
       setGrants([]);
       setList('forbidden');
-      focus.current = title;
+      if (reason !== 'initial' || hasListFocus()) focus.current = title;
     } else finish(code, rows);
   }
 
-  function load(reason: 'initial' | 'reload' | 'removed') {
+  function load(reason: LoadReason) {
     setLock('refresh');
     if (reason === 'reload') {
       setConfirm('');
       setStatus('');
       setList('loading');
     }
-    void request(path, 'GET', (code, rows) => {
+    void request(path, reason, (code, rows) => {
       const active = document.activeElement!;
       if (code !== 200) {
         setList('error');
-        if (reason === 'reload' || (active.closest('.oauth-grants') && !active.closest('.line-command'))) focus.current = title;
+        if (reason === 'reload' || hasListFocus()) focus.current = title;
         return;
       }
       const id = active.closest<HTMLElement>('.oauth-grant')?.dataset.grantId;
@@ -136,7 +154,7 @@ export default function HouseholdOAuthGrants({ householdId, householdName, onFor
     if (lock.current) return;
     setLock('revoke');
     setFailed(false);
-    void request(path + '/' + encodeURIComponent(item.grantId), 'DELETE', (code) => {
+    void request(path + '/' + encodeURIComponent(item.grantId), 'revoke', (code) => {
       if (code !== 204 && code !== 404) {
         setFailed(true);
         focus.current = 'oauth-confirm-revoke';
