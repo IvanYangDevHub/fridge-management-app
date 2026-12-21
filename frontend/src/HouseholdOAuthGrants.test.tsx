@@ -1,0 +1,128 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, expect, test, vi } from 'vitest';
+import HouseholdOAuthGrants from './HouseholdOAuthGrants';
+import { UNAUTHORIZED_EVENT } from './network';
+
+const grant = { grantId: 'abcdefgh1', clientName: 'App', clientId: '12345678-a', createdAt: '2026-01-01T12:00:00Z',
+  lastUsedAt: null, expiresAt: '2099-01-01T00:00:00Z', scopes: ['mcp'] };
+const second = { ...grant, grantId: 'abcdefgh2', clientName: 'App\u202e', expiresAt: grant.createdAt, lastUsedAt: grant.createdAt };
+const third = { ...grant, grantId: 'third', createdAt: '2025-01-01T00:00:00Z', expiresAt: null };
+const json = (value: unknown) => Response.json(value);
+const status = (code: number) => new Response(null, { status: code });
+const button = (name: string) => screen.getByRole('button', { name });
+const title = () => screen.getByRole('heading');
+const start = (fetcher: ReturnType<typeof vi.fn>, onForbidden = vi.fn()) => {
+  vi.stubGlobal('fetch', fetcher);
+  return render(<HouseholdOAuthGrants householdId="home" householdName="家" onForbidden={onForbidden} />);
+};
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+test('distinguishes grants, orders them, locks confirmation and removes only the chosen grant', async () => {
+  let finish!: (r: Response) => void;
+  const fetcher = vi.fn().mockResolvedValueOnce(json([third, second, grant]))
+    .mockReturnValueOnce(new Promise((resolve) => { finish = resolve; })).mockImplementation(() => status(204));
+  start(fetcher);
+  expect(screen.getByRole('status')).toHaveTextContent('正在載入');
+  expect(screen.getByLabelText('MCP 連線網址')).toHaveValue(location.origin + '/mcp');
+  const [first, next, last] = await screen.findAllByText('撤銷');
+  expect(fetcher).toHaveBeenCalledWith('/api/households/home/oauth-grants', expect.objectContaining({ cache: 'no-store' }));
+  expect(first).toHaveAccessibleName(/用戶端 12345678…，授權識別碼 abcdefgh1/);
+  expect(next).toHaveAccessibleName(/abcdefgh2/);
+  expect(last).toHaveAccessibleName(/用戶端 12345678…$/);
+  expect(screen.getByText('已失效')).toBeVisible();
+  expect(screen.getByText(/授權有效/)).toBeVisible();
+  fireEvent.keyDown(first, { key: 'Enter' });
+  fireEvent.keyDown(first, { key: 'Escape' });
+  fireEvent.click(first);
+  expect(button('取消')).toHaveFocus();
+  expect(button('取消')).toHaveAccessibleDescription(/abcdefgh1/);
+  fireEvent.keyDown(button('取消'), { key: 'Escape' });
+  expect(first).toHaveFocus();
+  fireEvent.click(first);
+  fireEvent.click(button('確認撤銷'));
+  fireEvent.click(button('撤銷中…'));
+  fireEvent.click(next);
+  fireEvent.click(button('取消'));
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(fetcher).toHaveBeenLastCalledWith('/api/households/home/oauth-grants/abcdefgh1', expect.objectContaining({ method: 'DELETE' }));
+  await act(async () => finish(status(204)));
+  expect(next).toHaveFocus();
+  expect(screen.getAllByText('撤銷')).toHaveLength(2);
+  expect(document.querySelector('.oauth-grant-status')).toHaveTextContent('已撤銷「App」');
+  fireEvent.click(last);
+  fireEvent.click(button('確認撤銷'));
+  await screen.findByText('1 個');
+  expect(next).toHaveFocus();
+  fireEvent.click(next);
+  fireEvent.click(button('確認撤銷'));
+  await screen.findByText(/還沒有授權/);
+  expect(title()).toHaveFocus();
+  await waitFor(() => expect(document.querySelector('#oauth-grants-live')).toHaveTextContent('已撤銷「App」'));
+});
+
+test.each(['missing', 'stay', 'copy', 'failed', 'failed-copy'])('404 refresh focus %s', async (scenario) => {
+  let finish!: (r: Response) => void;
+  start(vi.fn().mockResolvedValueOnce(json([grant, second])).mockResolvedValueOnce(status(404))
+    .mockReturnValueOnce(new Promise((resolve) => { finish = resolve; })));
+  const [first, next] = await screen.findAllByText('撤銷');
+  fireEvent.click(first);
+  fireEvent.click(button('確認撤銷'));
+  await screen.findByText(/已失效或已被撤銷/, { selector: '.oauth-grant-status' });
+  expect(screen.getByRole('list')).toHaveAttribute('aria-busy', 'true');
+  expect(next).toHaveFocus();
+  const copy = button('複製 MCP 連線網址');
+  if (scenario.includes('copy')) copy.focus();
+  await act(async () => finish(scenario.startsWith('failed') ? status(500) : json(scenario === 'stay' ? [second] : [])));
+  expect(scenario.includes('copy') ? copy : scenario === 'stay' ? next : title()).toHaveFocus();
+});
+
+test('load retry, restore and forbidden reload', async () => {
+  const reload = vi.fn();
+  start(vi.fn().mockRejectedValueOnce(new TypeError()).mockResolvedValueOnce(json([])).mockResolvedValueOnce(status(403)), reload);
+  fireEvent.click(await screen.findByText('重試'));
+  await screen.findByText(/還沒有授權/);
+  expect(title()).toHaveFocus();
+  fireEvent(window, new PageTransitionEvent('pageshow'));
+  fireEvent(window, new PageTransitionEvent('pageshow', { persisted: true }));
+  fireEvent.click(await screen.findByText('重新載入家庭清單'));
+  expect(reload).toHaveBeenCalledOnce();
+  expect(screen.queryByLabelText('MCP 連線網址')).toBeNull();
+});
+
+test('failure keeps confirmation, 401 signals expiry, 403 clears the card', async () => {
+  const expired = vi.fn();
+  window.addEventListener(UNAUTHORIZED_EVENT, expired, { once: true });
+  start(vi.fn().mockResolvedValueOnce(json([grant])).mockResolvedValueOnce(status(401)).mockResolvedValueOnce(status(403)));
+  fireEvent.click(await screen.findByText('撤銷'));
+  fireEvent.click(button('確認撤銷'));
+  expect(await screen.findByRole('alert')).toHaveTextContent('無法撤銷');
+  expect(expired).toHaveBeenCalledOnce();
+  expect(button('確認撤銷')).toHaveFocus();
+  fireEvent.click(button('確認撤銷'));
+  await screen.findByText('無法管理這個家庭的授權');
+  expect(title()).toHaveFocus();
+});
+
+test('a late delete cannot affect the next household', async () => {
+  let finish!: (r: Response) => void;
+  const fetcher = vi.fn().mockResolvedValueOnce(json([grant])).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }))
+    .mockResolvedValueOnce(json([grant]));
+  const { rerender } = start(fetcher);
+  fireEvent.click(await screen.findByText('撤銷'));
+  fireEvent.click(button('確認撤銷'));
+  rerender(<HouseholdOAuthGrants key="other" householdId="other" householdName="別家" onForbidden={vi.fn()} />);
+  await act(async () => finish(status(204)));
+  expect(fetcher.mock.calls[1][1].signal.aborted).toBe(true);
+  expect(await screen.findByText('撤銷')).toBeVisible();
+});
+
+test('a disabled focus target falls back to the list heading', async () => {
+  start(vi.fn().mockResolvedValueOnce(json([grant])));
+  const revoke = await screen.findByText('撤銷');
+  fireEvent.click(revoke);
+  revoke.setAttribute('disabled', '');
+  fireEvent.click(button('取消'));
+  expect(title()).toHaveFocus();
+});

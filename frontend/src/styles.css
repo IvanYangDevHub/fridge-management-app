@@ -545,3 +545,125 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; a
 @media (max-width: 959px) {
   .mcp-tokens :is(a, button, input, summary, pre, [tabindex]) { scroll-margin-block: calc(var(--sat) + var(--s3)) calc(var(--tabbar-h) + var(--sab) + var(--s3)); }
 }
+
+/* #50 OAuth 授權同意頁（/oauth/authorize，獨立頁面，不掛 Shell／分頁列） */
+.oauth-page { --mono: ui-monospace, 'SFMono-Regular', 'Cascadia Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+  width: min(100% - 32px - var(--sal) - var(--sar), 520px); margin: 0 auto;
+  padding: calc(var(--sat) + var(--s5)) 0 calc(var(--sab) + var(--s6)); overflow-wrap: anywhere; }
+.oauth-head { display: flex; align-items: center; min-height: var(--touch); margin-bottom: var(--s3); }
+.oauth-head .brand { font-size: 1.75rem; line-height: 1.2; }
+.oauth-card { display: grid; gap: var(--s4); padding: var(--s5) var(--s4); }
+.oauth-card h1 { font-size: var(--fs-xl); line-height: 1.5; }
+.oauth-card h1:focus { outline: none; }
+.oauth-card h1:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 4px; }
+.oauth-card h2 { font-size: var(--fs-md); line-height: 1.4; }
+.oauth-lead { color: var(--text-muted); font-size: var(--fs-sm); }
+/* 外部應用程式：名稱是第三方自行提供的字串，只以純文字呈現，旁邊固定標示「未驗證」 */
+.oauth-app { display: flex; align-items: flex-start; gap: var(--s3); padding: var(--s3); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); }
+.oauth-app-icon { display: grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: var(--r-md); background: var(--surface); color: var(--primary); border: 1px solid var(--border); }
+.oauth-app-icon svg { width: 24px; height: 24px; }
+.oauth-app-body { display: grid; gap: 2px; min-width: 0; }
+.oauth-app-name { font-size: var(--fs-lg); font-weight: 700; line-height: 1.4; overflow-wrap: anywhere; }
+.oauth-app-note { color: var(--text-muted); font-size: var(--fs-sm); line-height: 1.5; }
+.oauth-dest { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; margin-top: var(--s1); color: var(--text-muted); font-size: var(--fs-sm); line-height: 1.5; }
+.oauth-dest code, .oauth-page .oauth-code { font-family: var(--mono); font-size: .8125rem; color: var(--text); overflow-wrap: anywhere; }
+.oauth-dest code { padding: 1px 6px; border-radius: 6px; background: var(--surface); border: 1px solid var(--border); }
+/* 權限：可以／不能，兩組清單，圖示＋文字（不只靠顏色） */
+.oauth-scope { display: grid; gap: var(--s3); }
+.oauth-scope-group { display: grid; gap: var(--s2); }
+.oauth-scope ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.oauth-scope li { display: flex; align-items: flex-start; gap: var(--s2); font-size: var(--fs-sm); line-height: 1.6; }
+.oauth-scope li svg { flex: none; width: 18px; height: 18px; margin-top: 3px; }
+.oauth-can svg { color: var(--primary); }
+.oauth-cannot li { color: var(--text-muted); }
+/* 家庭選擇（單選）：整列可點，≥ 56px；選取時整框綠色，不用單邊色條 */
+.oauth-households { display: grid; gap: var(--s2); min-width: 0; margin: 0; padding: 0; border: 0; }
+.oauth-households legend, .oauth-households-title { margin-bottom: var(--s2); padding: 0; font-size: var(--fs-md); font-weight: 700; line-height: 1.4; }
+.oauth-households-hint { color: var(--text-muted); font-size: var(--fs-sm); margin: calc(-1 * var(--s1)) 0 var(--s1); }
+.oauth-house { display: flex; align-items: center; gap: var(--s3); min-height: 56px; padding: var(--s2) var(--s3); border: 1px solid var(--border-strong); border-radius: var(--r-md); background: #fff; color: var(--text); font-size: var(--fs-md); font-weight: 400; cursor: pointer; }
+.oauth-house input[type=radio] { flex: none; width: 22px; height: 22px; min-height: 22px; margin: 0; padding: 0; accent-color: var(--primary); }
+.oauth-house.is-selected { border-color: var(--primary); background: var(--primary-soft); box-shadow: 0 0 0 1px var(--primary); }
+.oauth-house:focus-within { outline: 2px solid var(--primary); outline-offset: 2px; }
+.oauth-households:disabled .oauth-house { cursor: not-allowed; }
+.oauth-house.is-only { cursor: default; border-color: var(--border); background: var(--surface-2); }
+.oauth-house.is-only > svg { flex: none; width: 22px; height: 22px; color: var(--primary); }
+.oauth-house-text { display: grid; min-width: 0; }
+.oauth-house-text strong { font-weight: 700; line-height: 1.45; overflow-wrap: anywhere; }
+.oauth-house-text small { overflow-wrap: anywhere; font-size: var(--fs-sm); line-height: 1.45; }
+.oauth-households[aria-invalid=true] .oauth-house { border-color: var(--danger); }
+.oauth-duration { color: var(--text-muted); font-size: var(--fs-sm); line-height: 1.6; }
+/* 允許／拒絕：一般寬度並排（拒絕在左），窄或 200% 字級時換行（允許在下，靠近拇指） */
+.oauth-actions { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.oauth-actions > :is(button, a) { flex: 1 1 8rem; min-height: 48px; font-size: var(--fs-md); }
+/* 無家庭：兩個動作字較長，一律上下排、滿寬，避免按鈕內文字斷成兩行 */
+.oauth-actions.is-stacked > :is(button, a) { flex-basis: 100%; }
+.oauth-page :is(.primary, .secondary, .btn)[aria-disabled="true"] { opacity: 1; color: var(--text-muted); background: var(--surface-2); cursor: not-allowed; }
+.oauth-page .primary.is-busy[aria-disabled="true"], .oauth-page .secondary.is-busy[aria-disabled="true"] { color: #fff; background: var(--primary); cursor: progress; }
+.oauth-page .is-busy .spinner { width: 16px; height: 16px; }
+.oauth-error:focus { outline: none; }
+.oauth-error { margin: 0; display: flex; align-items: flex-start; gap: var(--s2); color: var(--danger-text); font-size: var(--fs-sm); font-weight: 700; }
+.oauth-error svg, .oauth-warn svg { flex: none; width: 18px; height: 18px; margin-top: 3px; }
+.oauth-warn { margin: 0; display: flex; align-items: flex-start; gap: var(--s2); padding: var(--s3); border: 1px solid #e6cd94; border-radius: var(--r-md); background: var(--warn-bg); color: var(--warn-text); font-size: var(--fs-sm); font-weight: 700; }
+.oauth-account { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--s2); padding-top: var(--s3); border-top: 1px solid var(--border); color: var(--text-muted); font-size: var(--fs-sm); }
+.oauth-account strong { color: var(--text); font-weight: 600; }
+.oauth-link { display: inline-flex; align-items: center; min-height: var(--touch); padding: 0; border: 0; background: transparent; color: var(--primary); font-size: var(--fs-sm); font-weight: 700; text-decoration: none; }
+/* 錯誤、無家庭、離線、完成等「狀態卡」：圖示＋標題＋說明＋動作，靠左閱讀 */
+.oauth-state-icon { display: grid; place-items: center; width: 48px; height: 48px; border-radius: var(--r-lg); background: var(--primary-soft); color: var(--primary); }
+.oauth-state-icon svg { width: 26px; height: 26px; }
+.oauth-state-icon.is-danger { background: var(--danger-soft); color: var(--danger-text); border: 1px solid #f1d3cb; }
+.oauth-state-icon.is-warn { background: var(--warn-bg); color: var(--warn-text); }
+.oauth-state-text { display: grid; gap: var(--s2); }
+.oauth-state-text p { color: var(--text-muted); font-size: var(--fs-sm); }
+.oauth-state-text .oauth-code { color: var(--text-muted); }
+.oauth-card .notice { margin: 0; }
+.oauth-feedback:empty { display: none; }
+.oauth-feedback { color: var(--warn-text); font-size: var(--fs-sm); font-weight: 700; }
+.oauth-alt { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--s2); color: var(--text-muted); font-size: var(--fs-sm); }
+.oauth-skeleton { display: grid; gap: var(--s3); }
+.oauth-skeleton .sk { border-radius: var(--r-sm); }
+.oauth-skeleton .sk-app { height: 72px; border-radius: var(--r-md); }
+.oauth-skeleton .sk-line { height: 14px; }
+.oauth-skeleton .sk-line.short { width: 60%; }
+.oauth-skeleton .sk-house { height: 56px; border-radius: var(--r-md); }
+@media (min-width: 480px) { .oauth-card { padding: var(--s5); } }
+@media (prefers-reduced-motion: reduce) { .oauth-page .spinner { animation: none; } }
+
+/* #50 /household「已授權的 AI 應用程式」卡片（緊鄰 MCP Token 卡片之前，獨立卡片；樣式比照 .mcp-*，前綴 .oauth-grants） */
+.oauth-grants { container-type: inline-size; overflow-wrap: anywhere; --mono: ui-monospace, 'SFMono-Regular', 'Cascadia Mono', Menlo, Consolas, 'Liberation Mono', monospace; }
+.oauth-grants h3 { margin: 0; font-size: var(--fs-md); line-height: 1.4; }
+.oauth-grants h3:focus { outline: none; }
+.oauth-grants h3:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 4px; }
+.oauth-grants-note { color: var(--text-muted); font-size: var(--fs-sm); }
+@container (max-width: 17rem) { .oauth-grants .line-command { grid-template-columns: minmax(0, 1fr); } }
+.oauth-grants .line-command input { font-family: var(--mono); letter-spacing: 0; }
+.oauth-grants .line-command input:focus { text-overflow: clip; }
+.oauth-grants .oauth-endpoint-hint { color: var(--text-muted); font-size: var(--fs-sm); line-height: 1.5; }
+.oauth-grants :is(.primary, .secondary)[aria-disabled="true"] { opacity: 1; color: var(--text-muted); background: var(--surface-2); cursor: not-allowed; }
+.oauth-grants .primary.is-busy[aria-disabled="true"] { color: #fff; background: var(--primary); cursor: progress; }
+.oauth-grants .primary .spinner { width: 16px; height: 16px; }
+.oauth-grant-list { display: grid; gap: var(--s2); padding-top: var(--s3); border-top: 1px solid var(--border); }
+.oauth-grant-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: var(--s3); }
+.oauth-grant-count { color: var(--text-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; word-break: keep-all; overflow-wrap: anywhere; }
+.oauth-grant-status { color: var(--primary); font-size: var(--fs-sm); font-weight: 700; overflow-wrap: anywhere; }
+.oauth-grant-list .banner { flex-wrap: wrap; margin: 0; }
+.oauth-grant-list .banner-text { flex: 1 1 10rem; }
+.oauth-grant-list .banner > .btn { margin-left: auto; }
+.oauth-grant { flex-wrap: wrap; }
+.oauth-grant:first-child { padding-top: var(--s1); }
+.oauth-grant-body { display: grid; gap: 2px; flex: 1 1 11rem; min-width: 0; }
+.oauth-grant-name { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--s2); row-gap: 2px; }
+.oauth-grant-name strong { min-width: 0; overflow-wrap: anywhere; }
+.oauth-grant .oauth-client { color: var(--text-muted); font-family: var(--mono); font-size: .8125rem; overflow-wrap: anywhere; }
+.oauth-grant .oauth-grant-meta { display: flex; flex-wrap: wrap; column-gap: var(--s3); font-variant-numeric: tabular-nums; }
+.oauth-grant .oauth-grant-meta > span { word-break: keep-all; overflow-wrap: anywhere; }
+.oauth-grant > .secondary { flex: none; margin-left: auto; }
+.oauth-grant > .confirm-block { flex: 1 1 100%; padding: var(--s3); border-radius: var(--r-md); background: var(--danger-soft); }
+.oauth-grant .confirm-block > p { color: var(--text); font-size: var(--fs-sm); }
+.oauth-grant .confirm-block > .field-error { margin: 0; color: var(--danger-text); }
+.oauth-grant-expired { background: var(--warn-bg); color: var(--warn-text); }
+.oauth-grants .mcp-skeleton .row, .oauth-grant-skeleton .row { min-height: 64px; }
+@media (max-width: 959px) {
+  .oauth-grants :is(a, button, input, [tabindex]) { scroll-margin-block: calc(var(--sat) + var(--s3)) calc(var(--tabbar-h) + var(--sab) + var(--s3)); }
+}
+
+.oauth-login, .oauth-login iframe { min-width: 0; max-width: 100%; }

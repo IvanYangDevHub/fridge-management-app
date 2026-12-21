@@ -129,6 +129,7 @@ test('an owner can retry failed invitation actions and revoke the active share l
       case '/api/auth/config': return config();
       case '/api/auth/session': return json(session);
       case '/api/households': return json([home]);
+      case '/api/households/home/oauth-grants':
       case '/api/households/home/mcp-tokens':
       case '/api/households/home/inventory':
       case '/api/households/home/shopping': return json([]);

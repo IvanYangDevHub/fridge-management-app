@@ -110,6 +110,7 @@ test('failed household reads and creation can be retried safely', async () => {
       case '/api/households':
         if (options?.method === 'POST') return postCount++ === 0 ? pendingCreate : json(home, 201);
         return getCount++ === 0 ? json({}, 503) : json([]);
+      case '/api/households/home/oauth-grants':
       case '/api/households/home/mcp-tokens':
       case '/api/households/home/inventory':
       case '/api/households/home/shopping': return json([]);
@@ -248,7 +249,7 @@ test.each(['switch', 'offline', 'logout', '401', 'pending'])('MCP card placement
   const checkOrder = () => {
     const titles = screen.getAllByRole('heading', { level: 2 }).map((node) => node.textContent);
     const index = titles.indexOf('LINE 到期提醒');
-    expect(titles.slice(index, index + 3)).toEqual(['LINE 到期提醒', 'AI Agent 連線（MCP Token）', '帳號']);
+    expect(titles.slice(index, index + 4)).toEqual(['LINE 到期提醒', '已授權的 AI 應用程式', 'AI Agent 連線（MCP Token）', '帳號']);
   };
   await userEvent.click(await screen.findByRole('button', { name: '重新載入家庭清單' }));
   await screen.findByText(/尚未建立 API Token/);

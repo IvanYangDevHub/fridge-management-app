@@ -29,7 +29,7 @@ function timestamp(iso: string) {
   })}</time>;
 }
 
-function CopyField({ label, value, announce, onCopied }: {
+export function CopyField({ label, value, announce, onCopied }: {
   label: string; value: string; announce: (text: string) => void; onCopied?: () => void;
 }) {
   const [status, setStatus] = useState<'idle' | 'copied' | 'failed'>('idle');

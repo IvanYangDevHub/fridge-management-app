@@ -83,7 +83,9 @@ test.each(['error', 'load'])('reports a failed Google script on %s', async (even
     return element!;
   });
   await act(async () => script.dispatchEvent(new Event(eventName)));
-  expect(await screen.findByRole('alert')).toHaveTextContent('無法載入 Google 登入，請重新整理後再試。');
+  expect(await screen.findByRole('alert')).toHaveTextContent('無法載入 Google 登入，請再試一次。');
+  await userEvent.click(screen.getByRole('button', { name: '重試' }));
+  expect(script.isConnected).toBe(false);
 });
 
 test.each([

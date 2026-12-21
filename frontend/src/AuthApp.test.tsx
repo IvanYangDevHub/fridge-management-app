@@ -49,7 +49,9 @@ test('Google sign-in submits the credential and lets the eligible owner claim an
     .mockResolvedValueOnce(json([{ id: 'legacy-id', name: '舊家庭', role: 'owner' }]))
     .mockResolvedValueOnce(json([]))
     .mockResolvedValueOnce(json([]))
+    .mockResolvedValueOnce(json([])) // OAuth grants
     .mockResolvedValueOnce(json([])) // MCP tokens after claiming the household
+    .mockResolvedValueOnce(json([])) // OAuth grants
     .mockResolvedValueOnce(json([])) // MCP tokens on returning to household settings
     .mockResolvedValueOnce(response(204));
   vi.stubGlobal('fetch', fetcher);

@@ -37,6 +37,7 @@ test('index.html links the manifest and icons and sets the theme color and iOS s
   const head = new DOMParser().parseFromString(indexHtml, 'text/html').head;
   const meta = (name: string) => head.querySelectorAll(`meta[name="${name}"]`);
   const only = (name: string) => { expect(meta(name)).toHaveLength(1); return meta(name)[0].getAttribute('content'); };
+  expect(only('referrer')).toBe('no-referrer');
   expect(only('viewport')).toBe('width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content');
   expect(only('theme-color')).toBe(pageColor);
   expect(meta('theme-color')[0].hasAttribute('media')).toBe(false);
@@ -178,6 +179,16 @@ test('the service worker precaches only the app shell, keeps the #37 manifest an
   expect(config).toMatch(/runtimeCaching:\s*\[\]/);
   expect(config).toMatch(/navigateFallbackDenylist:\s*\[\/\^\\\/api\\\//);
   // Workbox checks pathname + search for navigation requests.
+  const rules = /navigateFallbackDenylist:\s*\[([^\]]+)\]/.exec(config)![1]
+    .split(',').map((literal) => new RegExp(literal.trim().slice(1, -1)));
+  const excluded = (path: string) => rules.some((rule) => rule.test(path));
+  for (const path of ['/.well-known/oauth-protected-resource', '/.well-known/oauth-authorization-server',
+    '/oauth/register', '/oauth/token', '/oauth/revoke']) {
+    expect(config).toContain(`'${path}': 'http://localhost:3000'`);
+    for (const suffix of ['', '?a=b', '/mcp']) expect(excluded(path + suffix)).toBe(true);
+  }
+  expect(excluded('/.well-known/openid-configuration')).toBe(true);
+  expect(excluded('/oauth/authorize?state=abc')).toBe(false);
   const mcp = /^\/mcp(\/|\?|$)/;
   expect(config).toContain(mcp.toString());
   expect('/mcp').toMatch(mcp);
