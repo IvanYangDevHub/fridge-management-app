@@ -573,13 +573,44 @@ test.each(['允許授權', '拒絕'])('pagehide while reading a 200 decision bod
     fireEvent(window, new PageTransitionEvent('pagehide', { persisted: true }));
   });
   expect(api.post.mock.calls[0][0].signal.aborted).toBe(true);
+  const reads = api.read.mock.calls.length;
+  let finish!: (response: Response) => void;
+  api.read.mockReturnValueOnce(new Promise<Response>(resolve => { finish = resolve; }));
+  await act(async () => { show(); });
   restore();
+  expect(title()).toHaveTextContent('這個授權要求已處理');
+  await act(async () => finish(json(api.context)));
+  expect(api.read).toHaveBeenCalledTimes(reads);
   expect(title()).toHaveTextContent('這個授權要求已處理');
   expect(screen.queryByRole('button', { name: /允許|拒絕/ })).toBeNull();
   expect(screen.queryByText(/無法確認是否已送出|沒有收到伺服器回應/)).toBeNull();
   expect(redirectFrame).not.toHaveBeenCalled();
   expect(api.post).toHaveBeenCalledOnce();
   expect(location.pathname + location.search + location.hash).toBe(url);
+});
+
+test.each([200, 500])('a late decision 200 invalidates an in-flight visibility recheck returning %i', async code => {
+  const { api } = setup([home]);
+  let decide!: (response: Response) => void;
+  let finish!: (response: Response) => void;
+  api.post.mockReturnValueOnce(new Promise<Response>(resolve => { decide = resolve; }));
+  render(<AuthApp />);
+  await ready();
+  await act(async () => { click('允許授權'); });
+  fireEvent(window, new PageTransitionEvent('pagehide', { persisted: true }));
+  api.read.mockReturnValueOnce(new Promise<Response>(resolve => { finish = resolve; }));
+  await act(async () => { show(); });
+  const signal = api.read.mock.calls.at(-1)![0].signal;
+  expect(signal.aborted).toBe(false);
+
+  await act(async () => decide(status(200)));
+  restore();
+  expect(title()).toHaveTextContent('這個授權要求已處理');
+  await act(async () => finish(json(api.context, code)));
+  expect(title()).toHaveTextContent('這個授權要求已處理');
+  expect(signal.aborted).toBe(true);
+  expect(screen.queryByRole('button', { name: /允許|拒絕/ })).toBeNull();
+  expect(api.post).toHaveBeenCalledOnce();
 });
 
 test('pagehide during a decision warns only the submitting account on persisted restore', async () => {

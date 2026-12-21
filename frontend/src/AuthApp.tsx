@@ -310,7 +310,7 @@ function GoogleButton({ clientId, onCredential }: { clientId: string; onCredenti
 
   useEffect(() => {
     function renderButton() {
-      const identity = window.google?.accounts.id;
+      const identity = window.google?.accounts?.id;
       if (!identity) {
         setFailed(true);
         return;
@@ -320,13 +320,17 @@ function GoogleButton({ clientId, onCredential }: { clientId: string; onCredenti
       identity.initialize({ client_id: clientId, callback: ({ credential }) => { void onCredential(credential); } });
       identity.renderButton(element, { theme: 'outline', size: 'large', locale: 'zh_TW' });
     }
-    if (window.google) {
+    if (window.google?.accounts?.id) {
       renderButton();
       return;
     }
 
+    const src = 'https://accounts.google.com/gsi/client';
+    if (attempt > 0) {
+      document.querySelectorAll(`script[src="${src}"]`).forEach(script => script.remove());
+    }
     const script = document.createElement('script');
-    script.src = 'https://accounts.google.com/gsi/client';
+    script.src = src;
     script.async = true;
     script.onload = renderButton;
     script.onerror = () => setFailed(true);

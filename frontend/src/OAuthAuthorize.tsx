@@ -140,7 +140,7 @@ export function OAuthAuthorize({ session, updateSession, signIn, signOut, messag
   }
 
   async function run(action: Action, source?: 'initial' | 'retry') {
-    if (operation.current) return;
+    if (operation.current || handled.current) return;
     if (action === 'allow' && !choice) {
       setMissing(true);
       document.querySelector<HTMLInputElement>('#oauth-households input')!.focus();
@@ -164,6 +164,7 @@ export function OAuthAuthorize({ session, updateSession, signIn, signOut, messag
 
     async function recheckSession() {
       const current = await currentSession(signal);
+      signal.throwIfAborted();
       clearOtherAccountData(current.userId);
       setUncertainUser((userId) => userId === current.userId ? userId : null);
       return current;
@@ -183,11 +184,13 @@ export function OAuthAuthorize({ session, updateSession, signIn, signOut, messag
       }
       if (!session) {
         const { status, data } = await request(signal, path, undefined, true);
+        signal.throwIfAborted();
         if (status === 400) return reset(invalid(data?.error));
         if (status === 401) return reset({ kind: 'login' });
         if (status !== 200) throw 'error';
       }
       let before = source === 'initial' && session ? session : await recheckSession();
+      signal.throwIfAborted();
       const expected = context?.userId ?? session?.userId;
       if (expected && before.userId !== expected) discard();
 
@@ -199,7 +202,10 @@ export function OAuthAuthorize({ session, updateSession, signIn, signOut, messag
         postingUser.current = decision.expectedUserId;
         const result = await request(signal, '/api/oauth/authorize/decision', decision, false, status => {
           if (status === 200) {
+            // A cancelled decision can still return 200 during a newer recheck.
+            // Only the active decision may continue to process its redirect.
             handled.current = true;
+            if (signal.aborted) showHandled();
             postingUser.current = null;
           }
         }).catch(() => null);
@@ -218,6 +224,7 @@ export function OAuthAuthorize({ session, updateSession, signIn, signOut, messag
         else failure = homes.length ? '無法完成授權，請再試一次。' : '無法送出拒絕，請再試一次。';
         if (result?.status === 403) setBusy('refresh');
         before = await recheckSession();
+        signal.throwIfAborted();
         if (before.userId !== context!.userId) discard();
         if (!changed && (failure || !result) && result?.status !== 403) {
           setNotice(failure);
@@ -230,12 +237,14 @@ export function OAuthAuthorize({ session, updateSession, signIn, signOut, messag
       // One account transition is recoverable. A second requires explicit retry.
       for (;;) {
         const { status, data } = await request(signal, path);
+        signal.throwIfAborted();
         if (status === 400) return reset(invalid(data?.error));
         if (status === 401) throw 'login';
         if (status !== 200 || !Array.isArray(data?.households) || typeof data.clientName !== 'string') throw 'error';
         const code = invalidContext(data, query);
         if (code) return reset(invalid(code));
         const after = await recheckSession();
+        signal.throwIfAborted();
         if (after.userId !== before.userId || data.userId !== before.userId) {
           if (changed) throw 'error';
           discard();
@@ -299,6 +308,12 @@ export function OAuthAuthorize({ session, updateSession, signIn, signOut, messag
     operation.current = null;
   }
 
+  function showHandled() {
+    abort();
+    setBusy(null);
+    reset({ kind: 'handled' });
+  }
+
   useEffect(() => {
     void run('refresh', 'initial');
     function hide() {
@@ -321,11 +336,11 @@ export function OAuthAuthorize({ session, updateSession, signIn, signOut, messag
 
   useLayoutEffect(() => {
     function visibility() {
-      if (context && document.visibilityState === 'visible') void run('refresh');
+      if (context && !handled.current && document.visibilityState === 'visible') void run('refresh');
     }
     function restore(event: PageTransitionEvent) {
       if (!event.persisted) return;
-      if (handled.current) reset({ kind: 'handled' });
+      if (handled.current) showHandled();
       else void run('refresh');
     }
     function online() {
