@@ -12,6 +12,8 @@
 	}
 
 	handle {
+		@pwa path /sw.js /manifest.webmanifest
+		header @pwa Cache-Control "no-cache"
 		root * /srv
 		try_files {path} /index.html
 		file_server
