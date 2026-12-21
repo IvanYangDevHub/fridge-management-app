@@ -21,7 +21,9 @@ internal static class McpServerSetup
     public static void AddFreshDaysMcp(this IServiceCollection services)
     {
         services.AddHttpContextAccessor();
-        services.AddSingleton<IMcpAccessTokenResolver, PersonalApiTokens>();
+        services.AddSingleton<PersonalApiTokens>();
+        services.AddSingleton<OAuthServer>();
+        services.AddSingleton<IMcpAccessTokenResolver, McpCredentials>();
         services.AddAuthentication()
             .AddScheme<AuthenticationSchemeOptions, McpBearerHandler>(McpBearerHandler.SchemeName, _ => { });
         services.AddAuthorizationBuilder().AddPolicy(Policy, policy => policy

@@ -27,6 +27,7 @@ public static class PostgresMigrations
         await ApplyVersion(connection, transaction, 5, AttributionIndexes);
         await ApplyVersion(connection, transaction, 6, LineDeliveryAndInvitationPrivacy);
         await ApplyVersion(connection, transaction, 7, McpApiTokens);
+        await ApplyVersion(connection, transaction, 8, OAuthSchema);
     }
 
     private static async Task ApplyVersion(NpgsqlConnection connection, NpgsqlTransaction transaction, int version, string sql)
@@ -224,5 +225,76 @@ public static class PostgresMigrations
         );
         CREATE INDEX mcp_api_tokens_membership ON mcp_api_tokens(household_id, user_id, created_at)
             WHERE revoked_at IS NULL;
+        """;
+
+    // OAuth 2.0 authorization server for MCP clients. Only SHA-256 hashes of codes, tokens and client secrets are
+    // stored. Every code and token belongs to one membership, so removing the member, leaving, deleting the household
+    // or deleting the account deletes them; a later rejoin cannot revive them. A grant_id ties together the code and
+    // every access and refresh token issued from one authorization, so a whole family can be revoked at once.
+    private const string OAuthSchema = """
+        CREATE TABLE oauth_clients (
+            client_id TEXT PRIMARY KEY,
+            client_name TEXT NOT NULL,
+            redirect_uris TEXT[] NOT NULL,
+            token_endpoint_auth_method TEXT NOT NULL CHECK (token_endpoint_auth_method IN ('none', 'client_secret_post')),
+            client_secret_hash BYTEA,
+            created_at TIMESTAMPTZ NOT NULL,
+            CHECK ((token_endpoint_auth_method = 'client_secret_post') = (client_secret_hash IS NOT NULL))
+        );
+        CREATE INDEX oauth_clients_created ON oauth_clients(created_at);
+
+        CREATE TABLE oauth_authorization_codes (
+            code_hash BYTEA PRIMARY KEY,
+            grant_id UUID NOT NULL UNIQUE,
+            client_id TEXT NOT NULL REFERENCES oauth_clients ON DELETE CASCADE,
+            household_id UUID NOT NULL,
+            user_id UUID NOT NULL,
+            redirect_uri TEXT NOT NULL,
+            code_challenge TEXT NOT NULL,
+            code_challenge_method TEXT NOT NULL CHECK (code_challenge_method = 'S256'),
+            scopes TEXT NOT NULL DEFAULT 'mcp',
+            resource TEXT,
+            created_at TIMESTAMPTZ NOT NULL,
+            expires_at TIMESTAMPTZ NOT NULL,
+            used_at TIMESTAMPTZ,
+            FOREIGN KEY (household_id, user_id) REFERENCES household_members ON DELETE CASCADE
+        );
+        CREATE INDEX oauth_authorization_codes_membership ON oauth_authorization_codes(household_id, user_id);
+
+        CREATE TABLE oauth_access_tokens (
+            token_hash BYTEA PRIMARY KEY,
+            grant_id UUID NOT NULL,
+            client_id TEXT NOT NULL REFERENCES oauth_clients ON DELETE CASCADE,
+            household_id UUID NOT NULL,
+            user_id UUID NOT NULL,
+            scopes TEXT NOT NULL DEFAULT 'mcp',
+            resource TEXT,
+            created_at TIMESTAMPTZ NOT NULL,
+            expires_at TIMESTAMPTZ NOT NULL,
+            last_used_at TIMESTAMPTZ,
+            revoked_at TIMESTAMPTZ,
+            FOREIGN KEY (household_id, user_id) REFERENCES household_members ON DELETE CASCADE
+        );
+        CREATE INDEX oauth_access_tokens_grant ON oauth_access_tokens(grant_id);
+        CREATE INDEX oauth_access_tokens_membership ON oauth_access_tokens(household_id, user_id);
+
+        CREATE TABLE oauth_refresh_tokens (
+            token_hash BYTEA PRIMARY KEY,
+            grant_id UUID NOT NULL,
+            client_id TEXT NOT NULL REFERENCES oauth_clients ON DELETE CASCADE,
+            household_id UUID NOT NULL,
+            user_id UUID NOT NULL,
+            scopes TEXT NOT NULL DEFAULT 'mcp',
+            resource TEXT,
+            created_at TIMESTAMPTZ NOT NULL,
+            expires_at TIMESTAMPTZ NOT NULL,
+            last_used_at TIMESTAMPTZ,
+            rotated_at TIMESTAMPTZ,
+            revoked_at TIMESTAMPTZ,
+            FOREIGN KEY (household_id, user_id) REFERENCES household_members ON DELETE CASCADE
+        );
+        CREATE INDEX oauth_refresh_tokens_grant ON oauth_refresh_tokens(grant_id);
+        CREATE INDEX oauth_refresh_tokens_membership ON oauth_refresh_tokens(household_id, user_id, expires_at)
+            WHERE revoked_at IS NULL AND rotated_at IS NULL;
         """;
 }

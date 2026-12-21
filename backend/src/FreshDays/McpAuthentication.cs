@@ -6,7 +6,7 @@ using Microsoft.Extensions.Options;
 namespace FreshDays;
 
 /// <summary>
-/// Who an MCP request acts for. Every credential type (personal API tokens now, OAuth 2.0 access tokens later)
+/// Who an MCP request acts for. Every credential type (personal API tokens and OAuth 2.0 access tokens)
 /// resolves to this context, so MCP tools never depend on how the caller authenticated.
 /// </summary>
 internal sealed record McpExecutionContext(Guid UserId, Guid HouseholdId, IReadOnlySet<string> Scopes)
@@ -38,6 +38,18 @@ internal interface IMcpAccessTokenResolver
     Task<McpExecutionContext?> Resolve(string token, CancellationToken cancellationToken);
 }
 
+/// <summary>
+/// Dispatches a Bearer credential by its prefix: personal API tokens and OAuth access tokens resolve to the same
+/// execution context; anything else is rejected without a database lookup.
+/// </summary>
+internal sealed class McpCredentials(PersonalApiTokens personal, OAuthServer oauth) : IMcpAccessTokenResolver
+{
+    public Task<McpExecutionContext?> Resolve(string token, CancellationToken cancellationToken) =>
+        token.StartsWith(PersonalApiTokens.TokenPrefix, StringComparison.Ordinal) ? personal.Resolve(token, cancellationToken)
+        : token.StartsWith(OAuthServer.AccessTokenPrefix, StringComparison.Ordinal) ? oauth.Resolve(token, cancellationToken)
+        : Task.FromResult<McpExecutionContext?>(null);
+}
+
 /// <summary>Authenticates <c>Authorization: Bearer</c> requests to /mcp. Session cookies are never consulted.</summary>
 internal sealed class McpBearerHandler(
     IOptionsMonitor<AuthenticationSchemeOptions> options,
@@ -64,7 +76,9 @@ internal sealed class McpBearerHandler(
     protected override Task HandleChallengeAsync(AuthenticationProperties properties)
     {
         Response.StatusCode = StatusCodes.Status401Unauthorized;
-        Response.Headers.WWWAuthenticate = "Bearer realm=\"FreshDays MCP\"";
+        // RFC 9728: point clients at the protected resource metadata so they can discover the authorization server.
+        Response.Headers.WWWAuthenticate =
+            $"Bearer realm=\"FreshDays MCP\", resource_metadata=\"{PublicOrigin.Of(Request)}{OAuthEndpoints.ProtectedResourcePath}\"";
         return Task.CompletedTask;
     }
 }

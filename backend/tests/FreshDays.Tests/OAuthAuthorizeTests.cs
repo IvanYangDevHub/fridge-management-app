@@ -1,0 +1,293 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using Xunit;
+
+namespace FreshDays.Tests;
+
+public class OAuthAuthorizeTests
+{
+    [Fact]
+    public async Task ContextRejectsUnknownClientsAndRedirectsWithoutEverRedirecting()
+    {
+        await using var harness = await McpTestHarness.Create();
+        using var anonymous = harness.Anonymous();
+        var clientId = await OAuthTestKit.RegisterClient(harness);
+        var (_, challenge) = OAuthTestKit.Pkce();
+
+        foreach (var (overrides, error) in new[]
+                 {
+                     (new[] { ("client_id", (string?)null) }, "invalid_client"),
+                     ([("client_id", "unknown-client")], "invalid_client"),
+                     ([("redirect_uri", null)], "invalid_redirect_uri"),
+                     ([("redirect_uri", "https://evil.example/callback")], "invalid_redirect_uri"),
+                     ([("redirect_uri", "http://127.0.0.1:33418/other")], "invalid_redirect_uri"),
+                     ([("redirect_uri", "http://localhost:33418/callback")], "invalid_redirect_uri"),
+                     ([("redirect_uri", OAuthTestKit.Redirect + "#x")], "invalid_redirect_uri"),
+                 })
+        {
+            var body = await ContextError(anonymous, OAuthTestKit.AuthorizeQuery(clientId, challenge, overrides: overrides));
+            Assert.Equal(error, body.GetProperty("error").GetString());
+            Assert.Equal(JsonValueKind.Null, body.GetProperty("redirectTo").ValueKind);
+        }
+
+        // A repeated parameter is ambiguous and treated as missing.
+        using var repeated = await anonymous.GetAsync(
+            OAuthTestKit.ContextPath(OAuthTestKit.AuthorizeQuery(clientId, challenge)) + "&client_id=" + clientId);
+        Assert.Equal(HttpStatusCode.BadRequest, repeated.StatusCode);
+        Assert.Equal("invalid_client", (await repeated.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+    }
+
+    [Fact]
+    public async Task ContextRejectsInvalidParametersBeforeCheckingTheSessionAndOffersARedirectBack()
+    {
+        await using var harness = await McpTestHarness.Create();
+        using var anonymous = harness.Anonymous();
+        var clientId = await OAuthTestKit.RegisterClient(harness);
+        var (_, challenge) = OAuthTestKit.Pkce();
+
+        foreach (var (name, value, error) in new[]
+                 {
+                     ("response_type", (string?)"token", "unsupported_response_type"),
+                     ("response_type", null, "unsupported_response_type"),
+                     ("code_challenge", null, "invalid_request"),
+                     ("code_challenge", challenge[..42], "invalid_request"),
+                     ("code_challenge", new string('a', 129), "invalid_request"),
+                     ("code_challenge", challenge[..42] + "+", "invalid_request"),
+                     ("code_challenge_method", "plain", "invalid_request"),
+                     ("code_challenge_method", null, "invalid_request"),
+                     ("scope", "mcp admin", "invalid_scope"),
+                     ("scope", "household:daily", "invalid_scope"),
+                     ("resource", "https://localhost/api", "invalid_target"),
+                     ("resource", "https://evil.example/mcp", "invalid_target"),
+                     ("resource", "", "invalid_target"),
+                 })
+        {
+            var body = await ContextError(anonymous, OAuthTestKit.AuthorizeQuery(clientId, challenge, overrides: (name, value)));
+            Assert.Equal(error, body.GetProperty("error").GetString());
+            var redirect = OAuthTestKit.RedirectQuery(body.GetProperty("redirectTo").GetString()!);
+            Assert.StartsWith(OAuthTestKit.Redirect + "?", body.GetProperty("redirectTo").GetString());
+            Assert.Equal(error, redirect["error"]);
+            Assert.Equal("xyz-state", redirect["state"]);
+            Assert.False(string.IsNullOrEmpty(redirect["error_description"]));
+            Assert.False(redirect.ContainsKey("code"));
+        }
+
+        var stateless = await ContextError(anonymous,
+            OAuthTestKit.AuthorizeQuery(clientId, challenge, overrides: [("state", null), ("scope", "admin")]));
+        Assert.False(OAuthTestKit.RedirectQuery(stateless.GetProperty("redirectTo").GetString()!).ContainsKey("state"));
+    }
+
+    [Fact]
+    public async Task ContextRequiresASessionAndListsTheUsersHouseholds()
+    {
+        await using var harness = await McpTestHarness.Create();
+        using var anonymous = harness.Anonymous();
+        using var alice = await harness.Browser("alice");
+        using var bob = await harness.Browser("bob");
+        var home = await McpTestHarness.CreateHousehold(alice, "Home");
+        var office = await McpTestHarness.CreateHousehold(bob, "Office");
+        await McpTestHarness.Join(bob, alice, office, "alice@gmail.com");
+        await McpTestHarness.CreateHousehold(bob, "Bob only");
+        var clientId = await OAuthTestKit.RegisterClient(harness);
+        var (_, challenge) = OAuthTestKit.Pkce();
+        var path = OAuthTestKit.ContextPath(OAuthTestKit.AuthorizeQuery(clientId, challenge));
+
+        using var unauthenticated = await anonymous.GetAsync(path);
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
+
+        using var response = await alice.GetAsync(path);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
+        var context = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(["clientId", "clientName", "households", "redirectUri", "scopes", "state"],
+            context.EnumerateObject().Select(property => property.Name).Order());
+        Assert.Equal(clientId, context.GetProperty("clientId").GetString());
+        Assert.Equal("Claude", context.GetProperty("clientName").GetString());
+        Assert.Equal(OAuthTestKit.Redirect, context.GetProperty("redirectUri").GetString());
+        Assert.Equal(["mcp"], OAuthRegistrationTests.Strings(context.GetProperty("scopes")));
+        Assert.Equal("xyz-state", context.GetProperty("state").GetString());
+        var households = context.GetProperty("households").EnumerateArray()
+            .Select(h => (h.GetProperty("id").GetGuid(), h.GetProperty("name").GetString(), h.GetProperty("role").GetString()))
+            .ToArray();
+        Assert.Equal([(home, "Home", "owner"), (office, "Office", "member")], households);
+    }
+
+    [Fact]
+    public async Task OptionalParametersDefaultAndLoopbackRedirectsAcceptAnyPort()
+    {
+        await using var harness = await McpTestHarness.Create();
+        using var browser = await harness.Browser("alice");
+        using var anonymous = harness.Anonymous();
+        var registered = await OAuthTestKit.Register(anonymous, new
+        {
+            redirect_uris = new[] { "http://127.0.0.1/callback", "http://localhost:9000/cb?app=1", "http://[::1]/cb",
+                "https://claude.ai/callback" },
+        });
+        var clientId = registered.GetProperty("client_id").GetString()!;
+        var (_, challenge) = OAuthTestKit.Pkce();
+
+        foreach (var redirect in new[] { "http://127.0.0.1/callback", "http://127.0.0.1:51234/callback",
+                     "http://localhost/cb?app=1", "http://localhost:1/cb?app=1", "http://[::1]:8080/cb",
+                     "https://claude.ai/callback" })
+        {
+            var query = OAuthTestKit.AuthorizeQuery(clientId, challenge, redirect,
+                ("scope", null), ("resource", null), ("state", null));
+            var context = await browser.GetFromJsonAsync<JsonElement>(OAuthTestKit.ContextPath(query));
+            Assert.Equal(redirect, context.GetProperty("redirectUri").GetString());
+            Assert.Equal(JsonValueKind.Null, context.GetProperty("state").ValueKind);
+        }
+
+        foreach (var redirect in new[] { "http://127.0.0.1:5/callback/", "http://localhost:9000/cb?app=2",
+                     "http://[::1]:8080/other", "https://claude.ai:8443/callback", "http://127.0.0.1:5/cb?app=1",
+                     "https://localhost:5/callback", "HTTP://127.0.0.1:5/callback" })
+            Assert.Equal("invalid_redirect_uri", (await ContextError(browser,
+                OAuthTestKit.AuthorizeQuery(clientId, challenge, redirect))).GetProperty("error").GetString());
+
+        foreach (var (scope, resource) in new[] { ("", "https://localhost/mcp/"), (" mcp ", "https://localhost/mcp") })
+        {
+            var query = OAuthTestKit.AuthorizeQuery(clientId, challenge, "http://127.0.0.1/callback",
+                ("scope", scope), ("resource", resource));
+            Assert.Equal(HttpStatusCode.OK, (await browser.GetAsync(OAuthTestKit.ContextPath(query))).StatusCode);
+        }
+    }
+
+    [Fact]
+    public async Task ApprovingIssuesAHashedSingleUseCodeForTheChosenHousehold()
+    {
+        await using var harness = await McpTestHarness.Create();
+        using var browser = await harness.Browser("alice");
+        var household = await McpTestHarness.CreateHousehold(browser, "Home");
+        var user = await McpTestHarness.UserId(browser);
+        using var anonymous = harness.Anonymous();
+        var clientId = (await OAuthTestKit.Register(anonymous, new { redirect_uris = new[] { "https://claude.ai/cb?app=1" } }))
+            .GetProperty("client_id").GetString()!;
+        var (_, challenge) = OAuthTestKit.Pkce();
+
+        using var response = await OAuthTestKit.Decide(browser,
+            OAuthTestKit.AuthorizeQuery(clientId, challenge, "https://claude.ai/cb?app=1"), true, household);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(["redirectTo"], body.EnumerateObject().Select(property => property.Name));
+        var redirectTo = body.GetProperty("redirectTo").GetString()!;
+        Assert.StartsWith("https://claude.ai/cb?app=1&code=fd_oac_", redirectTo);
+        var query = OAuthTestKit.RedirectQuery(redirectTo);
+        Assert.Equal(["app", "code", "state"], query.Keys.Order());
+        Assert.Equal("xyz-state", query["state"]);
+        var code = query["code"];
+        Assert.Equal(7 + 43, code.Length);
+
+        Assert.Equal(1L, await harness.Scalar<long>("""
+            SELECT count(*) FROM oauth_authorization_codes
+            WHERE code_hash = sha256(convert_to(@code, 'UTF8')) AND client_id = @client AND household_id = @household
+                AND user_id = @user AND redirect_uri = 'https://claude.ai/cb?app=1' AND code_challenge = @challenge
+                AND code_challenge_method = 'S256' AND scopes = 'mcp' AND resource = 'https://localhost/mcp'
+                AND created_at = @now AND expires_at = @now + interval '5 minutes' AND used_at IS NULL
+            """, ("code", code), ("client", clientId), ("household", household), ("user", user), ("challenge", challenge),
+            ("now", McpTestHarness.Start)));
+        Assert.Equal(0L, await harness.Scalar<long>(
+            "SELECT count(*) FROM oauth_authorization_codes AS c WHERE strpos(row_to_json(c)::text, @code) > 0",
+            ("code", code[7..])));
+
+        var stateless = await OAuthTestKit.Code(browser, clientId, household, challenge, "https://claude.ai/cb?app=1",
+            ("state", null), ("resource", null));
+        Assert.Equal(1L, await harness.Scalar<long>(
+            "SELECT count(*) FROM oauth_authorization_codes WHERE code_hash = sha256(convert_to(@code, 'UTF8')) AND resource IS NULL",
+            ("code", stateless)));
+    }
+
+    [Fact]
+    public async Task DenyingRedirectsWithAccessDeniedAndIssuesNothing()
+    {
+        await using var harness = await McpTestHarness.Create();
+        using var browser = await harness.Browser("alice");
+        var clientId = await OAuthTestKit.RegisterClient(harness);
+        var (_, challenge) = OAuthTestKit.Pkce();
+
+        using var response = await OAuthTestKit.Decide(browser, OAuthTestKit.AuthorizeQuery(clientId, challenge), false, null);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var redirectTo = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("redirectTo").GetString()!;
+        Assert.Equal($"{OAuthTestKit.Redirect}?error=access_denied&state=xyz-state", redirectTo);
+        Assert.Equal(0L, await harness.Scalar<long>("SELECT count(*) FROM oauth_authorization_codes"));
+    }
+
+    [Fact]
+    public async Task ApprovalRequiresAMembershipInTheChosenHousehold()
+    {
+        await using var harness = await McpTestHarness.Create();
+        using var alice = await harness.Browser("alice");
+        using var bob = await harness.Browser("bob");
+        var bobs = await McpTestHarness.CreateHousehold(bob, "Bob's");
+        var clientId = await OAuthTestKit.RegisterClient(harness);
+        var (_, challenge) = OAuthTestKit.Pkce();
+        var query = OAuthTestKit.AuthorizeQuery(clientId, challenge);
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await OAuthTestKit.Decide(alice, query, true, bobs)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await OAuthTestKit.Decide(alice, query, true, Guid.NewGuid())).StatusCode);
+        using var missing = await OAuthTestKit.Decide(alice, query, true, null);
+        Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
+        Assert.Equal("invalid_request", (await missing.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+        Assert.Equal(0L, await harness.Scalar<long>("SELECT count(*) FROM oauth_authorization_codes"));
+    }
+
+    [Fact]
+    public async Task DecisionsRevalidateTheRequestAndNeedASameOriginSession()
+    {
+        await using var harness = await McpTestHarness.Create();
+        using var browser = await harness.Browser("alice");
+        using var anonymous = harness.Anonymous();
+        var household = await McpTestHarness.CreateHousehold(browser, "Home");
+        var clientId = await OAuthTestKit.RegisterClient(harness);
+        var (_, challenge) = OAuthTestKit.Pkce();
+        var query = OAuthTestKit.AuthorizeQuery(clientId, challenge);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await OAuthTestKit.Decide(anonymous, query, true, household)).StatusCode);
+        foreach (var site in new[] { "cross-site", "same-site", "none" })
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/api/oauth/authorize/decision")
+            {
+                Content = JsonContent.Create(OAuthTestKit.DecisionBody(query, true, household)),
+            };
+            request.Headers.Add("Sec-Fetch-Site", site);
+            Assert.Equal(HttpStatusCode.Unauthorized, (await browser.SendAsync(request)).StatusCode);
+        }
+        using var sameOrigin = new HttpRequestMessage(HttpMethod.Post, "/api/oauth/authorize/decision")
+        {
+            Content = JsonContent.Create(OAuthTestKit.DecisionBody(query, true, household)),
+        };
+        sameOrigin.Headers.Add("Sec-Fetch-Site", "same-origin");
+        Assert.Equal(HttpStatusCode.OK, (await browser.SendAsync(sameOrigin)).StatusCode);
+
+        using var unknown = await OAuthTestKit.Decide(browser,
+            OAuthTestKit.AuthorizeQuery(clientId, challenge, overrides: ("client_id", "nope")), false, null);
+        Assert.Equal(HttpStatusCode.BadRequest, unknown.StatusCode);
+        var unknownBody = await unknown.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("invalid_client", unknownBody.GetProperty("error").GetString());
+        Assert.Equal(JsonValueKind.Null, unknownBody.GetProperty("redirectTo").ValueKind);
+
+        using var plain = await OAuthTestKit.Decide(browser,
+            OAuthTestKit.AuthorizeQuery(clientId, challenge, overrides: ("code_challenge_method", "plain")), true, household);
+        Assert.Equal(HttpStatusCode.BadRequest, plain.StatusCode);
+        var plainBody = await plain.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("invalid_request", plainBody.GetProperty("error").GetString());
+        Assert.StartsWith(OAuthTestKit.Redirect + "?error=invalid_request", plainBody.GetProperty("redirectTo").GetString());
+
+        using var malformed = new StringContent("{", Encoding.UTF8, "application/json");
+        Assert.Equal(HttpStatusCode.BadRequest, (await browser.PostAsync("/api/oauth/authorize/decision", malformed)).StatusCode);
+        Assert.Equal(1L, await harness.Scalar<long>("SELECT count(*) FROM oauth_authorization_codes"));
+    }
+
+    private static async Task<JsonElement> ContextError(HttpClient client, Dictionary<string, string?> query)
+    {
+        using var response = await client.GetAsync(OAuthTestKit.ContextPath(query));
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.False(string.IsNullOrEmpty(body.GetProperty("errorDescription").GetString()));
+        return body;
+    }
+}

@@ -40,6 +40,7 @@ app.MapAppSessions(phaseTwo);
 app.MapHouseholds(phaseTwo);
 app.MapInvitations(phaseTwo);
 app.MapFreshDaysMcp(phaseTwo);
+app.MapOAuth(phaseTwo);
 
 app.MapMethods("/api/{list:regex(^(inventory|shopping)$)}", ["GET", "PUT", "POST"], async (HttpContext context, string list, PostgresStore store) =>
 {
