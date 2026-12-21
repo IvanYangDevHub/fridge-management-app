@@ -150,7 +150,7 @@ internal static partial class OAuthEndpoints
         var redirectUris = metadata?.RedirectUris;
         if (redirectUris is not { Length: > 0 and <= MaxRedirectUris } || !redirectUris.All(SafeRedirectUri))
             throw new OAuthException("invalid_redirect_uri",
-                $"redirect_uris needs 1 to {MaxRedirectUris} absolute https or loopback http URIs without fragments.");
+                $"redirect_uris needs 1 to {MaxRedirectUris} absolute https or loopback http URIs without fragments or code, error, or state parameters.");
 
         var name = metadata!.ClientName?.Trim() ?? DefaultClientName;
         if (name.Length is 0 or > MaxClientNameLength || name.Any(char.IsControl))
@@ -245,13 +245,15 @@ internal static partial class OAuthEndpoints
         if (!context.User.Identity!.IsAuthenticated)
             return Results.Unauthorized();
 
+        var userId = AppSessions.UserId(context.User);
         return Results.Ok(new
         {
+            userId,
             request.Client.ClientId,
             request.Client.ClientName,
             request.RedirectUri,
             Scopes = request.Scopes.Split(' '),
-            Households = await households.List(AppSessions.UserId(context.User), context.RequestAborted),
+            Households = await households.List(userId, context.RequestAborted),
             request.State,
         });
     }
@@ -281,15 +283,27 @@ internal static partial class OAuthEndpoints
             throw new OAuthException("invalid_request", "Invalid decision parameters.");
         }
 
+        if (!Guid.TryParse(decision.ExpectedUserId, out var expectedUserId))
+            throw new OAuthException("invalid_request", "expectedUserId must be a GUID.");
+
         var request = await Validate(new AuthorizationRequest(decision.ClientId, decision.RedirectUri, "code",
             decision.CodeChallenge, decision.CodeChallengeMethod, decision.Scope, decision.Resource, decision.State),
             context, server);
+        var userId = AppSessions.UserId(context.User);
+        if (expectedUserId != userId)
+            return Results.Conflict(new
+            {
+                error = "account_changed",
+                errorDescription = "登入帳號已變更，請重新確認授權。",
+                redirectTo = (string?)null,
+            });
+
         if (!decision.Approved)
             return Results.Ok(new { redirectTo = Redirect(request.RedirectUri, ("error", "access_denied"), ("state", request.State)) });
         if (decision.HouseholdId is not { } householdId)
             throw new OAuthException("invalid_request", "householdId is required to approve.");
 
-        var actor = new HouseholdActor(householdId, AppSessions.UserId(context.User));
+        var actor = new HouseholdActor(householdId, userId);
         return await HouseholdAccess.Run(source, actor, async (transaction, cancellationToken) =>
         {
             var grant = new OAuthGrant(Guid.NewGuid(), request.Client.ClientId, actor, request.Scopes, request.Resource);
@@ -308,9 +322,11 @@ internal static partial class OAuthEndpoints
     {
         var client = await server.FindClient(request.ClientId, context.RequestAborted)
             ?? throw new OAuthException("invalid_client", "Unknown client_id.");
-        var redirectUri = request.RedirectUri is { } requested && client.RedirectUris.Any(registered => RedirectMatches(registered, requested))
-            ? requested
-            : throw new OAuthException("invalid_redirect_uri", "redirect_uri is not registered for this client.");
+        if (request.RedirectUri is not { } redirectUri ||
+            client.RedirectUris.FirstOrDefault(uri => RedirectMatches(uri, redirectUri)) is not { } registered)
+            throw new OAuthException("invalid_redirect_uri", "redirect_uri is not registered for this client.");
+        if (new[] { redirectUri, registered }.Any(HasReservedParameter))
+            throw new OAuthException("invalid_redirect_uri", "redirect_uri must not contain code, error, or state.");
 
         OAuthException Fail(string error, string description) => new(error, description,
             redirectTo: Redirect(redirectUri, ("error", error), ("error_description", description), ("state", request.State)));
@@ -347,7 +363,21 @@ internal static partial class OAuthEndpoints
     private static bool SafeRedirectUri(string? value) =>
         RedirectUriText().IsMatch(value ?? "") && Uri.TryCreate(value, UriKind.Absolute, out var uri) &&
         uri.UserInfo.Length == 0 &&
-        (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp && LoopbackHosts.Contains(uri.Host));
+        (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp && LoopbackHosts.Contains(uri.Host)) &&
+        !HasReservedParameter(value!);
+
+    private static bool HasReservedParameter(string redirectUri)
+    {
+        var start = redirectUri.IndexOf('?');
+        if (start < 0)
+            return false;
+
+        // ParseQuery groups keys case-insensitively, which could hide "code" after "Code".
+        foreach (var pair in new QueryStringEnumerable(redirectUri.AsMemory(start)))
+            if (pair.DecodeName().Span is "code" or "error" or "state")
+                return true;
+        return false;
+    }
 
     /// <summary>scope may be omitted (meaning mcp) or name only mcp.</summary>
     private static bool ValidScope(string? scope) => string.IsNullOrWhiteSpace(scope) ||
@@ -405,6 +435,6 @@ internal static partial class OAuthEndpoints
     private sealed record ValidAuthorization(OAuthClient Client, string RedirectUri, string Scopes, string CodeChallenge,
         string? Resource, string? State);
 
-    private sealed record Decision(bool Approved, Guid? HouseholdId, string? ClientId, string? RedirectUri, string? State,
+    private sealed record Decision(string? ExpectedUserId, bool Approved, Guid? HouseholdId, string? ClientId, string? RedirectUri, string? State,
         string? CodeChallenge, string? CodeChallengeMethod, string? Scope, string? Resource);
 }

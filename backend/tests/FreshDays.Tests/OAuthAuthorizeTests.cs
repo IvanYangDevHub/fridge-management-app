@@ -9,6 +9,85 @@ namespace FreshDays.Tests;
 public class OAuthAuthorizeTests
 {
     [Fact]
+    public async Task DecisionRequiresAValidExpectedUserId()
+    {
+        await using var harness = await McpTestHarness.Create();
+        using var browser = await harness.Browser("alice");
+        var household = await McpTestHarness.CreateHousehold(browser, "Home");
+        var query = OAuthTestKit.AuthorizeQuery(await OAuthTestKit.RegisterClient(harness), OAuthTestKit.Pkce().Challenge);
+        var userId = await McpTestHarness.UserId(browser);
+        var decision = JsonSerializer.SerializeToNode(OAuthTestKit.DecisionBody(query, true, household, userId))!.AsObject();
+        decision.Remove("expectedUserId");
+        foreach (var value in new string?[] { null, "null", "\"\"", "\"   \"", "\"bad\"", "42" })
+        {
+            if (value != null)
+                decision["expectedUserId"] = System.Text.Json.Nodes.JsonNode.Parse(value);
+            using var response = await browser.PostAsJsonAsync("/api/oauth/authorize/decision", decision);
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal("invalid_request", body.GetProperty("error").GetString());
+            Assert.Equal(JsonValueKind.Null, body.GetProperty("redirectTo").ValueKind);
+        }
+        Assert.Equal(0L, await harness.Scalar<long>("SELECT count(*) FROM oauth_authorization_codes"));
+
+        decision["expectedUserId"] = userId.ToString("B").ToUpperInvariant();
+        using var matching = await browser.PostAsJsonAsync("/api/oauth/authorize/decision", decision);
+        Assert.Equal(HttpStatusCode.OK, matching.StatusCode);
+    }
+
+    [Fact]
+    public async Task AccountChangeStopsApprovalAndDenialBeforeHouseholdChecks()
+    {
+        await using var harness = await McpTestHarness.Create();
+        using var alice = await harness.Browser("alice");
+        using var bob = await harness.Browser("bob");
+        var expected = await McpTestHarness.UserId(alice);
+        var home = await McpTestHarness.CreateHousehold(bob, "Home");
+        var query = OAuthTestKit.AuthorizeQuery(await OAuthTestKit.RegisterClient(harness), OAuthTestKit.Pkce().Challenge);
+        foreach (var (approved, household) in new (bool, Guid?)[] { (true, home), (false, null), (true, null), (true, Guid.NewGuid()) })
+        {
+            using var response = await bob.PostAsJsonAsync("/api/oauth/authorize/decision",
+                OAuthTestKit.DecisionBody(query, approved, household, expected));
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+            var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal("account_changed", body.GetProperty("error").GetString());
+            Assert.Equal("登入帳號已變更，請重新確認授權。", body.GetProperty("errorDescription").GetString());
+            Assert.Equal(JsonValueKind.Null, body.GetProperty("redirectTo").ValueKind);
+        }
+        Assert.Equal(0L, await harness.Scalar<long>("SELECT count(*) FROM oauth_authorization_codes"));
+    }
+
+    [Fact]
+    public async Task LegacyReservedRedirectIsRejectedBeforeOtherOAuthErrorsOrAccountComparison()
+    {
+        await using var harness = await McpTestHarness.Create();
+        using var browser = await harness.Browser("alice");
+        var home = await McpTestHarness.CreateHousehold(browser, "Home");
+        const string redirect = OAuthTestKit.Redirect + "?foo=1&%73tate=old";
+        var clientId = await harness.Scalar<string>("""
+            INSERT INTO oauth_clients (client_id, client_name, redirect_uris, token_endpoint_auth_method, created_at)
+            VALUES ('legacy', 'Legacy', ARRAY[@uri], 'none', now()) RETURNING client_id
+            """, ("uri", redirect));
+        var query = OAuthTestKit.AuthorizeQuery(clientId!, OAuthTestKit.Pkce().Challenge, redirect);
+        AssertReserved(await ContextError(browser, query));
+        using var response = await OAuthTestKit.Decide(browser, query, true, home);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        AssertReserved(await response.Content.ReadFromJsonAsync<JsonElement>());
+        query["scope"] = "invalid";
+        using var stale = await browser.PostAsJsonAsync("/api/oauth/authorize/decision",
+            OAuthTestKit.DecisionBody(query, false, null, Guid.NewGuid()));
+        Assert.Equal(HttpStatusCode.BadRequest, stale.StatusCode);
+        AssertReserved(await stale.Content.ReadFromJsonAsync<JsonElement>());
+        Assert.Equal(0L, await harness.Scalar<long>("SELECT count(*) FROM oauth_authorization_codes"));
+
+        static void AssertReserved(JsonElement body)
+        {
+            Assert.Equal("invalid_redirect_uri", body.GetProperty("error").GetString());
+            Assert.Equal(JsonValueKind.Null, body.GetProperty("redirectTo").ValueKind);
+        }
+    }
+
+    [Fact]
     public async Task ContextRejectsUnknownClientsAndRedirectsWithoutEverRedirecting()
     {
         await using var harness = await McpTestHarness.Create();
@@ -48,8 +127,8 @@ public class OAuthAuthorizeTests
             await AssertInvalid(response);
         }
 
-        var decision = JsonSerializer.Serialize(OAuthTestKit.DecisionBody(query, false, null));
-        foreach (var json in new[] { "[]", """{"approved":1}""", decision.Insert(1, "\"clientId\":null,"),
+        var decision = JsonSerializer.Serialize(OAuthTestKit.DecisionBody(query, false, null, await McpTestHarness.UserId(browser)));
+        foreach (var json in new[] { "[]", decision.Replace("\"approved\":false", "\"approved\":1"), decision.Insert(1, "\"ExpectedUserId\":null,"), decision.Insert(1, "\"clientId\":null,"),
                      decision.Insert(1, "\"redirectUri\":null,"), decision.Insert(1, "\"scope\":null,"),
                      decision.Insert(1, "\"State\":null,"), decision.Insert(1, "\"approved\":true,") })
         {
@@ -129,9 +208,11 @@ public class OAuthAuthorizeTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
         var context = await response.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.Equal(["clientId", "clientName", "households", "redirectUri", "scopes", "state"],
+        Assert.Equal(["clientId", "clientName", "households", "redirectUri", "scopes", "state", "userId"],
             context.EnumerateObject().Select(property => property.Name).Order());
         Assert.Equal(clientId, context.GetProperty("clientId").GetString());
+        var session = await alice.GetFromJsonAsync<JsonElement>("/api/auth/session");
+        Assert.Equal(session.GetProperty("userId").GetString(), context.GetProperty("userId").GetString());
         Assert.Equal("Claude", context.GetProperty("clientName").GetString());
         Assert.Equal(OAuthTestKit.Redirect, context.GetProperty("redirectUri").GetString());
         Assert.Equal(["mcp"], OAuthRegistrationTests.Strings(context.GetProperty("scopes")));
@@ -273,19 +354,21 @@ public class OAuthAuthorizeTests
         var (_, challenge) = OAuthTestKit.Pkce();
         var query = OAuthTestKit.AuthorizeQuery(clientId, challenge);
 
-        Assert.Equal(HttpStatusCode.Unauthorized, (await OAuthTestKit.Decide(anonymous, query, true, household)).StatusCode);
+        var userId = await McpTestHarness.UserId(browser);
+        using var signedOut = await anonymous.PostAsJsonAsync("/api/oauth/authorize/decision", new { approved = true });
+        Assert.Equal(HttpStatusCode.Unauthorized, signedOut.StatusCode);
         foreach (var site in new[] { "cross-site", "same-site", "none" })
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, "/api/oauth/authorize/decision")
             {
-                Content = JsonContent.Create(OAuthTestKit.DecisionBody(query, true, household)),
+                Content = JsonContent.Create(OAuthTestKit.DecisionBody(query, true, household, userId)),
             };
             request.Headers.Add("Sec-Fetch-Site", site);
             Assert.Equal(HttpStatusCode.Unauthorized, (await browser.SendAsync(request)).StatusCode);
         }
         using var sameOrigin = new HttpRequestMessage(HttpMethod.Post, "/api/oauth/authorize/decision")
         {
-            Content = JsonContent.Create(OAuthTestKit.DecisionBody(query, true, household)),
+            Content = JsonContent.Create(OAuthTestKit.DecisionBody(query, true, household, userId)),
         };
         sameOrigin.Headers.Add("Sec-Fetch-Site", "same-origin");
         Assert.Equal(HttpStatusCode.OK, (await browser.SendAsync(sameOrigin)).StatusCode);

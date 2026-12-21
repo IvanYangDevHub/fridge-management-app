@@ -94,7 +94,8 @@ public class OAuthRegistrationTests
         await using var harness = await McpTestHarness.Create();
         using var client = harness.Anonymous();
         string[] uris = ["http://127.0.0.1:33418/callback", "http://localhost/cb?app=1", "http://[::1]:8080/cb",
-            "https://claude.ai/api/mcp/auth_callback"];
+            "https://claude.ai/api/mcp/auth_callback", OAuthTestKit.Redirect + "?foo=1&bar=2",
+            OAuthTestKit.Redirect + "?code_challenge=x", OAuthTestKit.Redirect + "?Code=1"];
 
         using var response = await OAuthTestKit.RegisterRaw(client, new
         {
@@ -149,6 +150,12 @@ public class OAuthRegistrationTests
 
     public static TheoryData<string> UnsafeRedirectUris() => new()
     {
+        OAuthTestKit.Redirect + "?code",
+        OAuthTestKit.Redirect + "?error=x",
+        OAuthTestKit.Redirect + "?state=",
+        OAuthTestKit.Redirect + "?foo=1&state=x",
+        OAuthTestKit.Redirect + "?%63ode=1",
+        OAuthTestKit.Redirect + "?Code=1&code=2",
         "http://example.com/callback",
         "http://192.168.1.10/callback",
         "https://claude.ai/callback#fragment",

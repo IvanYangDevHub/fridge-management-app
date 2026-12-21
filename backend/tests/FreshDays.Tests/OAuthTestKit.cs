@@ -65,8 +65,9 @@ internal static class OAuthTestKit
     public static string ContextPath(Dictionary<string, string?> query) =>
         QueryHelpers.AddQueryString("/api/oauth/authorize/context", query.Where(pair => pair.Value is not null));
 
-    public static object DecisionBody(Dictionary<string, string?> query, bool approved, Guid? householdId) => new
+    public static object DecisionBody(Dictionary<string, string?> query, bool approved, Guid? householdId, Guid expectedUserId) => new
     {
+        expectedUserId,
         approved,
         householdId,
         clientId = query["client_id"],
@@ -78,9 +79,10 @@ internal static class OAuthTestKit
         resource = query["resource"],
     };
 
-    public static Task<HttpResponseMessage> Decide(HttpClient browser, Dictionary<string, string?> query, bool approved,
+    public static async Task<HttpResponseMessage> Decide(HttpClient browser, Dictionary<string, string?> query, bool approved,
         Guid? householdId) =>
-        browser.PostAsJsonAsync("/api/oauth/authorize/decision", DecisionBody(query, approved, householdId));
+        await browser.PostAsJsonAsync("/api/oauth/authorize/decision",
+            DecisionBody(query, approved, householdId, await McpTestHarness.UserId(browser)));
 
     public static Dictionary<string, string> RedirectQuery(string redirectTo) =>
         QueryHelpers.ParseQuery(new Uri(redirectTo).Query).ToDictionary(pair => pair.Key, pair => pair.Value.ToString());
