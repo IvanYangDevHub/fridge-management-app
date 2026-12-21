@@ -64,9 +64,30 @@ test('distinguishes grants, orders them, locks confirmation and removes only the
   await waitFor(() => expect(document.querySelector('#oauth-grants-live')).toHaveTextContent('已撤銷「App」'));
 });
 
+test.each(['switched', 'expired', 'offline'])('withholds DELETE 404 confirmation when session is %s', async (scenario) => {
+  const expired = vi.fn();
+  window.addEventListener(UNAUTHORIZED_EVENT, expired);
+  const fetcher = initialList([grant]).mockResolvedValueOnce(status(404));
+  if (scenario === 'offline') fetcher.mockRejectedValueOnce(new TypeError('offline'));
+  else fetcher.mockResolvedValueOnce(scenario === 'expired' ? status(401) : json({ userId: 'other' }));
+  start(fetcher);
+  const revoke = await screen.findByText('撤銷');
+  fireEvent.click(revoke);
+  await act(async () => { fireEvent.click(button('確認撤銷')); });
+  window.removeEventListener(UNAUTHORIZED_EVENT, expired);
+  expect(fetcher).toHaveBeenLastCalledWith('/api/auth/session', expect.objectContaining({ method: 'GET', cache: 'no-store' }));
+  expect(revoke).toBeVisible();
+  expect(screen.queryByText(/已失效或已被撤銷/)).toBeNull();
+  if (scenario === 'offline') {
+    expect(expired).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent('無法撤銷授權');
+    expect(button('確認撤銷')).toHaveFocus();
+  } else expect(expired).toHaveBeenCalledOnce();
+});
+
 test.each(['missing', 'stay', 'copy', 'failed', 'failed-copy'])('404 refresh focus %s', async (scenario) => {
   let finish!: (r: Response) => void;
-  start(initialList([grant, second]).mockResolvedValueOnce(status(404))
+  start(initialList([grant, second]).mockResolvedValueOnce(status(404)).mockResolvedValueOnce(json({ userId: 'me' }))
     .mockReturnValueOnce(new Promise((resolve) => { finish = resolve; })).mockResolvedValueOnce(json({ userId: 'me' })));
   const [first, next] = await screen.findAllByText('撤銷');
   fireEvent.click(first);
@@ -201,7 +222,7 @@ test.each(['restore', 'removed', 'expired'])('checks the account before publishi
   const expired = vi.fn();
   window.addEventListener(UNAUTHORIZED_EVENT, expired, { once: true });
   const fetcher = initialList([grant]);
-  if (scenario === 'removed') fetcher.mockResolvedValueOnce(status(404));
+  if (scenario === 'removed') fetcher.mockResolvedValueOnce(status(404)).mockResolvedValueOnce(json({ userId: 'me' }));
   fetcher.mockResolvedValueOnce(json([{ ...grant, clientName: 'Other account' }]))
     .mockResolvedValueOnce(scenario === 'expired' ? status(401) : json({ userId: 'other' }));
   start(fetcher);

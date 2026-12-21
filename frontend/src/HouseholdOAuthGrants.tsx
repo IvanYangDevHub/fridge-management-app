@@ -77,9 +77,11 @@ export default function HouseholdOAuthGrants({ userId, householdId, householdNam
     try {
       const method = reason === 'revoke' ? 'DELETE' : 'GET';
       const response = await appFetch(url, { method, signal, cache: 'no-store' });
-      if (response.status === 200 && method === 'GET') {
-        const data: Grant[] = await response.json();
-        // The same household URL can return another member's personal grants.
+      const isList = response.status === 200 && method === 'GET';
+      const missingGrant = method === 'DELETE' && response.status === 404;
+      if (isList || missingGrant) {
+        const data: Grant[] = isList ? await response.json() : [];
+        // Another household member sees a different list and gets 404 for this user's grants.
         const session = await appFetch('/api/auth/session', { method: 'GET', signal, cache: 'no-store' });
         if (!session.ok) throw new Error('Session check failed');
         const account = await session.json();
@@ -88,7 +90,7 @@ export default function HouseholdOAuthGrants({ userId, householdId, householdNam
           window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
           return;
         }
-        rows = data.map((row) => ({ ...row, clientName: cleanName(row.clientName) }))
+        if (isList) rows = data.map((row) => ({ ...row, clientName: cleanName(row.clientName) }))
           .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || a.grantId.localeCompare(b.grantId));
       }
       code = response.status;
