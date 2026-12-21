@@ -109,9 +109,10 @@ export function OAuthAuthorize({ session, updateSession, signIn, signOut, messag
   const focus = useRef('');
   const [selected, setSelected] = useState('');
   const [missing, setMissing] = useState(false);
-  const [error, setError] = useState('');
+  const [notice, setNotice] = useState<string | { lost: Household; message: string }>('');
+  const error = typeof notice === 'string' ? notice : notice.message;
   const [uncertainUser, setUncertainUser] = useState<string | null>(null);
-  const [lostName, setLostName] = useState('');
+  const lostName = typeof notice === 'string' ? '' : notice.lost.name;
   const [live, setLive] = useState('');
   const context = page.kind === 'ready' ? page.context : null;
   const homes = context?.households ?? [];
@@ -120,18 +121,17 @@ export function OAuthAuthorize({ session, updateSession, signIn, signOut, messag
   function reset(next: Page) {
     setSelected('');
     setMissing(false);
-    setLostName('');
-    setError('');
+    setNotice('');
     setLive('');
     setPage(next);
   }
 
   function membershipError(previous: Household, rows: Household[]) {
     if (rows.some((row) => row.id === previous.id)) return '無法確認這個家庭的授權資格，請重新確認後再試一次。';
-    setLostName(previous.name);
     const duplicate = [...homes, ...rows].some((row) => row.name === previous.name && row.id !== previous.id);
     const id = duplicate || previous.name === lostName ? `（家庭 ID ${previous.id}）` : '';
-    return `你已不是「${previous.name}」${id}的成員，家庭清單已更新。` + (rows.length ? '請確認要授權的家庭後再按一次。' : '');
+    const message = `你已不是「${previous.name}」${id}的成員，家庭清單已更新。` + (rows.length ? '請確認要授權的家庭後再按一次。' : '');
+    return { lost: previous, message };
   }
 
   async function run(action: Action, initial = false) {
@@ -187,7 +187,7 @@ export function OAuthAuthorize({ session, updateSession, signIn, signOut, messag
       if (expected && before.userId !== expected) discard();
 
       if (!changed && (action === 'allow' || action === 'deny')) {
-        setError('');
+        setNotice('');
         const approved = action === 'allow';
         const decision = { approved, expectedUserId: context!.userId, householdId: choice?.id ?? null, ...parameters(query) };
         postingUser.current = decision.expectedUserId;
@@ -211,7 +211,7 @@ export function OAuthAuthorize({ session, updateSession, signIn, signOut, messag
         before = await recheckSession();
         if (before.userId !== context!.userId) discard();
         if (!changed && (failure || !result) && result?.status !== 403) {
-          setError(failure);
+          setNotice(failure);
           focus.current = homes.length ? 'oauth-' + action : 'oauth-deny-empty';
           return;
         }
@@ -238,17 +238,19 @@ export function OAuthAuthorize({ session, updateSession, signIn, signOut, messag
         setPage({ kind: 'ready', context: next, email: after.email });
         const rows = next.households;
         if (changed) {
-          setError(changedAccount);
+          setNotice(changedAccount);
           focus.current = title;
         } else if (choice && (deniedMembership || !rows.some((row) => row.id === choice.id))) {
           setSelected('');
-          setError(membershipError(choice, rows));
+          setNotice(membershipError(choice, rows));
           focus.current = rows.length ? 'oauth-decision-error' : title;
         } else {
           if (rows.length === 1) setSelected('');
           if (failure) {
-            setError(failure);
+            setNotice(failure);
             focus.current = rows.length ? 'oauth-deny' : 'oauth-deny-empty';
+          } else if (typeof notice !== 'string' && rows.some((row) => row.id === notice.lost.id)) {
+            setNotice('');
           }
           if (!failure && context && !homes.length && !rows.length) setLive('目前仍沒有家庭。');
           if (!!homes.length !== !!rows.length) focus.current = title;

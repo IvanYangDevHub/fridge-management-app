@@ -241,6 +241,42 @@ test('visibility warns before approving a same-name, same-role replacement', asy
   expect(JSON.parse(api.post.mock.calls[0][0].body).householdId).toBe('two');
 });
 
+test('visibility clears a lost membership and its ID label when the household returns', async () => {
+  const { api } = setup([home]);
+  render(<AuthApp />);
+  await ready();
+  api.context.households = [];
+  show();
+  await screen.findByText(/你已不是/);
+  api.context.households = [second, { ...home, id: 'three' }];
+  show();
+  await screen.findAllByRole('radio');
+  expect(await alert()).toHaveTextContent('你已不是');
+  api.context.households = [home];
+  show();
+  await waitFor(() => expect(screen.queryByRole('radio')).toBeNull());
+  expect(screen.getByRole('button', { name: '允許授權' })).toBeEnabled();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.queryByText(/家庭 ID/)).toBeNull();
+});
+
+test('restore clears only the recovered membership warning after an uncertain decision', async () => {
+  const { api } = setup([home]);
+  api.post.mockRejectedValueOnce(new TypeError());
+  render(<AuthApp />);
+  await ready();
+  click('允許授權');
+  await screen.findByText(/無法確認是否已送出/);
+  api.context.households = [second];
+  restore();
+  await screen.findByText(/你已不是/);
+  api.context.households = [second, home];
+  restore();
+  await screen.findAllByRole('radio');
+  expect(await alert()).toHaveTextContent('無法確認是否已送出');
+  expect(await alert()).not.toHaveTextContent('你已不是');
+});
+
 test('restore losing the automatic choice requires a new selection among multiple homes', async () => {
   const { api } = setup([home]);
   render(<AuthApp />);
@@ -442,6 +478,13 @@ test('denial with no selection can be retried after server failure', async () =>
   click('拒絕');
   expect(await alert()).toHaveTextContent('無法完成授權');
   expect(screen.getByText('拒絕')).toHaveFocus();
+  api.context.households = [home];
+  show();
+  await waitFor(() => expect(screen.queryByRole('radio')).toBeNull());
+  expect(await alert()).toHaveTextContent('無法完成授權');
+  api.context.households = [home, second];
+  show();
+  await screen.findAllByRole('radio');
   click('拒絕');
   await screen.findByText('已拒絕授權');
   expect(JSON.parse(api.post.mock.calls[0][0].body).householdId).toBeNull();
