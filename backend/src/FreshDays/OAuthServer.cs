@@ -54,6 +54,9 @@ internal sealed class OAuthServer(NpgsqlDataSource source, TimeProvider clock) :
     // OAuth scopes and the MCP execution scopes they grant.
     private static readonly Dictionary<string, string> ExecutionScopes = new() { [McpScope] = McpExecutionContext.HouseholdScope };
 
+    /// <summary>Seed for the per-grant advisory lock; distinct from the registration lock's seed.</summary>
+    private const long GrantLockSeed = 4_901;
+
     /// <summary>A refresh token that can still be exchanged.</summary>
     private const string ActiveRefresh = "revoked_at IS NULL AND rotated_at IS NULL AND expires_at > @now";
 
@@ -105,7 +108,10 @@ internal sealed class OAuthServer(NpgsqlDataSource source, TimeProvider clock) :
             : null;
     }
 
-    /// <summary>Issues a single-use authorization code. The caller holds the membership lock.</summary>
+    /// <summary>
+    /// Issues a single-use authorization code. The caller holds the membership lock. The code starts a new grant whose
+    /// id nobody else knows until this transaction commits, so it needs no grant lock.
+    /// </summary>
     public static async Task<string> CreateCode(NpgsqlTransaction transaction, OAuthGrant grant, string redirectUri,
         string codeChallenge, DateTimeOffset now, CancellationToken cancellationToken)
     {
@@ -145,6 +151,7 @@ internal sealed class OAuthServer(NpgsqlDataSource source, TimeProvider clock) :
     {
         var hash = Hash(code);
         await LockMembership(transaction, "oauth_authorization_codes", "code_hash", hash, cancellationToken);
+        await LockGrantOf(transaction, "oauth_authorization_codes", "code_hash", hash, cancellationToken);
         await using var consume = Command(transaction, """
             UPDATE oauth_authorization_codes SET used_at = @now
             WHERE code_hash = @hash AND used_at IS NULL AND expires_at > @now
@@ -182,6 +189,7 @@ internal sealed class OAuthServer(NpgsqlDataSource source, TimeProvider clock) :
     {
         var hash = Hash(refreshToken);
         await LockMembership(transaction, "oauth_refresh_tokens", "token_hash", hash, cancellationToken);
+        await LockGrantOf(transaction, "oauth_refresh_tokens", "token_hash", hash, cancellationToken);
         await using var find = Command(transaction, """
             SELECT grant_id, client_id, household_id, user_id, scopes, resource,
                 revoked_at IS NULL AND rotated_at IS NULL, expires_at > @now
@@ -214,12 +222,47 @@ internal sealed class OAuthServer(NpgsqlDataSource source, TimeProvider clock) :
         return await Issue(transaction, grant, now, cancellationToken);
     }
 
-    /// <summary>Revokes the grant family of an access or refresh token. Unknown tokens are ignored (RFC 7009).</summary>
-    public Task Revoke(string token, CancellationToken cancellationToken) => InTransaction((transaction, now) =>
-        RevokeFamilies(transaction, """
-            SELECT grant_id FROM oauth_access_tokens WHERE token_hash = @hash
-            UNION SELECT grant_id FROM oauth_refresh_tokens WHERE token_hash = @hash
-            """, now, cancellationToken, ("hash", Hash(token))), cancellationToken);
+    /// <summary>
+    /// Revokes the grant family of an access or refresh token for an already authenticated caller (null when the
+    /// request named no client) and returns whether it did. Following RFC 7009 §2.1, a token is only revoked for the
+    /// client it was issued to: a confidential client's token needs that client authenticated, and a public client's
+    /// token needs either that client_id or no client_id at all. Unknown tokens and tokens of other clients are
+    /// ignored, so the endpoint still answers 200 without revealing them.
+    /// </summary>
+    public Task<bool> Revoke(string token, string? callerClientId, CancellationToken cancellationToken) =>
+        InTransaction(async (transaction, now) =>
+        {
+            var credential = await FindCredential(transaction, Hash(token), cancellationToken);
+            if (credential is null || (callerClientId is null ? credential.Confidential : callerClientId != credential.ClientId))
+                return false;
+
+            await LockMembership(transaction, credential.Actor, cancellationToken);
+            await LockGrant(transaction, credential.GrantId, cancellationToken);
+            await RevokeFamilies(transaction, "SELECT @grant", now, cancellationToken, ("grant", credential.GrantId));
+            return true;
+        }, cancellationToken);
+
+    /// <summary>The grant, membership and client of an access or refresh token, or null for an unknown token.</summary>
+    private static async Task<RevocableCredential?> FindCredential(NpgsqlTransaction transaction, byte[] hash,
+        CancellationToken cancellationToken)
+    {
+        await using var command = Command(transaction, """
+            SELECT credential.grant_id, credential.household_id, credential.user_id, credential.client_id,
+                client.client_secret_hash IS NOT NULL
+            FROM (SELECT grant_id, household_id, user_id, client_id FROM oauth_access_tokens WHERE token_hash = @hash
+                UNION ALL
+                SELECT grant_id, household_id, user_id, client_id FROM oauth_refresh_tokens WHERE token_hash = @hash
+            ) AS credential
+            JOIN oauth_clients AS client ON client.client_id = credential.client_id;
+            """, hash, null);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken)
+            ? new RevocableCredential(reader.GetGuid(0), new HouseholdActor(reader.GetGuid(1), reader.GetGuid(2)),
+                reader.GetString(3), reader.GetBoolean(4))
+            : null;
+    }
+
+    private sealed record RevocableCredential(Guid GrantId, HouseholdActor Actor, string ClientId, bool Confidential);
 
     /// <summary>Accepts unexpired, unrevoked access tokens whose user is still a member of the bound household.</summary>
     public async Task<McpExecutionContext?> Resolve(string token, CancellationToken cancellationToken)
@@ -273,11 +316,15 @@ internal sealed class OAuthServer(NpgsqlDataSource source, TimeProvider clock) :
 
     /// <summary>Revokes one of the caller's listed grants, or returns false when it is not listed.</summary>
     public static async Task<bool> RevokeGrant(NpgsqlTransaction transaction, HouseholdActor actor, Guid grantId,
-        DateTimeOffset now, CancellationToken cancellationToken) =>
-        await RevokeFamilies(transaction, $"""
+        DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        // HouseholdAccess already holds the membership lock; the grant lock comes second, as everywhere else.
+        await LockGrant(transaction, grantId, cancellationToken);
+        return await RevokeFamilies(transaction, $"""
             SELECT DISTINCT grant_id FROM oauth_refresh_tokens
             WHERE grant_id = @grant AND household_id = @household AND user_id = @user AND {ActiveRefresh}
             """, now, cancellationToken, ("grant", grantId), ("household", actor.HouseholdId), ("user", actor.UserId)) == 1;
+    }
 
     private static OAuthException InvalidGrant(string description) => new("invalid_grant", description);
 
@@ -325,6 +372,49 @@ internal sealed class OAuthServer(NpgsqlDataSource source, TimeProvider clock) :
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
+    /// <summary>
+    /// Serializes everything that issues tokens for a grant or revokes it, so a revocation never misses a token pair
+    /// issued concurrently. Under READ COMMITTED a revoking UPDATE that waits on a row lock keeps the snapshot it took
+    /// before the wait, so it would revoke a rotated refresh token yet miss the pair inserted by the same rotation.
+    /// Taking this transaction-scoped lock in its own statement first makes every later statement see what the
+    /// previous holder committed.
+    /// <para>
+    /// Lock order, the same in every transaction: household (FOR KEY SHARE, consent and grant management only), then
+    /// membership (FOR KEY SHARE or FOR SHARE), then this grant lock, then the code and token rows. Membership removal
+    /// takes the membership row before its cascade reaches the credentials and never takes a grant lock, so it cannot
+    /// close a cycle with these transactions.
+    /// </para>
+    /// </summary>
+    private static async Task LockGrant(NpgsqlTransaction transaction, Guid grantId, CancellationToken cancellationToken)
+    {
+        await using var command = Command(transaction, "SELECT pg_advisory_xact_lock(hashtextextended(@grant::text, @seed));",
+            null, null);
+        command.Parameters.AddWithValue("grant", grantId);
+        command.Parameters.AddWithValue("seed", GrantLockSeed);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    /// <summary>Takes the grant lock of the credential with this hash; a grant id never changes, so no row lock is needed.</summary>
+    private static async Task LockGrantOf(NpgsqlTransaction transaction, string table, string column, byte[] hash,
+        CancellationToken cancellationToken)
+    {
+        await using var find = Command(transaction, $"SELECT grant_id FROM {table} WHERE {column} = @hash;", hash, null);
+        if (await find.ExecuteScalarAsync(cancellationToken) is Guid grantId)
+            await LockGrant(transaction, grantId, cancellationToken);
+    }
+
+    /// <summary>Locks a membership by its key, in the same mode and order as <see cref="LockMembership(NpgsqlTransaction, string, string, byte[], CancellationToken)"/>.</summary>
+    private static async Task LockMembership(NpgsqlTransaction transaction, HouseholdActor actor,
+        CancellationToken cancellationToken)
+    {
+        await using var command = Command(transaction, """
+            SELECT 1 FROM household_members WHERE household_id = @household AND user_id = @user FOR KEY SHARE;
+            """, null, null);
+        command.Parameters.AddWithValue("household", actor.HouseholdId);
+        command.Parameters.AddWithValue("user", actor.UserId);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
     /// <summary>Issues a one-hour access token and a 30-day refresh token for the grant.</summary>
     private static async Task<OAuthTokenPair> Issue(NpgsqlTransaction transaction, OAuthGrant grant, DateTimeOffset now,
         CancellationToken cancellationToken)
@@ -350,7 +440,7 @@ internal sealed class OAuthServer(NpgsqlDataSource source, TimeProvider clock) :
 
     /// <summary>
     /// Revokes every access token, refresh token and unused code of the grants selected by <paramref name="grants"/>
-    /// and returns how many grants were selected.
+    /// and returns how many grants were selected. The caller holds the lock of every grant that can be selected.
     /// </summary>
     private static async Task<long> RevokeFamilies(NpgsqlTransaction transaction, string grants, DateTimeOffset now,
         CancellationToken cancellationToken, params (string Name, object Value)[] parameters)

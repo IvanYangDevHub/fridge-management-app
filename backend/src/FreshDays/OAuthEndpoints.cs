@@ -62,7 +62,7 @@ internal static partial class OAuthEndpoints
                 grant_types_supported = GrantTypes,
                 code_challenge_methods_supported = new[] { "S256" },
                 token_endpoint_auth_methods_supported = new[] { "none", "client_secret_post" },
-                revocation_endpoint_auth_methods_supported = new[] { "none" },
+                revocation_endpoint_auth_methods_supported = new[] { "none", "client_secret_post" },
                 scopes_supported = Scopes,
             });
         });
@@ -85,7 +85,10 @@ internal static partial class OAuthEndpoints
         oauth.MapPost("/token", Token).WithMetadata(new RequestSizeLimitAttribute(MaxRequestBytes));
         oauth.MapPost("/revoke", async (HttpContext context, OAuthServer server) =>
         {
-            await server.Revoke(Required(await Form(context), "token"), context.RequestAborted);
+            var form = await Form(context);
+            var token = Required(form, "token");
+            var caller = await RevocationCaller(form, server, context.RequestAborted);
+            await server.Revoke(token, caller?.ClientId, context.RequestAborted);
             return Results.Ok();
         }).WithMetadata(new RequestSizeLimitAttribute(MaxRequestBytes));
 
@@ -209,6 +212,24 @@ internal static partial class OAuthEndpoints
             refresh_token = tokens.RefreshToken,
             scope = tokens.Scopes,
         });
+    }
+
+    /// <summary>
+    /// Authenticates the client calling the revocation endpoint (RFC 7009 §2.1), or returns null when the request names
+    /// no client. A named client must exist and present exactly the credentials it registered with: its secret for
+    /// <c>client_secret_post</c>, none for public clients. A secret without a client_id cannot be checked.
+    /// </summary>
+    private static async Task<OAuthClient?> RevocationCaller(IFormCollection form, OAuthServer server,
+        CancellationToken cancellationToken)
+    {
+        var clientId = Param(form, "client_id");
+        var secret = Param(form, "client_secret");
+        if (clientId is null && secret is null)
+            return null;
+        var client = clientId is null ? null : await server.FindClient(clientId, cancellationToken);
+        return client is not null && client.Accepts(secret)
+            ? client
+            : throw new OAuthException("invalid_client", "Client authentication failed.", StatusCodes.Status401Unauthorized);
     }
 
     /// <summary>

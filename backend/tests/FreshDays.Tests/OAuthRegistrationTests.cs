@@ -46,6 +46,7 @@ public class OAuthRegistrationTests
         Assert.Equal(["authorization_code", "refresh_token"], Strings(metadata.GetProperty("grant_types_supported")));
         Assert.Equal(["S256"], Strings(metadata.GetProperty("code_challenge_methods_supported")));
         Assert.Equal(["none", "client_secret_post"], Strings(metadata.GetProperty("token_endpoint_auth_methods_supported")));
+        Assert.Equal(["none", "client_secret_post"], Strings(metadata.GetProperty("revocation_endpoint_auth_methods_supported")));
         Assert.Equal(["mcp"], Strings(metadata.GetProperty("scopes_supported")));
     }
 
