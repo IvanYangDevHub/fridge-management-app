@@ -118,8 +118,8 @@ export function OAuthAuthorize({ session, updateSession, signIn, signOut, messag
   const homes = context?.households ?? [];
   const choice = homes.length === 1 ? homes[0] : homes.find((home) => home.id === selected);
 
-  function reset(next: Page) {
-    setSelected('');
+  function reset(next: Page, selection = '') {
+    setSelected(selection);
     setMissing(false);
     setNotice('');
     setLive('');
@@ -171,10 +171,10 @@ export function OAuthAuthorize({ session, updateSession, signIn, signOut, messag
 
     try {
       if (action === 'switch') {
-        reset({ kind: 'loading' });
+        reset({ kind: 'loading' }, selected);
         const signedOut = await signOut();
         signal.throwIfAborted();
-        if (signedOut) return setPage({ kind: 'login' });
+        if (signedOut) return reset({ kind: 'login' });
       }
       if (!session) {
         const { status, data } = await request(signal, path, undefined, true);

@@ -374,6 +374,17 @@ test('empty household recheck excludes denial, announces, and visibility discove
   expect(title()).toHaveFocus();
 });
 
+test('failed account switch keeps the selected household after refresh', async () => {
+  const { api } = setup();
+  api.logout.mockResolvedValueOnce(status(500));
+  render(<AuthApp />);
+  await ready();
+  fireEvent.click(screen.getAllByRole('radio')[1]);
+  click('切換帳號');
+  await screen.findByText('登出失敗，請再試一次。');
+  expect(screen.getAllByRole('radio')[1]).toBeChecked();
+});
+
 test.each([401, 500, 200])('preflight %i then sign-in and switch account preserve exact URL', async (code) => {
   const { api } = setup();
   api.session.mockResolvedValueOnce(status(401));
