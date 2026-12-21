@@ -102,7 +102,7 @@ export function OAuthAuthorize({ session, updateSession, signIn, signOut, messag
   const [busy, setBusy] = useState<Action | null>(null);
   const operation = useRef<AbortController>(null);
   const handled = useRef(false);
-  const posting = useRef(false);
+  const postingUser = useRef<string | null>(null);
   const focus = useRef('');
   const [selected, setSelected] = useState('');
   const [missing, setMissing] = useState(false);
@@ -187,10 +187,10 @@ export function OAuthAuthorize({ session, updateSession, signIn, signOut, messag
         setError('');
         const approved = action === 'allow';
         const decision = { approved, expectedUserId: context!.userId, householdId: choice?.id ?? null, ...parameters(query) };
-        posting.current = true;
+        postingUser.current = decision.expectedUserId;
         const result = await request(signal, '/api/oauth/authorize/decision', decision).catch(() => null);
         signal.throwIfAborted();
-        posting.current = false;
+        postingUser.current = null;
         if (result?.status === 200) {
           setUncertainUser(null);
           handled.current = true;
@@ -277,17 +277,21 @@ export function OAuthAuthorize({ session, updateSession, signIn, signOut, messag
   });
 
   function abort() {
-    posting.current = false;
+    postingUser.current = null;
     operation.current?.abort();
     operation.current = null;
   }
 
   useEffect(() => {
     void run('refresh', true);
-    window.addEventListener('pagehide', abort);
+    function hide() {
+      if (postingUser.current) setUncertainUser(postingUser.current);
+      abort();
+    }
+    window.addEventListener('pagehide', hide);
     return () => {
       abort();
-      window.removeEventListener('pagehide', abort);
+      window.removeEventListener('pagehide', hide);
     };
   }, []);
 
@@ -308,7 +312,7 @@ export function OAuthAuthorize({ session, updateSession, signIn, signOut, messag
       else void run('refresh');
     }
     function offline() {
-      if (context && !posting.current) {
+      if (context && !postingUser.current) {
         abort();
         setBusy(null);
         reset({ kind: 'offline' });

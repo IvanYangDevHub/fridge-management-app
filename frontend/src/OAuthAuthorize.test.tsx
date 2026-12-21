@@ -416,6 +416,31 @@ test('pagehide aborts old reads even when transport ignores cancellation', async
   expect(title()).toHaveTextContent('授權 AI 應用程式');
 });
 
+test('pagehide during a decision warns only the submitting account on persisted restore', async () => {
+  const { api } = setup();
+  api.post.mockImplementation(({ signal }: RequestInit) => new Promise((_, reject) => {
+    signal!.addEventListener('abort', () => reject(signal!.reason));
+  }));
+  render(<AuthApp />);
+  await ready();
+  click('拒絕');
+  await waitFor(() => expect(api.post).toHaveBeenCalledOnce());
+  fireEvent(window, new PageTransitionEvent('pagehide', { persisted: true }));
+  expect(api.post.mock.calls[0][0].signal.aborted).toBe(true);
+  restore();
+  await waitFor(() => expect(api.read).toHaveBeenCalledTimes(2));
+  expect(await alert()).toHaveTextContent('無法確認是否已送出');
+  expect(screen.getByRole('alert')).toHaveClass('oauth-warn');
+
+  api.user = bob;
+  api.context.userId = bob.userId;
+  restore();
+  await screen.findByText(bob.email);
+  expect(await alert()).toHaveTextContent(changed);
+  expect(screen.queryByText(/無法確認是否已送出/)).toBeNull();
+  expect(api.post).toHaveBeenCalledOnce();
+});
+
 test('15 second timeout during POST is unknown, keeps selection and never resubmits', async () => {
   const { api } = setup();
   api.post.mockImplementation(({ signal }: RequestInit) => new Promise((_, reject) => {
