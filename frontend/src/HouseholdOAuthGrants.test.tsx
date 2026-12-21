@@ -93,6 +93,34 @@ test('initial failure preserves outside focus and failed retry focuses the grant
   expect(title()).toHaveFocus();
 });
 
+test.each([
+  [200, /還沒有授權/],
+  [500, /重試/],
+  [403, /^重新載入家庭清單$/],
+] as const)('persisted pageshow preserves outside focus on %i', async (code, result) => {
+  render(<button>家庭設定</button>);
+  const outside = button('家庭設定');
+  start(initialList([grant]).mockResolvedValueOnce(code === 200 ? json([]) : status(code))
+    .mockResolvedValueOnce(json({ userId: 'me' })));
+  await screen.findByText('撤銷');
+  outside.focus();
+  fireEvent(window, new PageTransitionEvent('pageshow', { persisted: true }));
+  await screen.findByText(result);
+  expect(outside).toHaveFocus();
+});
+
+test('restore moves focus when the loading skeleton removes the focused control', async () => {
+  render(<button>家庭設定</button>);
+  start(initialList([grant]).mockResolvedValueOnce(status(500)));
+  (await screen.findByText('撤銷')).focus();
+  fireEvent(window, new PageTransitionEvent('pageshow', { persisted: true }));
+  expect(title()).toHaveFocus();
+  const outside = button('家庭設定');
+  outside.focus();
+  await screen.findByText('重試');
+  expect(outside).toHaveFocus();
+});
+
 test('load retry, restore and forbidden reload', async () => {
   const reload = vi.fn();
   start(vi.fn().mockRejectedValueOnce(new TypeError()).mockResolvedValueOnce(json([]))

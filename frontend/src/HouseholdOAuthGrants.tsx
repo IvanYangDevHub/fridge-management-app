@@ -9,7 +9,7 @@ type Grant = {
   grantId: string; clientId: string; clientName: string; scopes: string[];
   createdAt: string; lastUsedAt: string | null; expiresAt: string;
 };
-type LoadReason = 'initial' | 'reload' | 'removed';
+type LoadReason = 'initial' | 'restore' | 'reload' | 'removed';
 function hasListFocus() {
   const active = document.activeElement!;
   return active.closest('.oauth-grants') && !active.closest('.line-command');
@@ -104,13 +104,15 @@ export default function HouseholdOAuthGrants({ userId, householdId, householdNam
       setConfirm('');
       setGrants([]);
       setList('forbidden');
-      if (reason !== 'initial' || hasListFocus()) focus.current = title;
+      if ((reason !== 'initial' && reason !== 'restore') || document.activeElement!.closest('.oauth-grants')) focus.current = title;
     } else finish(code, rows);
   }
 
   function load(reason: LoadReason) {
     setLock('refresh');
-    if (reason === 'reload') {
+    if (reason === 'reload' || reason === 'restore') {
+      // The loading skeleton removes the list controls before the request completes.
+      if (reason === 'restore' && hasListFocus()) focus.current = title;
       setConfirm('');
       setStatus('');
       setList('loading');
@@ -132,7 +134,7 @@ export default function HouseholdOAuthGrants({ userId, householdId, householdNam
   useLayoutEffect(() => {
     load('initial');
     function restore(event: PageTransitionEvent) {
-      if (event.persisted) load('reload');
+      if (event.persisted) load('restore');
     }
     window.addEventListener('pageshow', restore);
     return () => {
