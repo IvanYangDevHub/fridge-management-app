@@ -240,12 +240,12 @@ export function OAuthAuthorize({ session, updateSession, signIn, signOut, messag
         if (changed) {
           setError(changedAccount);
           focus.current = title;
-        } else if (deniedMembership) {
+        } else if (choice && (deniedMembership || !rows.some((row) => row.id === choice.id))) {
           setSelected('');
-          setError(membershipError(choice!, rows));
+          setError(membershipError(choice, rows));
           focus.current = rows.length ? 'oauth-decision-error' : title;
         } else {
-          if (!rows.some((row) => row.id === selected) || rows.length === 1) setSelected('');
+          if (rows.length === 1) setSelected('');
           if (failure) {
             setError(failure);
             focus.current = rows.length ? 'oauth-deny' : 'oauth-deny-empty';

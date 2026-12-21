@@ -217,7 +217,52 @@ test('unstable context identities stop after one refresh, retry and unchanged vi
   show();
   await waitFor(() => expect(first).toBeEnabled());
   expect(first).toBeChecked();
+  expect(screen.queryByRole('alert')).toBeNull();
   expect(api.read).toHaveBeenCalledTimes(4);
+});
+
+test('visibility warns before approving a same-name, same-role replacement', async () => {
+  const replacement = { ...home, id: 'two' };
+  const { api } = setup([home, replacement]);
+  api.post.mockResolvedValueOnce(status(400));
+  render(<AuthApp />);
+  await ready();
+  fireEvent.click(screen.getAllByRole('radio')[0]);
+  api.context.households = [replacement];
+  show();
+  const error = await alert();
+  expect(error).toHaveTextContent('你已不是「家」（家庭 ID one）的成員，家庭清單已更新。請確認要授權的家庭後再按一次。');
+  expect(error).toHaveFocus();
+  expect(screen.getByText(/家庭 ID two/)).toBeVisible();
+  expect(screen.queryByRole('radio')).toBeNull();
+  expect(api.post).not.toHaveBeenCalled();
+  click('允許授權');
+  await screen.findByText(/無法處理/);
+  expect(JSON.parse(api.post.mock.calls[0][0].body).householdId).toBe('two');
+});
+
+test('restore losing the automatic choice requires a new selection among multiple homes', async () => {
+  const { api } = setup([home]);
+  render(<AuthApp />);
+  await ready();
+  api.context.households = [second, { ...home, id: 'three' }];
+  restore();
+  expect(await alert()).toHaveFocus();
+  const radios = screen.getAllByRole('radio');
+  for (const radio of radios) expect(radio).not.toBeChecked();
+  click('允許授權');
+  expect(radios[0]).toHaveFocus();
+  expect(api.post).not.toHaveBeenCalled();
+});
+
+test('refresh without a prior choice can show a single household without warning', async () => {
+  const { api } = setup();
+  render(<AuthApp />);
+  await ready();
+  api.context.households = [second];
+  show();
+  await waitFor(() => expect(screen.queryByRole('radio')).toBeNull());
+  expect(screen.queryByRole('alert')).toBeNull();
 });
 
 test.each(['gone', 'none', 'same', 'different'])('403 refreshes membership and focuses the right notice %s', async (when) => {
