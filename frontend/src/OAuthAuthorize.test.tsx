@@ -441,6 +441,21 @@ test('pagehide during a decision warns only the submitting account on persisted 
   expect(api.post).toHaveBeenCalledOnce();
 });
 
+test.each([new DOMException('timeout', 'AbortError'), new TypeError('connection lost')])(
+  'decision remains uncertain when reading a 200 response fails with $name', async (error) => {
+    const { api } = setup();
+    const response = new Response();
+    vi.spyOn(response, 'json').mockRejectedValue(error);
+    api.post.mockResolvedValueOnce(response);
+    render(<AuthApp />);
+    await ready();
+    fireEvent.click(screen.getAllByRole('radio')[0]);
+    click('允許授權');
+    expect(await alert()).toHaveTextContent('無法確認是否已送出');
+    expect(api.post).toHaveBeenCalledOnce();
+  },
+);
+
 test('15 second timeout during POST is unknown, keeps selection and never resubmits', async () => {
   const { api } = setup();
   api.post.mockImplementation(({ signal }: RequestInit) => new Promise((_, reject) => {
