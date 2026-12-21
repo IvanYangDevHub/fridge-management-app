@@ -54,6 +54,7 @@ internal static class HouseholdEndpoints
 
         routes.MapInventory();
         routes.MapShopping();
+        routes.MapMcpTokens();
     }
 
     private sealed record HouseholdName(string? Name);

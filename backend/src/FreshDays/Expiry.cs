@@ -4,8 +4,8 @@ public record FoodItem(string Id, string Name, string? ExpiresAt, string? Status
 
 public static class Expiry
 {
-    public static IReadOnlyList<FoodItem> Due(IEnumerable<FoodItem> items, DateOnly today) => items
-        .Where(x => x.Status != "consumed" && DateOnly.TryParseExact(x.ExpiresAt, "yyyy-MM-dd", out var date) && date <= today.AddDays(3))
+    public static IReadOnlyList<FoodItem> Due(IEnumerable<FoodItem> items, DateOnly today, int days = 3) => items
+        .Where(x => x.Status != "consumed" && DateOnly.TryParseExact(x.ExpiresAt, "yyyy-MM-dd", out var date) && date <= today.AddDays(days))
         .OrderBy(x => x.ExpiresAt, StringComparer.Ordinal).ToArray();
 
     public static string? Message(IEnumerable<FoodItem> items, DateOnly today)

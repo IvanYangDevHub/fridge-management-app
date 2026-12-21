@@ -26,6 +26,7 @@ public static class PostgresMigrations
         await ApplyVersion(connection, transaction, 4, LineHouseholdSchema);
         await ApplyVersion(connection, transaction, 5, AttributionIndexes);
         await ApplyVersion(connection, transaction, 6, LineDeliveryAndInvitationPrivacy);
+        await ApplyVersion(connection, transaction, 7, McpApiTokens);
     }
 
     private static async Task ApplyVersion(NpgsqlConnection connection, NpgsqlTransaction transaction, int version, string sql)
@@ -203,5 +204,25 @@ public static class PostgresMigrations
         CREATE TRIGGER erase_detached_line_notification
             BEFORE UPDATE OF household_id, user_id ON line_household_notifications
             FOR EACH ROW EXECUTE FUNCTION erase_detached_line_notification();
+        """;
+
+    // Personal MCP API tokens. Only the SHA-256 hash of a token is stored; the plaintext is
+    // shown once when it is created. Removing the membership deletes its tokens, and token
+    // verification also checks the membership live.
+    private const string McpApiTokens = """
+        CREATE TABLE mcp_api_tokens (
+            id UUID PRIMARY KEY,
+            token_hash BYTEA NOT NULL UNIQUE,
+            token_prefix TEXT NOT NULL,
+            name TEXT NOT NULL,
+            household_id UUID NOT NULL,
+            user_id UUID NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL,
+            last_used_at TIMESTAMPTZ,
+            revoked_at TIMESTAMPTZ,
+            FOREIGN KEY (household_id, user_id) REFERENCES household_members ON DELETE CASCADE
+        );
+        CREATE INDEX mcp_api_tokens_membership ON mcp_api_tokens(household_id, user_id, created_at)
+            WHERE revoked_at IS NULL;
         """;
 }
