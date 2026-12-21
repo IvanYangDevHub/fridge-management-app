@@ -63,7 +63,8 @@ export function OAuthNotice({ kind, retry }: { kind: Notice; retry?: () => Promi
 
 // One operation spans multiple requests. Its signal invalidates late responses,
 // while each individual request has a separate deadline (including body reads).
-async function request(signal: AbortSignal, path: string, decision?: object, preflight = false) {
+async function request(signal: AbortSignal, path: string, decision?: object, preflight = false,
+  onStatus?: (status: number) => void) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), OAUTH_REQUEST_TIMEOUT);
   const abort = () => controller.abort();
@@ -73,6 +74,7 @@ async function request(signal: AbortSignal, path: string, decision?: object, pre
       signal: controller.signal, cache: 'no-store', redirect: 'error',
       ...decision && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(decision) },
     });
+    onStatus?.(response.status);
     let data = null;
     try {
       data = await response.json();
@@ -195,11 +197,15 @@ export function OAuthAuthorize({ session, updateSession, signIn, signOut, messag
         const approved = action === 'allow';
         const decision = { approved, expectedUserId: context!.userId, householdId: choice?.id ?? null, ...parameters(query) };
         postingUser.current = decision.expectedUserId;
-        const result = await request(signal, '/api/oauth/authorize/decision', decision).catch(() => null);
+        const result = await request(signal, '/api/oauth/authorize/decision', decision, false, status => {
+          if (status === 200) {
+            handled.current = true;
+            postingUser.current = null;
+          }
+        }).catch(() => null);
         signal.throwIfAborted();
         postingUser.current = null;
         if (result?.status === 200) {
-          handled.current = true;
           const target = result.data?.redirectTo;
           if (!validReturn(context!, target, approved)) return reset({ kind: 'redirect', code: 'invalid_redirect' });
           return reset({ kind: 'done', approved, target, name: context!.clientName });
@@ -326,7 +332,7 @@ export function OAuthAuthorize({ session, updateSession, signIn, signOut, messag
       if (page.kind === 'offline') setLive('');
     }
     function offline() {
-      if (context && !postingUser.current) {
+      if (context && !postingUser.current && !handled.current) {
         abort();
         setBusy(null);
         reset({ kind: 'offline' });

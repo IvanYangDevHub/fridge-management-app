@@ -516,6 +516,72 @@ test('pagehide aborts old reads even when transport ignores cancellation', async
   expect(title()).toHaveTextContent('授權 AI 應用程式');
 });
 
+test('pagehide before the fetch continuation keeps a received 200 decision handled', async () => {
+  const { api } = setup([home]);
+  api.post.mockImplementation(() => {
+    const response = Promise.resolve(status(200));
+    fireEvent(window, new PageTransitionEvent('pagehide', { persisted: true }));
+    return response;
+  });
+  render(<AuthApp />);
+  await ready();
+  await act(async () => { click('拒絕'); });
+  expect(api.post.mock.calls[0][0].signal.aborted).toBe(true);
+  restore();
+  expect(title()).toHaveTextContent('這個授權要求已處理');
+  expect(screen.queryByRole('button', { name: /允許|拒絕/ })).toBeNull();
+  expect(screen.queryByText(/無法確認是否已送出|沒有收到伺服器回應/)).toBeNull();
+});
+
+test('offline while reading a 200 decision body preserves the terminal result', async () => {
+  const { api } = setup([home]);
+  const response = status(200);
+  let finish!: (body: object) => void;
+  const readBody = vi.spyOn(response, 'json').mockImplementation(() =>
+    new Promise(resolve => { finish = resolve; }));
+  api.post.mockResolvedValue(response);
+  render(<AuthApp />);
+  await ready();
+  click('允許授權');
+  await waitFor(() => expect(readBody).toHaveBeenCalledOnce());
+
+  fireEvent(window, new Event('offline'));
+  expect(screen.queryByText('授權需要網路連線')).toBeNull();
+  expect(api.post.mock.calls[0][0].signal.aborted).toBe(false);
+  await act(async () => finish({}));
+  expect(await alert()).toHaveTextContent('invalid_redirect');
+  expect(screen.queryByRole('button', { name: /允許|拒絕|重試/ })).toBeNull();
+  expect(api.post).toHaveBeenCalledOnce();
+});
+
+test.each(['允許授權', '拒絕'])('pagehide while reading a 200 decision body keeps %s handled', async (action) => {
+  const { api } = setup([home]);
+  const response = status(200);
+  const readBody = vi.spyOn(response, 'json');
+  api.post.mockImplementation(({ signal }: RequestInit) => {
+    readBody.mockImplementation(() => new Promise((_, reject) => {
+      signal!.addEventListener('abort', () => reject(signal!.reason));
+    }));
+    return response;
+  });
+  render(<AuthApp />);
+  await ready();
+  click(action);
+  await waitFor(() => expect(readBody).toHaveBeenCalledOnce());
+  const redirectFrame = vi.spyOn(window, 'requestAnimationFrame');
+  await act(async () => {
+    fireEvent(window, new PageTransitionEvent('pagehide', { persisted: true }));
+  });
+  expect(api.post.mock.calls[0][0].signal.aborted).toBe(true);
+  restore();
+  expect(title()).toHaveTextContent('這個授權要求已處理');
+  expect(screen.queryByRole('button', { name: /允許|拒絕/ })).toBeNull();
+  expect(screen.queryByText(/無法確認是否已送出|沒有收到伺服器回應/)).toBeNull();
+  expect(redirectFrame).not.toHaveBeenCalled();
+  expect(api.post).toHaveBeenCalledOnce();
+  expect(location.pathname + location.search + location.hash).toBe(url);
+});
+
 test('pagehide during a decision warns only the submitting account on persisted restore', async () => {
   const { api } = setup();
   api.post.mockImplementation(({ signal }: RequestInit) => new Promise((_, reject) => {
