@@ -290,7 +290,9 @@ internal sealed class OAuthServer(NpgsqlDataSource source, TimeProvider clock) :
     {
         await using var command = Command(transaction, """
             SELECT refresh.grant_id, refresh.client_id, client.client_name, refresh.scopes,
-                COALESCE(code.created_at, min(refresh.created_at)) AS created_at,
+                COALESCE(code.created_at, (
+                    SELECT min(history.created_at) FROM oauth_refresh_tokens AS history
+                    WHERE history.grant_id = refresh.grant_id)) AS created_at,
                 GREATEST(
                     (SELECT max(used.last_used_at) FROM oauth_access_tokens AS used WHERE used.grant_id = refresh.grant_id),
                     (SELECT max(used.last_used_at) FROM oauth_refresh_tokens AS used WHERE used.grant_id = refresh.grant_id)),

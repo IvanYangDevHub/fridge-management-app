@@ -183,14 +183,16 @@ public class OAuthAccessTests
         await using var harness = await McpTestHarness.Create();
         using var alice = await harness.Browser("alice");
         var household = await McpTestHarness.CreateHousehold(alice, "Home");
-        harness.Clock.Now = McpTestHarness.Start.AddMinutes(3);
-        await OAuthTestKit.Authorize(harness, alice, household);
-        await harness.Scalar<object>("UPDATE oauth_refresh_tokens SET created_at = @at",
-            ("at", McpTestHarness.Start.AddMinutes(4)));
+        var older = await OAuthTestKit.Authorize(harness, alice, household);
+        harness.Clock.Now = McpTestHarness.Start.AddMinutes(5);
+        var newer = await OAuthTestKit.Authorize(harness, alice, household);
+        harness.Clock.Now = McpTestHarness.Start.AddMinutes(10);
+        await OAuthTestKit.Refresh(harness, older);
         await harness.Scalar<object>("DELETE FROM oauth_authorization_codes");
 
-        var grant = await Single(alice, household, "Claude");
-        Assert.Equal(McpTestHarness.Start.AddMinutes(4), grant.GetProperty("createdAt").GetDateTimeOffset());
+        var grants = (await alice.GetFromJsonAsync<JsonElement>(OAuthTestKit.Grants(household))).EnumerateArray().ToArray();
+        Assert.Equal([newer.ClientId, older.ClientId], grants.Select(grant => grant.GetProperty("clientId").GetString()));
+        Assert.Equal(McpTestHarness.Start, grants[1].GetProperty("createdAt").GetDateTimeOffset());
     }
 
     [Fact]

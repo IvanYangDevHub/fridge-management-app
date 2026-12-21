@@ -238,7 +238,7 @@ internal static partial class OAuthEndpoints
     /// </summary>
     private static async Task<IResult> Context(HttpContext context, OAuthServer server, HouseholdStore households)
     {
-        string? Query(string name) => context.Request.Query[name] is { Count: 1 } values ? values[0] : null;
+        string? Query(string name) => Param(context.Request.Query[name], name);
         var request = await Validate(new AuthorizationRequest(Query("client_id"), Query("redirect_uri"),
             Query("response_type"), Query("code_challenge"), Query("code_challenge_method"), Query("scope"),
             Query("resource"), Query("state")), context, server);
@@ -260,9 +260,27 @@ internal static partial class OAuthEndpoints
     /// Records the user's consent. Denial needs no household; approval needs the user to be a member of the chosen
     /// household and returns a redirect carrying a new single-use authorization code.
     /// </summary>
-    private static async Task<IResult> Decide(Decision decision, HttpContext context, OAuthServer server,
+    private static async Task<IResult> Decide(JsonElement body, HttpContext context, OAuthServer server,
         NpgsqlDataSource source, TimeProvider clock)
     {
+        if (body.ValueKind != JsonValueKind.Object)
+            throw new OAuthException("invalid_request", "Expected a decision object.");
+
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var property in body.EnumerateObject())
+            if (!names.Add(property.Name))
+                throw new OAuthException("invalid_request", "Decision parameters must not be repeated.");
+
+        Decision decision;
+        try
+        {
+            decision = body.Deserialize<Decision>(JsonSerializerOptions.Web)!;
+        }
+        catch (JsonException)
+        {
+            throw new OAuthException("invalid_request", "Invalid decision parameters.");
+        }
+
         var request = await Validate(new AuthorizationRequest(decision.ClientId, decision.RedirectUri, "code",
             decision.CodeChallenge, decision.CodeChallengeMethod, decision.Scope, decision.Resource, decision.State),
             context, server);
@@ -347,11 +365,13 @@ internal static partial class OAuthEndpoints
         ? await context.Request.ReadFormAsync(context.RequestAborted)
         : throw new OAuthException("invalid_request", "The body must be application/x-www-form-urlencoded.");
 
-    /// <summary>A form parameter; repeating a parameter is an error (RFC 6749 §3.1).</summary>
-    private static string? Param(IFormCollection form, string name) => form[name].Count switch
+    /// <summary>A form or query parameter; repeating a parameter is an error (RFC 6749 §3.1).</summary>
+    private static string? Param(IFormCollection form, string name) => Param(form[name], name);
+
+    private static string? Param(Microsoft.Extensions.Primitives.StringValues values, string name) => values.Count switch
     {
         0 => null,
-        1 => form[name][0],
+        1 => values[0],
         _ => throw new OAuthException("invalid_request", $"{name} must not be repeated."),
     };
 

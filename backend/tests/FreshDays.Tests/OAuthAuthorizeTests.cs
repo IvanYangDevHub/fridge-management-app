@@ -31,12 +31,40 @@ public class OAuthAuthorizeTests
             Assert.Equal(error, body.GetProperty("error").GetString());
             Assert.Equal(JsonValueKind.Null, body.GetProperty("redirectTo").ValueKind);
         }
+    }
 
-        // A repeated parameter is ambiguous and treated as missing.
-        using var repeated = await anonymous.GetAsync(
-            OAuthTestKit.ContextPath(OAuthTestKit.AuthorizeQuery(clientId, challenge)) + "&client_id=" + clientId);
-        Assert.Equal(HttpStatusCode.BadRequest, repeated.StatusCode);
-        Assert.Equal("invalid_client", (await repeated.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+    [Fact]
+    public async Task RepeatedAuthorizationParametersAreRejectedWithoutRedirecting()
+    {
+        await using var harness = await McpTestHarness.Create();
+        using var anonymous = harness.Anonymous();
+        using var browser = await harness.Browser("alice");
+        var clientId = await OAuthTestKit.RegisterClient(harness);
+        var (_, challenge) = OAuthTestKit.Pkce();
+        var query = OAuthTestKit.AuthorizeQuery(clientId, challenge);
+        foreach (var (name, value) in query)
+        {
+            using var response = await anonymous.GetAsync(OAuthTestKit.ContextPath(query) + $"&{name}={Uri.EscapeDataString(value!)}");
+            await AssertInvalid(response);
+        }
+
+        var decision = JsonSerializer.Serialize(OAuthTestKit.DecisionBody(query, false, null));
+        foreach (var json in new[] { "[]", """{"approved":1}""", decision.Insert(1, "\"clientId\":null,"),
+                     decision.Insert(1, "\"redirectUri\":null,"), decision.Insert(1, "\"scope\":null,"),
+                     decision.Insert(1, "\"State\":null,"), decision.Insert(1, "\"approved\":true,") })
+        {
+            using var content = new StringContent(json, Encoding.UTF8, "application/json");
+            using var response = await browser.PostAsync("/api/oauth/authorize/decision", content);
+            await AssertInvalid(response);
+        }
+
+        static async Task AssertInvalid(HttpResponseMessage response)
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal("invalid_request", body.GetProperty("error").GetString());
+            Assert.Equal(JsonValueKind.Null, body.GetProperty("redirectTo").ValueKind);
+        }
     }
 
     [Fact]
