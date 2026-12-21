@@ -85,7 +85,7 @@ test.each(['switched', 'expired', 'offline'])('withholds DELETE 404 confirmation
   } else expect(expired).toHaveBeenCalledOnce();
 });
 
-test.each(['missing', 'stay', 'copy', 'failed', 'failed-copy'])('404 refresh focus %s', async (scenario) => {
+test.each(['missing', 'stay', 'copy', 'failed', 'failed-copy', 'failed-input', 'failed-body', 'failed-outside'])('404 refresh focus %s', async (scenario) => {
   let finish!: (r: Response) => void;
   start(initialList([grant, second]).mockResolvedValueOnce(status(404)).mockResolvedValueOnce(json({ userId: 'me' }))
     .mockReturnValueOnce(new Promise((resolve) => { finish = resolve; })).mockResolvedValueOnce(json({ userId: 'me' })));
@@ -96,9 +96,19 @@ test.each(['missing', 'stay', 'copy', 'failed', 'failed-copy'])('404 refresh foc
   expect(screen.getByRole('list')).toHaveAttribute('aria-busy', 'true');
   expect(next).toHaveFocus();
   const copy = button('複製 MCP 連線網址');
-  if (scenario.includes('copy')) copy.focus();
+  const endpoint = scenario === 'failed-input' ? screen.getByRole('textbox') : copy;
+  const preserve = scenario.includes('copy') || scenario === 'failed-input';
+  if (preserve) endpoint.focus();
+  if (scenario === 'failed-body') {
+    next.blur();
+    expect(document.body).toHaveFocus();
+  }
+  if (scenario === 'failed-outside') {
+    render(<button>家庭設定</button>);
+    button('家庭設定').focus();
+  }
   await act(async () => finish(scenario.startsWith('failed') ? status(500) : json(scenario === 'stay' ? [second] : [])));
-  expect(scenario.includes('copy') ? copy : scenario === 'stay' ? next : title()).toHaveFocus();
+  expect(preserve ? endpoint : scenario === 'stay' ? next : title()).toHaveFocus();
 });
 
 test('initial failure preserves outside focus and failed retry focuses the grants heading', async () => {
@@ -118,7 +128,7 @@ test.each([
   [200, /還沒有授權/],
   [500, /重試/],
   [403, /^重新載入家庭清單$/],
-] as const)('persisted pageshow preserves outside focus on %i', async (code, result) => {
+] as const)('persisted pageshow moves outside focus only for forbidden responses (%i)', async (code, result) => {
   render(<button>家庭設定</button>);
   const outside = button('家庭設定');
   start(initialList([grant]).mockResolvedValueOnce(code === 200 ? json([]) : status(code))
@@ -127,7 +137,7 @@ test.each([
   outside.focus();
   fireEvent(window, new PageTransitionEvent('pageshow', { persisted: true }));
   await screen.findByText(result);
-  expect(outside).toHaveFocus();
+  expect(code === 403 ? title() : outside).toHaveFocus();
 });
 
 test('restore moves focus when the loading skeleton removes the focused control', async () => {
@@ -195,12 +205,12 @@ test('a disabled focus target falls back to the list heading', async () => {
   expect(title()).toHaveFocus();
 });
 
-test('initial 403 preserves focus outside the grants panel', async () => {
+test('initial 403 moves outside focus to the grants heading', async () => {
   render(<button>家庭設定</button>);
   start(vi.fn().mockResolvedValue(status(403)));
   button('家庭設定').focus();
   await screen.findByText('無法管理這個家庭的授權');
-  expect(button('家庭設定')).toHaveFocus();
+  expect(title()).toHaveFocus();
 });
 
 test.each(['me', undefined])('withholds initial grants when the displayed user is %s and the session belongs to another account', async (userId) => {

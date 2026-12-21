@@ -106,7 +106,7 @@ export default function HouseholdOAuthGrants({ userId, householdId, householdNam
       setConfirm('');
       setGrants([]);
       setList('forbidden');
-      if ((reason !== 'initial' && reason !== 'restore') || document.activeElement!.closest('.oauth-grants')) focus.current = title;
+      focus.current = title;
     } else finish(code, rows);
   }
 
@@ -123,7 +123,10 @@ export default function HouseholdOAuthGrants({ userId, householdId, householdNam
       const active = document.activeElement!;
       if (code !== 200) {
         setList('error');
-        if (reason === 'reload' || hasListFocus()) focus.current = title;
+        const moveFocus = reason === 'removed'
+          ? !document.activeElement!.closest('.oauth-grants .line-command')
+          : reason === 'reload' || hasListFocus();
+        if (moveFocus) focus.current = title;
         return;
       }
       const id = active.closest<HTMLElement>('.oauth-grant')?.dataset.grantId;

@@ -158,6 +158,7 @@ test('standalone consent, choice validation, synchronous lock, exact decision an
   visibility.mockReturnValue('visible');
   show();
   show();
+  fireEvent(window, new Event('online'));
   expect(document.querySelector('#oauth-live')).toHaveTextContent('這個分頁可以關閉');
   expect(title()).toHaveFocus();
   restore();
@@ -541,7 +542,7 @@ test('pagehide during a decision warns only the submitting account on persisted 
 });
 
 test.each([new DOMException('timeout', 'AbortError'), new TypeError('connection lost')])(
-  'decision remains uncertain when reading a 200 response fails with $name', async (error) => {
+  'decision blocks resubmission when reading a 200 response fails with $name', async (error) => {
     const { api } = setup();
     const response = new Response();
     vi.spyOn(response, 'json').mockRejectedValue(error);
@@ -550,10 +551,49 @@ test.each([new DOMException('timeout', 'AbortError'), new TypeError('connection 
     await ready();
     fireEvent.click(screen.getAllByRole('radio')[0]);
     click('允許授權');
-    expect(await alert()).toHaveTextContent('無法確認是否已送出');
+    expect(await alert()).toHaveTextContent('invalid_redirect');
+    expect(screen.queryByRole('button')).toBeNull();
+    restore();
+    await screen.findByText('這個授權要求已處理');
+    expect(screen.queryByRole('button')).toBeNull();
     expect(api.post).toHaveBeenCalledOnce();
   },
 );
+
+test.each(['允許授權', '拒絕', '拒絕並回到 App'])('manual %s retry replaces transport warning with a 500 error', async (action) => {
+  const empty = action === '拒絕並回到 App';
+  const { api } = setup(empty ? [] : [home]);
+  api.post.mockRejectedValueOnce(new TypeError()).mockResolvedValueOnce(status(500));
+  render(<AuthApp />);
+  await ready();
+  click(action);
+  expect(await alert()).toHaveTextContent('沒有收到伺服器回應');
+  click(action);
+  const failure = await alert();
+  expect(failure).toHaveTextContent(empty ? '無法送出拒絕，請再試一次。' : '無法完成授權，請再試一次。');
+  expect(failure).toHaveClass('oauth-error');
+  expect(failure).not.toHaveClass('oauth-warn');
+  expect(screen.queryByText(/沒有收到伺服器回應/)).toBeNull();
+});
+
+test('in-page offline retry announces continued disconnection and clears on recovery', async () => {
+  const { api } = setup([home]);
+  render(<AuthApp />);
+  await ready();
+  fireEvent(window, new Event('offline'));
+  const live = document.getElementById('oauth-live')!;
+  expect(live).toBeEmptyDOMElement();
+  const response = new Response();
+  vi.spyOn(response, 'json').mockRejectedValue(new TypeError('connection lost'));
+  api.read.mockResolvedValueOnce(response);
+  click('重試');
+  await waitFor(() => expect(live).toHaveTextContent('仍然沒有網路，請連線後再試。'));
+  fireEvent(window, new Event('online'));
+  expect(live).toBeEmptyDOMElement();
+  click('重試');
+  await ready();
+  expect(live).toBeEmptyDOMElement();
+});
 
 test('15 second timeout during POST is unknown, keeps selection and never resubmits', async () => {
   const { api } = setup();

@@ -63,7 +63,7 @@ export function OAuthNotice({ kind, retry }: { kind: Notice; retry?: () => Promi
 
 // One operation spans multiple requests. Its signal invalidates late responses,
 // while each individual request has a separate deadline (including body reads).
-async function request(signal: AbortSignal, path: string, body?: object, preflight = false) {
+async function request(signal: AbortSignal, path: string, decision?: object, preflight = false) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), OAUTH_REQUEST_TIMEOUT);
   const abort = () => controller.abort();
@@ -71,12 +71,15 @@ async function request(signal: AbortSignal, path: string, body?: object, preflig
   try {
     const response = await (preflight ? fetch : appFetch)(path, {
       signal: controller.signal, cache: 'no-store', redirect: 'error',
-      ...body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
+      ...decision && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(decision) },
     });
-    const data = await response.json().catch((error) => {
-      if (error instanceof SyntaxError) return null;
-      throw error;
-    });
+    let data = null;
+    try {
+      data = await response.json();
+    } catch (error) {
+      // A decision response is definitive even when its redirect cannot be read.
+      if (!decision && !(error instanceof SyntaxError)) throw error;
+    }
     signal.throwIfAborted();
     return { status: response.status, data };
   } finally {
@@ -134,7 +137,7 @@ export function OAuthAuthorize({ session, updateSession, signIn, signOut, messag
     return { lost: previous, message };
   }
 
-  async function run(action: Action, initial = false) {
+  async function run(action: Action, source?: 'initial' | 'retry') {
     if (operation.current) return;
     if (action === 'allow' && !choice) {
       setMissing(true);
@@ -182,12 +185,13 @@ export function OAuthAuthorize({ session, updateSession, signIn, signOut, messag
         if (status === 401) return reset({ kind: 'login' });
         if (status !== 200) throw 'error';
       }
-      let before = initial && session ? session : await recheckSession();
+      let before = source === 'initial' && session ? session : await recheckSession();
       const expected = context?.userId ?? session?.userId;
       if (expected && before.userId !== expected) discard();
 
       if (!changed && (action === 'allow' || action === 'deny')) {
         setNotice('');
+        setUncertainUser(null);
         const approved = action === 'allow';
         const decision = { approved, expectedUserId: context!.userId, householdId: choice?.id ?? null, ...parameters(query) };
         postingUser.current = decision.expectedUserId;
@@ -195,7 +199,6 @@ export function OAuthAuthorize({ session, updateSession, signIn, signOut, messag
         signal.throwIfAborted();
         postingUser.current = null;
         if (result?.status === 200) {
-          setUncertainUser(null);
           handled.current = true;
           const target = result.data?.redirectTo;
           if (!validReturn(context!, target, approved)) return reset({ kind: 'redirect', code: 'invalid_redirect' });
@@ -262,7 +265,10 @@ export function OAuthAuthorize({ session, updateSession, signIn, signOut, messag
       if (reason === 'login') {
         updateSession(null);
         reset({ kind: 'login' });
-      } else reset({ kind: isNetworkError(reason) && !deniedMembership ? 'offline' : 'error' });
+      } else if (isNetworkError(reason) && !deniedMembership) {
+        reset({ kind: 'offline' });
+        if (source === 'retry') setLive('仍然沒有網路，請連線後再試。');
+      } else reset({ kind: 'error' });
     } finally {
       if (!signal.aborted) {
         operation.current = null;
@@ -288,7 +294,7 @@ export function OAuthAuthorize({ session, updateSession, signIn, signOut, messag
   }
 
   useEffect(() => {
-    void run('refresh', true);
+    void run('refresh', 'initial');
     function hide() {
       if (postingUser.current) setUncertainUser(postingUser.current);
       abort();
@@ -316,6 +322,9 @@ export function OAuthAuthorize({ session, updateSession, signIn, signOut, messag
       if (handled.current) reset({ kind: 'handled' });
       else void run('refresh');
     }
+    function online() {
+      if (page.kind === 'offline') setLive('');
+    }
     function offline() {
       if (context && !postingUser.current) {
         abort();
@@ -324,10 +333,12 @@ export function OAuthAuthorize({ session, updateSession, signIn, signOut, messag
       }
     }
     window.addEventListener('pageshow', restore);
+    window.addEventListener('online', online);
     window.addEventListener('offline', offline);
     document.addEventListener('visibilitychange', visibility);
     return () => {
       window.removeEventListener('pageshow', restore);
+      window.removeEventListener('online', online);
       window.removeEventListener('offline', offline);
       document.removeEventListener('visibilitychange', visibility);
     };
@@ -377,9 +388,12 @@ export function OAuthAuthorize({ session, updateSession, signIn, signOut, messag
       default: return <NoticeContent kind={page.kind} code={page.code}
         retry={page.kind === 'error' || page.kind === 'offline' ? () => {
           reset({ kind: 'loading' });
-          void run('refresh');
+          void run('refresh', 'retry');
         } : undefined} />;
     }
   }
-  return <Frame loading={page.kind === 'loading'} live={live}>{content()}</Frame>;
+  return <Frame loading={page.kind === 'loading'} live={live}>
+    {content()}
+    {page.kind === 'offline' && <p className="oauth-feedback" aria-hidden="true">{live}</p>}
+  </Frame>;
 }
