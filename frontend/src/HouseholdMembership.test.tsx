@@ -109,6 +109,8 @@ test('only owners can confirm household deletion after seeing the backup notice'
   const fetcher = vi.fn(async (path: string) => {
     switch (path) {
       case '/api/households': return json([home, other]);
+      case '/api/households/home/mcp-tokens':
+      case '/api/households/other/mcp-tokens':
       case '/api/households/home/inventory':
       case '/api/households/home/shopping':
       case '/api/households/other/inventory':

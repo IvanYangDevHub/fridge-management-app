@@ -110,6 +110,7 @@ test('failed household reads and creation can be retried safely', async () => {
       case '/api/households':
         if (options?.method === 'POST') return postCount++ === 0 ? pendingCreate : json(home, 201);
         return getCount++ === 0 ? json({}, 503) : json([]);
+      case '/api/households/home/mcp-tokens':
       case '/api/households/home/inventory':
       case '/api/households/home/shopping': return json([]);
       default: throw new Error(path);
@@ -218,4 +219,61 @@ test('phase one still retries a rejected stored pairing code with the new code',
   expect(fetcher).toHaveBeenCalledWith('/api/inventory', expect.objectContaining({
     headers: { 'x-household-code': 'new-code' },
   }));
+});
+
+test.each(['switch', 'offline', 'logout', '401', 'pending'])('MCP card placement, permission reload and secret lifecycle on %s', async (action) => {
+  let reads = 0;
+  let finish!: (response: Response) => void;
+  let signal!: AbortSignal;
+  const created = {
+    id: 'new', name: 'Bot', tokenPrefix: 'fd_mcp_1234', createdAt: '2026-12-21T01:02:03Z',
+    lastUsedAt: null, token: 'fd_mcp_1234-test-only', mcpEndpoint: '/mcp',
+  };
+  vi.stubGlobal('fetch', vi.fn(async (path: string, options?: RequestInit) => {
+    switch (path) {
+      case '/api/auth/config': return json(phaseTwo);
+      case '/api/auth/session': return json(session);
+      case '/api/auth/logout': return new Response(null, { status: 204 });
+      case '/api/households': return json([home, cottage]);
+      case '/api/households/home/mcp-tokens':
+        if (options?.method !== 'POST') return reads++ === 0 ? new Response(null, { status: 403 }) : json([]);
+        signal = options.signal!;
+        if (action === 'pending') return new Promise<Response>((resolve) => { finish = resolve; });
+        return json(created, 201);
+      case '/api/households/home/mcp-tokens/new': return new Response(null, { status: 401 });
+      default: return json([]);
+    }
+  }));
+  render(<AuthApp />);
+  const checkOrder = () => {
+    const titles = screen.getAllByRole('heading', { level: 2 }).map((node) => node.textContent);
+    const index = titles.indexOf('LINE 到期提醒');
+    expect(titles.slice(index, index + 3)).toEqual(['LINE 到期提醒', 'AI Agent 連線（MCP Token）', '帳號']);
+  };
+  await userEvent.click(await screen.findByRole('button', { name: '重新載入家庭清單' }));
+  await screen.findByText(/尚未建立 API Token/);
+  expect(reads).toBe(2);
+  checkOrder();
+  await userEvent.type(screen.getByPlaceholderText('例如 Grok Bot'), 'Bot');
+  await userEvent.click(screen.getByRole('button', { name: '產生 Token' }));
+  if (action !== 'pending') expect(await screen.findByLabelText('Token')).toHaveValue(created.token);
+  if (action === 'switch' || action === 'pending') {
+    await userEvent.selectOptions(screen.getByLabelText('目前家庭'), cottage.id);
+    expect(signal.aborted).toBe(true);
+    if (action === 'pending') await act(async () => finish(json(created, 201)));
+    expect(await screen.findByText(/尚未建立 API Token/)).toHaveTextContent('台北家');
+    checkOrder();
+  } else if (action === 'offline') {
+    act(() => { window.dispatchEvent(new Event('offline')); });
+    expect(await screen.findByText('家庭設定需要網路連線')).toBeVisible();
+  } else {
+    if (action === 'logout') await userEvent.click(screen.getByRole('button', { name: '登出' }));
+    else {
+      await userEvent.click(screen.getByRole('button', { name: /撤銷「Bot」/ }));
+      await userEvent.click(screen.getByRole('button', { name: '確認撤銷' }));
+    }
+    expect(await screen.findByRole('heading', { name: '登入' })).toBeVisible();
+  }
+  expect(document.body.innerHTML).not.toContain(created.token);
+  expect(JSON.stringify([localStorage, sessionStorage])).not.toContain(created.token);
 });
