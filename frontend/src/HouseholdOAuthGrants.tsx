@@ -103,7 +103,7 @@ export default function HouseholdOAuthGrants({ householdId, householdName, onFor
       const active = document.activeElement!;
       if (code !== 200) {
         setList('error');
-        if (!active.closest('.oauth-grants .line-command')) focus.current = title;
+        if (reason === 'reload' || (active.closest('.oauth-grants') && !active.closest('.line-command'))) focus.current = title;
         return;
       }
       const id = active.closest<HTMLElement>('.oauth-grant')?.dataset.grantId;

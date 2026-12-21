@@ -78,6 +78,19 @@ test.each(['missing', 'stay', 'copy', 'failed', 'failed-copy'])('404 refresh foc
   expect(scenario.includes('copy') ? copy : scenario === 'stay' ? next : title()).toHaveFocus();
 });
 
+test('initial failure preserves outside focus and failed retry focuses the grants heading', async () => {
+  render(<button>家庭設定</button>);
+  const outside = button('家庭設定');
+  start(vi.fn().mockResolvedValue(status(500)));
+  outside.focus();
+  const retry = await screen.findByText('重試');
+  expect(outside).toHaveFocus();
+  retry.focus();
+  fireEvent.click(retry);
+  await screen.findByText('重試');
+  expect(title()).toHaveFocus();
+});
+
 test('load retry, restore and forbidden reload', async () => {
   const reload = vi.fn();
   start(vi.fn().mockRejectedValueOnce(new TypeError()).mockResolvedValueOnce(json([])).mockResolvedValueOnce(status(403)), reload);

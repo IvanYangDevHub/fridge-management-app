@@ -147,8 +147,8 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
     }
   }, []);
 
-  function clearSession() {
-    if (location.pathname !== OAUTH_AUTHORIZE_PATH) clearOfflineData();
+  function clearSession(reason: 'expired' | 'logout' | 'deleted') {
+    if (reason !== 'expired' || location.pathname !== OAUTH_AUTHORIZE_PATH) clearOfflineData();
     setSession(null);
     setPreferredHouseholdId('');
     setConfirmAccountDeletion(false);
@@ -157,7 +157,7 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
   // Any app request answered 401 means the session is over (§3.3).
   useEffect(() => {
     function expired() {
-      clearSession();
+      clearSession('expired');
       setMessage('登入已過期，請重新登入。');
     }
     window.addEventListener(UNAUTHORIZED_EVENT, expired);
@@ -175,7 +175,7 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
         return;
       }
       if (response.status !== 401) checked(response);
-      clearSession();
+      clearSession('deleted');
       setMessage(response.status === 401 ? '登入已過期，請重新登入。' : '已刪除鮮日子帳號。');
     } catch {
       setMessage('無法刪除個人帳號，請再試一次。');
@@ -190,7 +190,7 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
     try {
       const response = await fetch('/api/auth/logout', { method: 'POST' });
       if (response.status !== 401) checked(response);
-      clearSession();
+      clearSession('logout');
       return true;
     } catch {
       setMessage('登出失敗，請再試一次。');
@@ -228,7 +228,7 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
     try {
       const response = await fetch('/api/households/legacy/claim', { method: 'POST' });
       if (response.status === 401) {
-        clearSession();
+        clearSession('expired');
         setMessage('登入已過期，請重新登入。');
         return;
       }

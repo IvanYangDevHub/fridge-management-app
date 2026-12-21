@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import AuthApp from './AuthApp';
 import { cleanName, invalidContext, validReturn, type Context } from './oauth';
-import { writeOfflineHint } from './offlineData';
+import { readCachedList, readOfflineHint, writeCachedList, writeOfflineHint } from './offlineData';
 
 const alice = { userId: 'a', email: 'alice@example.com' };
 const bob = { userId: 'b', email: 'bob@example.com' };
@@ -316,11 +316,18 @@ test.each([401, 500, 200])('preflight %i then sign-in and switch account preserv
   }
   if (code === 500) fireEvent.click(await screen.findByText('重試'));
   await ready();
+  const owner = { userId: alice.userId, householdId: home.id };
+  writeOfflineHint(alice.userId, home);
+  writeCachedList(owner, 'inventory', [], Date.now());
   api.logout.mockResolvedValueOnce(status(500));
   click('切換帳號');
   await screen.findByText('登出失敗，請再試一次。');
+  expect(readOfflineHint()?.userId).toBe(alice.userId);
+  expect(readCachedList(owner, 'inventory')).not.toBeNull();
   click('切換帳號');
   await screen.findByText('Google');
+  expect(readOfflineHint()).toBeNull();
+  expect(readCachedList(owner, 'inventory')).toBeNull();
   expect(screen.queryByText(alice.email)).toBeNull();
   expect(location.pathname + location.search + location.hash).toBe(url);
 });
