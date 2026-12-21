@@ -5,7 +5,7 @@ import { OAuthAuthorize, OAuthNotice } from './OAuthAuthorize';
 import LegacyApp from './App';
 import HouseholdApp from './HouseholdApp';
 import { isNetworkError, UNAUTHORIZED_EVENT } from './network';
-import { clearOfflineData, readOfflineHint, type OfflineHint } from './offlineData';
+import { clearOfflineData, clearOtherAccountData, readOfflineHint, type OfflineHint } from './offlineData';
 import { UpdateContext, useServiceWorkerUpdate } from './UpdatePrompt';
 
 export type Session = { userId: string; email: string; canClaimLegacy: boolean };
@@ -48,11 +48,11 @@ async function readStartup(signal?: AbortSignal): Promise<Signed> {
   if (product.mode === 'phase-one') return product;
   const current = await fetch('/api/auth/session', options);
   if (current.status === 401) {
-    if (location.pathname !== OAUTH_AUTHORIZE_PATH) clearOfflineData();
+    clearOfflineData();
     return { ...product, session: null };
   }
   const session = await checked(current).json() as Session;
-  if (location.pathname !== OAUTH_AUTHORIZE_PATH && readOfflineHint()?.userId !== session.userId) clearOfflineData();
+  clearOtherAccountData(session.userId);
   return { ...product, session };
 }
 
@@ -139,7 +139,9 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ credential }),
       });
-      setSession(await checked(response).json() as Session);
+      const signedIn = await checked(response).json() as Session;
+      clearOtherAccountData(signedIn.userId);
+      setSession(signedIn);
     } catch {
       setMessage('Google 登入失敗，請再試一次。');
     } finally {
@@ -147,8 +149,8 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
     }
   }, []);
 
-  function clearSession(reason: 'expired' | 'logout' | 'deleted') {
-    if (reason !== 'expired' || location.pathname !== OAUTH_AUTHORIZE_PATH) clearOfflineData();
+  function clearSession() {
+    clearOfflineData();
     setSession(null);
     setPreferredHouseholdId('');
     setConfirmAccountDeletion(false);
@@ -157,7 +159,7 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
   // Any app request answered 401 means the session is over (§3.3).
   useEffect(() => {
     function expired() {
-      clearSession('expired');
+      clearSession();
       setMessage('登入已過期，請重新登入。');
     }
     window.addEventListener(UNAUTHORIZED_EVENT, expired);
@@ -175,7 +177,7 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
         return;
       }
       if (response.status !== 401) checked(response);
-      clearSession('deleted');
+      clearSession();
       setMessage(response.status === 401 ? '登入已過期，請重新登入。' : '已刪除鮮日子帳號。');
     } catch {
       setMessage('無法刪除個人帳號，請再試一次。');
@@ -190,7 +192,7 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
     try {
       const response = await fetch('/api/auth/logout', { method: 'POST' });
       if (response.status !== 401) checked(response);
-      clearSession('logout');
+      clearSession();
       return true;
     } catch {
       setMessage('登出失敗，請再試一次。');
@@ -228,7 +230,7 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
     try {
       const response = await fetch('/api/households/legacy/claim', { method: 'POST' });
       if (response.status === 401) {
-        clearSession('expired');
+        clearSession();
         setMessage('登入已過期，請重新登入。');
         return;
       }

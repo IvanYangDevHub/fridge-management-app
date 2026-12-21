@@ -496,3 +496,49 @@ test('going offline during the final session check prevents the POST', async () 
   expect(title()).toHaveTextContent('授權需要網路連線');
   expect(api.post).not.toHaveBeenCalled();
 });
+
+test.each(['startup switch', 'startup expiry', 'session switch', 'session expiry'])('clears cached household on %s', async (when) => {
+  const { api } = setup();
+  const owner = { userId: alice.userId, householdId: home.id };
+  writeOfflineHint(alice.userId, home);
+  writeCachedList(owner, 'inventory', ['milk'], Date.now());
+  writeCachedList(owner, 'shopping', ['bread'], Date.now());
+  function changeSession() {
+    if (when.endsWith('expiry')) api.session.mockImplementation(() => status(401));
+    else {
+      api.user = bob;
+      api.context.userId = bob.userId;
+    }
+  }
+  if (when.startsWith('startup')) changeSession();
+  render(<AuthApp />);
+  if (when.startsWith('session')) {
+    await ready();
+    expect(readCachedList(owner, 'inventory')).not.toBeNull();
+    changeSession();
+    show();
+  }
+  await screen.findByText(when.endsWith('expiry') ? '登入以授權 AI 應用程式' : bob.email);
+  expect(readOfflineHint()).toBeNull();
+  expect(readCachedList(owner, 'inventory')).toBeNull();
+  expect(readCachedList(owner, 'shopping')).toBeNull();
+});
+
+test.each([alice, bob])('lost POST and failed session check then retry as $email', async (user) => {
+  const { api } = setup([home]);
+  render(<AuthApp />);
+  await ready();
+  api.post.mockImplementationOnce(() => {
+    api.session.mockRejectedValueOnce(new TypeError());
+    throw new TypeError();
+  });
+  click('允許授權');
+  await screen.findByText('授權需要網路連線');
+  api.user = user;
+  api.context.userId = user.userId;
+  click('重試');
+  await screen.findByText(user.email);
+  expect(await alert()).toHaveTextContent(user === alice ? '無法確認是否已送出' : changed);
+  if (user === bob) expect(screen.queryByText(/無法確認是否已送出/)).toBeNull();
+  expect(api.post).toHaveBeenCalledTimes(1);
+});

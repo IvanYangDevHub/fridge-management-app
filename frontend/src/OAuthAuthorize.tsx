@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import type { Session } from './AuthApp';
 import { appFetch, isNetworkError } from './network';
 import { cleanName, invalidContext, parameters, validReturn, type Context, type Household } from './oauth';
+import { clearOtherAccountData } from './offlineData';
 import { Consent } from './OAuthConsent';
 import { icons } from './ui';
 
@@ -106,6 +107,7 @@ export function OAuthAuthorize({ session, updateSession, signIn, signOut, messag
   const [selected, setSelected] = useState('');
   const [missing, setMissing] = useState(false);
   const [error, setError] = useState('');
+  const [uncertainUser, setUncertainUser] = useState<string | null>(null);
   const [lostName, setLostName] = useState('');
   const [live, setLive] = useState('');
   const context = page.kind === 'ready' ? page.context : null;
@@ -152,6 +154,13 @@ export function OAuthAuthorize({ session, updateSession, signIn, signOut, messag
     let deniedMembership = false;
     let failure = '';
 
+    async function recheckSession() {
+      const current = await currentSession(signal);
+      clearOtherAccountData(current.userId);
+      setUncertainUser((userId) => userId === current.userId ? userId : null);
+      return current;
+    }
+
     function discard() {
       changed = true;
       reset({ kind: 'loading' });
@@ -170,7 +179,7 @@ export function OAuthAuthorize({ session, updateSession, signIn, signOut, messag
         if (status === 401) return reset({ kind: 'login' });
         if (status !== 200) throw 'error';
       }
-      let before = initial && session ? session : await currentSession(signal);
+      let before = initial && session ? session : await recheckSession();
       const expected = context?.userId ?? session?.userId;
       if (expected && before.userId !== expected) discard();
 
@@ -183,6 +192,7 @@ export function OAuthAuthorize({ session, updateSession, signIn, signOut, messag
         signal.throwIfAborted();
         posting.current = false;
         if (result?.status === 200) {
+          setUncertainUser(null);
           handled.current = true;
           const target = result.data?.redirectTo;
           if (!validReturn(context!, target, approved)) return reset({ kind: 'redirect', code: 'invalid_redirect' });
@@ -192,11 +202,12 @@ export function OAuthAuthorize({ session, updateSession, signIn, signOut, messag
         if (result?.status === 401) throw 'login';
         if (result?.status === 409) discard();
         else if (result?.status === 403 && approved) deniedMembership = true;
-        else failure = !result ? unknownResult : homes.length ? '無法完成授權，請再試一次。' : '無法送出拒絕，請再試一次。';
+        else if (!result) setUncertainUser(context!.userId);
+        else failure = homes.length ? '無法完成授權，請再試一次。' : '無法送出拒絕，請再試一次。';
         if (result?.status === 403) setBusy('refresh');
-        before = await currentSession(signal);
+        before = await recheckSession();
         if (before.userId !== context!.userId) discard();
-        if (!changed && failure && result?.status !== 403) {
+        if (!changed && (failure || !result) && result?.status !== 403) {
           setError(failure);
           focus.current = homes.length ? 'oauth-' + action : 'oauth-deny-empty';
           return;
@@ -212,7 +223,7 @@ export function OAuthAuthorize({ session, updateSession, signIn, signOut, messag
         if (status !== 200 || !Array.isArray(data?.households) || typeof data.clientName !== 'string') throw 'error';
         const code = invalidContext(data, query);
         if (code) return reset(invalid(code));
-        const after = await currentSession(signal);
+        const after = await recheckSession();
         if (after.userId !== before.userId || data.userId !== before.userId) {
           if (changed) throw 'error';
           discard();
@@ -346,7 +357,8 @@ export function OAuthAuthorize({ session, updateSession, signIn, signOut, messag
       </>;
       case 'ready': return <Consent context={page.context} email={page.email} selected={selected} lostName={lostName}
         missing={missing} busy={busy} run={run} select={(id) => { setMissing(false); setSelected(id); }}
-        error={error || message} warning={error === unknownResult} />;
+        error={uncertainUser === page.context.userId ? [unknownResult, error].join(' ').trim() : error || message}
+        warning={uncertainUser === page.context.userId} />;
       case 'done': return <>
         <span className="oauth-state-icon">{icons.check}</span>
         <div className="oauth-state-text"><h1 id={title} tabIndex={-1}>{page.approved ? '已允許授權' : '已拒絕授權'}</h1>
