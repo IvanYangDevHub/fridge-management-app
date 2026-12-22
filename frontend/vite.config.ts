@@ -19,7 +19,8 @@ export default defineConfig({
         globPatterns: ['**/*.{html,js,css,webmanifest,png}'],
         navigateFallback: '/index.html',
         // API calls (sign-in, session, members, invitations, LINE binding, lists) are never answered from a cache.
-        navigateFallbackDenylist: [/^\/api\//, /^\/webhook\//, /^\/health$/, /^\/mcp(\/|\?|$)/],
+        navigateFallbackDenylist: [/^\/api\//, /^\/webhook\//, /^\/health$/, /^\/mcp(\/|\?|$)/,
+          /^\/\.well-known\//, /^\/oauth\/(register|token|revoke)(\/|\?|$)/],
         runtimeCaching: [],
         cleanupOutdatedCaches: true,
       },
@@ -28,6 +29,14 @@ export default defineConfig({
   test: { setupFiles: ['./vitest.setup.ts'], css: { include: [/styles\.css/] } },
   server: {
     port: 5173,
-    proxy: { '/api': 'http://localhost:3000', '/mcp': 'http://localhost:3000' },
+    proxy: {
+      '/api': 'http://localhost:3000',
+      '/mcp': 'http://localhost:3000',
+      '/.well-known/oauth-protected-resource': 'http://localhost:3000',
+      '/.well-known/oauth-authorization-server': 'http://localhost:3000',
+      '/oauth/register': 'http://localhost:3000',
+      '/oauth/token': 'http://localhost:3000',
+      '/oauth/revoke': 'http://localhost:3000',
+    },
   },
 });

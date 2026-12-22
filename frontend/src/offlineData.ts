@@ -67,6 +67,10 @@ export function clearOfflineData() {
   clearListCaches();
 }
 
+export function clearOtherAccountData(userId: string) {
+  if (readOfflineHint()?.userId !== userId) clearOfflineData();
+}
+
 const cacheKey = ({ userId, householdId }: CacheOwner) => `${CACHE_PREFIX}${userId}:${householdId}`;
 
 function readRecord(owner: CacheOwner): CacheRecord | null {

@@ -2,7 +2,7 @@
 	@compressed not path /mcp /mcp/*
 	encode @compressed zstd gzip
 
-	@backend path /api/* /webhook/line /health /mcp /mcp/*
+	@backend path /api/* /webhook/line /health /mcp /mcp/* /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource/* /.well-known/oauth-authorization-server /oauth/register /oauth/token /oauth/revoke
 	handle @backend {
 		@mcp path /mcp /mcp/*
 		reverse_proxy @mcp backend:8080 {
@@ -11,7 +11,15 @@
 		reverse_proxy backend:8080
 	}
 
+	@unknownDiscovery path /.well-known/*
+	handle @unknownDiscovery {
+		respond 404
+	}
+
 	handle {
+		header Content-Security-Policy "frame-ancestors 'none'"
+		header X-Frame-Options DENY
+		header Referrer-Policy no-referrer
 		@pwa path /sw.js /manifest.webmanifest
 		header @pwa Cache-Control "no-cache"
 		root * /srv

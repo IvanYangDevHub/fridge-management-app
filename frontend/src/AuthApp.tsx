@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createBrowserRouter, RouterProvider, useNavigate } from 'react-router';
+import { OAUTH_AUTHORIZE_PATH } from './oauth';
+import { OAuthAuthorize, OAuthNotice } from './OAuthAuthorize';
 import LegacyApp from './App';
 import HouseholdApp from './HouseholdApp';
 import { isNetworkError, UNAUTHORIZED_EVENT } from './network';
-import { clearOfflineData, readOfflineHint, type OfflineHint } from './offlineData';
+import { clearOfflineData, clearOtherAccountData, readOfflineHint, type OfflineHint } from './offlineData';
 import { UpdateContext, useServiceWorkerUpdate } from './UpdatePrompt';
 
 export type Session = { userId: string; email: string; canClaimLegacy: boolean };
 type Product = { mode: 'phase-one' } | { mode: 'phase-two'; googleClientId: string };
 type Signed = { mode: 'phase-one' } | { mode: 'phase-two'; googleClientId: string; session: Session | null };
 /** `offline`: the start requests could not reach the server, but the offline hint knows who was signed in (§3.3). */
-type Startup = { mode: 'loading' } | { mode: 'error' } | Signed | { mode: 'offline'; hint: OfflineHint; session: Session };
+type Startup = { mode: 'disconnected' } | { mode: 'loading' } | { mode: 'error' } | Signed | { mode: 'offline'; hint: OfflineHint; session: Session };
 
 /** With an offline hint, start requests still unanswered after this long open the app offline. */
 const startupTimeout = 10_000;
@@ -41,7 +43,7 @@ export default function AuthApp() {
  * clears it, together with every cached list.
  */
 async function readStartup(signal?: AbortSignal): Promise<Signed> {
-  const options = { signal };
+  const options: RequestInit = { signal, cache: 'no-store' };
   const product: Product = await checked(await fetch('/api/auth/config', options)).json();
   if (product.mode === 'phase-one') return product;
   const current = await fetch('/api/auth/session', options);
@@ -50,7 +52,7 @@ async function readStartup(signal?: AbortSignal): Promise<Signed> {
     return { ...product, session: null };
   }
   const session = await checked(current).json() as Session;
-  if (readOfflineHint()?.userId !== session.userId) clearOfflineData();
+  clearOtherAccountData(session.userId);
   return { ...product, session };
 }
 
@@ -69,6 +71,7 @@ function Startup() {
     void readStartup(controller.signal).then(setStartup, (error: unknown) => {
       if (controller.signal.aborted) return;
       if (hint && isNetworkError(error)) openOffline();
+      else if (location.pathname === OAUTH_AUTHORIZE_PATH && isNetworkError(error)) setStartup({ mode: 'disconnected' });
       else setStartup((current) => current.mode === 'offline' ? current : { mode: 'error' });
     }).finally(() => clearTimeout(timer));
     return () => {
@@ -88,6 +91,12 @@ function Startup() {
     }
   }, []);
 
+  if (location.pathname === OAUTH_AUTHORIZE_PATH) {
+    if (window.top !== window.self) return <OAuthNotice kind="framed" />;
+    if (startup.mode === 'phase-one') return <OAuthNotice kind="legacy" />;
+    if (startup.mode === 'disconnected') return <OAuthNotice kind="offline" retry={() => recheck('')} />;
+    if (startup.mode === 'offline') return <OAuthNotice kind="offline" retry={() => recheck(startup.session.userId)} />;
+  }
   if (startup.mode === 'phase-one') return <LegacyApp />;
   if (startup.mode === 'phase-two') return <GoogleSignIn clientId={startup.googleClientId} initialSession={startup.session} />;
   if (startup.mode === 'offline') return <GoogleSignIn clientId="" initialSession={startup.session} offline recheck={recheck} />;
@@ -130,7 +139,9 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ credential }),
       });
-      setSession(await checked(response).json() as Session);
+      const signedIn = await checked(response).json() as Session;
+      clearOtherAccountData(signedIn.userId);
+      setSession(signedIn);
     } catch {
       setMessage('Google 登入失敗，請再試一次。');
     } finally {
@@ -182,8 +193,10 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
       const response = await fetch('/api/auth/logout', { method: 'POST' });
       if (response.status !== 401) checked(response);
       clearSession();
+      return true;
     } catch {
       setMessage('登出失敗，請再試一次。');
+      return false;
     } finally {
       setBusy(false);
     }
@@ -237,6 +250,9 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
     }
   }
 
+  if (location.pathname === OAUTH_AUTHORIZE_PATH) return <OAuthAuthorize session={session} updateSession={setSession}
+    message={message} signOut={signOut} signIn={<div inert={busy}><GoogleButton clientId={clientId} onCredential={signIn} /></div>} />;
+
   const status = <p className="notice" role="status">{message}</p>;
   if (session === null) {
     return <main className="app-shell">
@@ -289,11 +305,12 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
 
 function GoogleButton({ clientId, onCredential }: { clientId: string; onCredential: (credential: string) => Promise<void> }) {
   const container = useRef<HTMLDivElement>(null);
+  const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     function renderButton() {
-      const identity = window.google?.accounts.id;
+      const identity = window.google?.accounts?.id;
       if (!identity) {
         setFailed(true);
         return;
@@ -303,13 +320,17 @@ function GoogleButton({ clientId, onCredential }: { clientId: string; onCredenti
       identity.initialize({ client_id: clientId, callback: ({ credential }) => { void onCredential(credential); } });
       identity.renderButton(element, { theme: 'outline', size: 'large', locale: 'zh_TW' });
     }
-    if (window.google) {
+    if (window.google?.accounts?.id) {
       renderButton();
       return;
     }
 
+    const src = 'https://accounts.google.com/gsi/client';
+    if (attempt > 0) {
+      document.querySelectorAll(`script[src="${src}"]`).forEach(script => script.remove());
+    }
     const script = document.createElement('script');
-    script.src = 'https://accounts.google.com/gsi/client';
+    script.src = src;
     script.async = true;
     script.onload = renderButton;
     script.onerror = () => setFailed(true);
@@ -319,7 +340,10 @@ function GoogleButton({ clientId, onCredential }: { clientId: string; onCredenti
       script.onerror = null;
       script.remove();
     };
-  }, [clientId, onCredential]);
+  }, [clientId, onCredential, attempt]);
 
-  return <><div ref={container} />{failed && <p role="alert">無法載入 Google 登入，請重新整理後再試。</p>}</>;
+  return <><div ref={container} />{failed && <>
+    <p role="alert">無法載入 Google 登入，請再試一次。</p>
+    <button className="secondary" onClick={() => { setFailed(false); setAttempt(attempt + 1); }}>重試</button>
+  </>}</>;
 }

@@ -73,6 +73,30 @@ test('loads the Google button only when needed and reports a rejected credential
   expect(await screen.findByText('Google 登入失敗，請再試一次。')).toBeInTheDocument();
 });
 
+test('retry reloads Google sign-in when the Google global lacks the identity API', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(json(phaseTwo)).mockResolvedValueOnce(response(401)));
+  vi.stubGlobal('google', { accounts: {} });
+  render(<AuthApp />);
+  await screen.findByRole('heading', { name: '登入' });
+  const selector = 'script[src="https://accounts.google.com/gsi/client"]';
+  const first = document.querySelector(selector);
+  expect(first).toBeInTheDocument();
+  await act(async () => first!.dispatchEvent(new Event('load')));
+  expect(await screen.findByRole('alert')).toHaveTextContent('無法載入 Google 登入，請再試一次。');
+
+  const stale = first!.cloneNode();
+  document.body.append(stale);
+  await userEvent.click(screen.getByRole('button', { name: '重試' }));
+  expect(first).not.toBeInTheDocument();
+  expect(stale).not.toBeInTheDocument();
+  const scripts = document.querySelectorAll(selector);
+  expect(scripts).toHaveLength(1);
+  installGoogle();
+  await act(async () => scripts[0].dispatchEvent(new Event('load')));
+  expect(screen.getByRole('button', { name: '使用 Google 登入' })).toBeInTheDocument();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
 test.each(['error', 'load'])('reports a failed Google script on %s', async (eventName) => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(json(phaseTwo)).mockResolvedValueOnce(response(401)));
   render(<AuthApp />);
@@ -83,7 +107,9 @@ test.each(['error', 'load'])('reports a failed Google script on %s', async (even
     return element!;
   });
   await act(async () => script.dispatchEvent(new Event(eventName)));
-  expect(await screen.findByRole('alert')).toHaveTextContent('無法載入 Google 登入，請重新整理後再試。');
+  expect(await screen.findByRole('alert')).toHaveTextContent('無法載入 Google 登入，請再試一次。');
+  await userEvent.click(screen.getByRole('button', { name: '重試' }));
+  expect(script.isConnected).toBe(false);
 });
 
 test.each([

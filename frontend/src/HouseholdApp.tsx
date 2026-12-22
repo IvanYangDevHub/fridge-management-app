@@ -4,6 +4,7 @@ import HouseholdInvitations from './HouseholdInvitations';
 import HouseholdMembership from './HouseholdMembership';
 import HouseholdLineBinding from './HouseholdLineBinding';
 import HouseholdMcpTokens from './HouseholdMcpTokens';
+import HouseholdOAuthGrants from './HouseholdOAuthGrants';
 import { appFetch, isNetworkError } from './network';
 import { OfflineRetry } from './offline';
 import { clearListCaches, clearOfflineData, readOfflineHint, writeOfflineHint } from './offlineData';
@@ -190,6 +191,10 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
       </Section>}
       <Section title="LINE 到期提醒" className="card">
         <HouseholdLineBinding key={'line-' + selected.id} householdId={selected.id} householdName={selected.name} />
+      </Section>
+      <Section title="已授權的 AI 應用程式" className="card">
+        <HouseholdOAuthGrants userId={userId} key={`oauth-${selected.id}-${mcpReload}`} householdId={selected.id} householdName={selected.name}
+          onForbidden={reloadHouseholds} />
       </Section>
       <Section title="AI Agent 連線（MCP Token）" className="card">
         <HouseholdMcpTokens key={`mcp-${selected.id}-${mcpReload}`} householdId={selected.id} householdName={selected.name}
