@@ -15,7 +15,7 @@ public class McpTokenApiTests
         await using var harness = await McpTestHarness.Create();
         using var browser = await harness.Browser("owner");
 
-        Assert.Equal(7, await harness.Scalar<int>("SELECT max(version) FROM schema_migrations"));
+        Assert.Equal(8, await harness.Scalar<int>("SELECT max(version) FROM schema_migrations"));
         var columns = await harness.Scalar<string>("""
             SELECT string_agg(column_name || ':' || is_nullable, ',' ORDER BY column_name)
             FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'mcp_api_tokens';

@@ -153,7 +153,7 @@ internal static class McpTokenEndpoints
                     ? Results.NoContent() : Results.NotFound()));
     }
 
-    private static Task<IResult> AsMember(Guid householdId, HttpContext context, NpgsqlDataSource source,
+    internal static Task<IResult> AsMember(Guid householdId, HttpContext context, NpgsqlDataSource source,
         Func<NpgsqlTransaction, HouseholdActor, CancellationToken, Task<IResult>> action)
     {
         var actor = new HouseholdActor(householdId, AppSessions.UserId(context.User));
