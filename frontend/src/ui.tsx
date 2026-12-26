@@ -58,7 +58,9 @@ export function Sheet({ title, subtitle, className, onClose, children, titleRef,
   useLayoutEffect(() => {
     const element = dialog.current!;
     const previousOverflow = document.body.style.overflow;
-    const reopen = () => { element.showModal(); latestClose.current(); };
+    // `close` is queued as a task, so it can arrive after the dialog is open again: StrictMode's remount runs this
+    // cleanup's close() and then showModal() before the event lands. Only a dialog still closed was closed by the browser.
+    const reopen = () => { if (element.open) return; element.showModal(); latestClose.current(); };
     document.body.style.overflow = 'hidden';
     if (typeof element.showModal === 'function') {
       element.showModal();
