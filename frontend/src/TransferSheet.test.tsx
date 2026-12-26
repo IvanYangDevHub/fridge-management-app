@@ -1796,7 +1796,7 @@ test('DR-02: a success while an older batch is unresolved schedules the 5/15/30 
   await act(async () => { release(); });
 });
 
-test('DR-03: two batches waiting at once each keep their own count; one ending leaves the other\'s', async () => {
+test('DR-03: two batches waiting at once each keep their own count; the inventory merge ending clears them', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const tea: FoodItem = { id: 'tea', name: '綠茶', quantity: 1, unit: '瓶', location: 'fridge', category: 'other', expiresAt: null, createdAt: '', status: 'active', version: 1 };
   const { server, fetcher } = serve([bought('milk', '鮮奶'), bought('eggs', '土雞蛋'), bought('tofu', '豆腐'), { id: 'todo', name: '蔥', completed: false, version: 1 }], [tea]);
@@ -1840,14 +1840,58 @@ test('DR-03: two batches waiting at once each keep their own count; one ending l
   fireEvent.click(screen.getAllByRole('button', { name: '查看庫存' })[0]);
   // Both batches count: the second does not replace the first.
   expect(await screen.findByText('剛轉入的 3 件還在同步')).toBeInTheDocument();
-  // The inventory save ends: the first batch is done, the second still waits for the shopping save.
+  // The inventory save ends: both batches' food is in the inventory now, so neither is still syncing there, even though
+  // the second batch's shopping save still hangs (§3.10 point 6).
   await act(async () => { releaseInventory(); });
   await settle();
   // (The "用掉" panel's own late close steps back a page, as in the test above.)
   fireEvent.click(screen.getByRole('link', { name: '庫存' }));
-  expect(await screen.findByText('剛轉入的 2 件還在同步')).toBeInTheDocument();
+  await screen.findByText('土雞蛋');
+  expect(document.getElementById('inv-syncing')).not.toBeInTheDocument();
   await act(async () => { releaseShopping(); });
-  await waitFor(() => expect(document.getElementById('inv-syncing')).not.toBeInTheDocument());
+  await settle();
+  expect(document.getElementById('inv-syncing')).not.toBeInTheDocument();
+});
+
+test('P2: the inventory stops saying it is syncing once its own merge settles, while the shopping save still hangs', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const tea: FoodItem = { id: 'tea', name: '綠茶', quantity: 1, unit: '瓶', location: 'fridge', category: 'other', expiresAt: null, createdAt: '', status: 'active', version: 1 };
+  const { server, fetcher } = serve([bought('milk', '鮮奶'), { id: 'todo', name: '蔥', completed: false, version: 1 }], [tea]);
+  let releaseInventory!: () => void;
+  const realFetch = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation(async (path: string, options: RequestInit = {}) => {
+    if (path.includes('/inventory/item') && options.method === 'PUT') {
+      await new Promise<void>((resolve) => { releaseInventory = resolve; });
+      const consumed = { ...tea, status: 'consumed', version: 2 } as FoodItem;
+      server.inventory = server.inventory.map((item) => item.id === tea.id ? consumed : item);
+      return json(consumed);
+    }
+    // The shopping save never ends.
+    if (path.includes('/shopping/item') && options.method === 'PUT') await new Promise<void>(() => undefined);
+    return realFetch(path, options);
+  });
+  open('/inventory');
+  fireEvent.click(await screen.findByRole('button', { name: '用掉 綠茶' }));
+  fireEvent.click(screen.getByRole('button', { name: '全部用完' }));
+  await settle();
+  fireEvent.click(screen.getByRole('link', { name: '採買' }));
+  await openTransfer();
+  fireEvent.click(screen.getByRole('checkbox', { name: '蔥' }));
+  await settle();
+  fireEvent.click(submitButton());
+  await waitFor(() => expect(document.getElementById('transfer-done')).toHaveFocus());
+  // Both saves outlast the deadline: both changes are deferred.
+  await act(async () => { await vi.advanceTimersByTimeAsync(8000); });
+  fireEvent.keyDown(document, { key: 'Escape' });
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  fireEvent.click(screen.getAllByRole('button', { name: '查看庫存' })[0]);
+  expect(await screen.findByText('剛轉入的 1 件還在同步')).toBeInTheDocument();
+  // Only the inventory save ends: its deferred merge settles and shows the food.
+  await act(async () => { releaseInventory(); });
+  await settle();
+  fireEvent.click(screen.getByRole('link', { name: '庫存' }));
+  expect(await screen.findByText('鮮奶')).toBeInTheDocument();
+  expect(document.getElementById('inv-syncing')).not.toBeInTheDocument();
 });
 
 test('DR-03: switching households clears every batch still syncing', async () => {

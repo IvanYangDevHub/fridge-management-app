@@ -458,9 +458,12 @@ export function TransferSheet({ request, host }: { request: TransferRequest; hos
     if (waits.length) {
       if (!s.closed) patch({ late: true });
       const batch = crypto.randomUUID();
-      if (typeof inventory === 'object') host.startSyncing({ householdId, batch, count: s.count });
+      // The inventory says it is still syncing only until its own merge settles, whatever the shopping save does (§3.10).
+      if (typeof inventory === 'object') {
+        host.startSyncing({ householdId, batch, count: s.count });
+        void inventory.settled.then(() => host.endSyncing(batch));
+      }
       const settled = await Promise.all(waits);
-      host.endSyncing(batch);
       if (settled.includes(false)) return;
     }
     s.settled = true;
