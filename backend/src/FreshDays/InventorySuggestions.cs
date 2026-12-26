@@ -75,8 +75,14 @@ internal static class InventorySuggestions
             ? new InventorySuggestion(name, preset.Location, preset.Category, preset.Days, Date(baseDate, preset.Days), "preset")
             : new InventorySuggestion(name, "fridge", "other", null, null, "none");
 
+    /// <summary>
+    /// The base date plus the shelf life, or null when there is no shelf life or the sum is past
+    /// <see cref="DateOnly.MaxValue"/> (a base date near 9999-12-31); the shelf life itself is still suggested.
+    /// </summary>
     private static string? Date(DateOnly baseDate, int? days) =>
-        days is { } value ? baseDate.AddDays(value).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : null;
+        days is { } value && value <= DateOnly.MaxValue.DayNumber - baseDate.DayNumber
+            ? baseDate.AddDays(value).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+            : null;
 
     /// <summary>
     /// Finds, for each input position, the household's latest item (consumed ones included) with the same trimmed,
@@ -119,11 +125,14 @@ internal static class InventorySuggestions
 
     /// <summary>
     /// Days from the Taipei date an item was added to its expiry date, or null when either date is missing or invalid
-    /// or the span falls outside 1 to <see cref="MaxHistoryShelfLifeDays"/> days.
+    /// or the span falls outside 1 to <see cref="MaxHistoryShelfLifeDays"/> days. The creation time must start with an
+    /// explicit yyyy-MM-dd date: a time-only text would otherwise be dated today and give a shelf life that changes daily.
     /// </summary>
     internal static int? ShelfLife(string? expiresAt, string? createdAt)
     {
         if (!DateOnly.TryParseExact(expiresAt, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var expiry) ||
+            createdAt is not { Length: >= 10 } ||
+            !DateOnly.TryParseExact(createdAt.AsSpan(0, 10), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _) ||
             !DateTimeOffset.TryParse(createdAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var created))
             return null;
 

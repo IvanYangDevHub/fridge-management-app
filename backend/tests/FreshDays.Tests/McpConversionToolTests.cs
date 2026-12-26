@@ -63,6 +63,32 @@ public class McpConversionToolTests
         Assert.Contains("names", await harness.Fail(personal, "suggest_inventory_defaults", new { names = Enumerable.Repeat("米", 51) }));
         Assert.Contains("names", await harness.Fail(oauth, "suggest_inventory_defaults", new { names = new[] { "米", " " } }));
         Assert.Contains("baseDate", await harness.Fail(oauth, "suggest_inventory_defaults", new { names = new[] { "米" }, baseDate = "12/26" }));
+
+        var last = await harness.Call(personal, "suggest_inventory_defaults", new { names = new[] { "牛奶", "自製果醬" }, baseDate = "9999-12-31" });
+        AssertSuggestion(last.GetProperty("suggestions")[0], "牛奶", "fridge", "dairy", 7, null, "preset");
+        AssertSuggestion(last.GetProperty("suggestions")[1], "自製果醬", "fridge", "seasoning", 30, null, "history");
+    }
+
+    [Fact]
+    public async Task ConvertingOnTheLastRepresentableDayStoresNoExpiryInsteadOfFailing()
+    {
+        await using var harness = await McpTestHarness.Create();
+        using var browser = await harness.Browser("owner");
+        var household = await McpTestHarness.CreateHousehold(browser, "Home");
+        using var agent = await harness.Agent(browser, household);
+        var milk = await AddShopping(browser, household, "牛奶");
+        var dated = await AddShopping(browser, household, "鮮奶");
+        harness.Clock.Now = new DateTimeOffset(9999, 12, 30, 20, 0, 0, TimeSpan.Zero); // 9999-12-31 04:00 Taipei
+
+        var result = await harness.Call(agent, "convert_shopping_to_inventory", new
+        {
+            items = new object[] { new { shoppingItemId = milk.Id }, new { shoppingItemId = dated.Id, expiresAt = "9999-12-31" } },
+        });
+
+        var created = result.GetProperty("createdInventoryItems").EnumerateArray().ToArray();
+        AssertItem(created[0], "牛奶", "fridge", "dairy", null, 1, "份");
+        AssertItem(created[1], "鮮奶", "fridge", "dairy", "9999-12-31", 1, "份");
+        Assert.Equal([milk.Id, dated.Id], result.GetProperty("deletedShoppingItemIds").EnumerateArray().Select(id => id.GetString()));
     }
 
     [Fact]
@@ -188,6 +214,8 @@ public class McpConversionToolTests
         {
             items = new[] { new { shoppingItemId = rice.Id, name = "米\u0000" } },
         }));
+        foreach (var items in new[] { "[null]", $$"""[{"shoppingItemId": "{{rice.Id}}"}, null]""" })
+            Assert.Contains("null", await harness.Fail(agent, tool, new { items = JsonDocument.Parse(items).RootElement }));
         foreach (var expiresAt in new object[] { "2027-02-30", "", 20270101, true })
             Assert.Contains("expiresAt", await harness.Fail(agent, tool, new
             {

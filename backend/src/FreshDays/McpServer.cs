@@ -176,9 +176,13 @@ internal sealed class FreshDaysMcpTools(IHttpContextAccessor http, NpgsqlDataSou
     public Task<JsonNode> ConvertShoppingToInventory(
         [Description("要轉入庫存的採買項目，1 到 50 項，shoppingItemId 不可重複。")] McpConversionItem[] items,
         CancellationToken cancellationToken = default) =>
-        Run(async (transaction, household, ct) => await ShoppingConversion.Convert(transaction, household,
-            items?.Select(item => item.ToConversion()).ToArray() ?? [], clock.GetUtcNow(), suggestMissing: true, ct),
-            cancellationToken);
+        Run(async (transaction, household, ct) =>
+        {
+            if (items?.Any(item => item is null) == true)
+                throw new HouseholdDataException("items 的每一項都必須是含 shoppingItemId 的物件，不可為 null。");
+            return await ShoppingConversion.Convert(transaction, household,
+                items?.Select(item => item.ToConversion()).ToArray() ?? [], clock.GetUtcNow(), suggestMissing: true, ct);
+        }, cancellationToken);
 
     private async Task<JsonNode> Run(Func<NpgsqlTransaction, Guid, CancellationToken, Task<JsonNode>> work,
         CancellationToken cancellationToken)

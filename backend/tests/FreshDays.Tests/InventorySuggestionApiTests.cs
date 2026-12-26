@@ -94,9 +94,11 @@ public class InventorySuggestionApiTests
         await Seed(harness, household, "10", "Number expiry", $$"""{{{created}}}""", "20261208");
         // 2026-12-02 00:30 in Taipei: the shelf life counts from the Taipei date.
         await Seed(harness, household, "11", "Late night", """{"createdAt": "2026-12-01T16:30:00.000Z"}""", "\"2026-12-03\"");
+        // A time without a date must not be dated today.
+        await Seed(harness, household, "12", "Time only", """{"createdAt": "12:00"}""", "\"2028-06-01\"");
 
         var suggestions = await Suggest(browser, household, ["One day", "Two years", "Same day", "Before", "Too long",
-            "Undated", "Bad created", "No expiry", "Bad expiry", "Number expiry", "Late night"], "2026-12-26");
+            "Undated", "Bad created", "No expiry", "Bad expiry", "Number expiry", "Late night", "Time only"], "2026-12-26");
 
         AssertSuggestion(suggestions[0], "One day", "fridge", "other", 1, "2026-12-27", "history");
         AssertSuggestion(suggestions[1], "Two years", "pantry", "other", 730, "2028-12-25", "history");
@@ -105,6 +107,24 @@ public class InventorySuggestionApiTests
         foreach (var suggestion in suggestions[4..10])
             AssertSuggestion(suggestion, suggestion.GetProperty("name").GetString()!, "fridge", "other", null, null, "history");
         AssertSuggestion(suggestions[10], "Late night", "fridge", "other", 1, "2026-12-27", "history");
+        AssertSuggestion(suggestions[11], "Time only", "fridge", "other", null, null, "history");
+    }
+
+    [Fact]
+    public async Task ExpiryDatesPastTheLastRepresentableDayAreLeftOutButShelfLivesAreKept()
+    {
+        await using var harness = await McpTestHarness.Create();
+        using var browser = await harness.Browser("owner");
+        var household = await McpTestHarness.CreateHousehold(browser, "Home");
+        await Seed(harness, household, "jam", "自製果醬", """{"createdAt": "2026-11-01T00:00:00.000Z"}""", "\"2026-12-01\"");
+
+        var last = await Suggest(browser, household, ["牛奶", "自製果醬", "電池"], "9999-12-31");
+        AssertSuggestion(last[0], "牛奶", "fridge", "dairy", 7, null, "preset");
+        AssertSuggestion(last[1], "自製果醬", "fridge", "other", 30, null, "history");
+        AssertSuggestion(last[2], "電池", "fridge", "other", null, null, "none");
+        var edge = await Suggest(browser, household, ["牛奶", "自製果醬"], "9999-12-24");
+        AssertSuggestion(edge[0], "牛奶", "fridge", "dairy", 7, "9999-12-31", "preset");
+        AssertSuggestion(edge[1], "自製果醬", "fridge", "other", 30, null, "history");
     }
 
     [Fact]

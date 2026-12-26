@@ -21,6 +21,17 @@ public class InventorySuggestionTests
     // Dates without a time or offset are read as UTC, like the frontend's ISO strings.
     [InlineData("2026-12-01", "2026-12-08", 7)]
     [InlineData("2026-12-01T10:00:00+08:00", "2026-12-08", 7)]
+    [InlineData("2026-12-01 10:00:00", "2026-12-08", 7)]
+    // Without an explicit leading yyyy-MM-dd date the creation day is unknown, so no shelf life is derived (a time
+    // alone would otherwise be dated with the real system date).
+    [InlineData("12:00", "2028-06-01", null)]
+    [InlineData("T12:00:00Z", "2028-06-01", null)]
+    [InlineData("12:00:00.000Z", "2028-06-01", null)]
+    [InlineData("12/01/2026 00:00", "2026-12-08", null)]
+    [InlineData("Dec 1, 2026", "2026-12-08", null)]
+    [InlineData("2026-12-1T00:00:00Z", "2026-12-08", null)]
+    [InlineData("2026-13-01T00:00:00Z", "2026-12-08", null)]
+    [InlineData("", "2026-12-08", null)]
     public void HistoryShelfLifeIsTrustedOnlyFromOneTo730Days(string? createdAt, string? expiresAt, int? days)
     {
         Assert.Equal(730, InventorySuggestions.MaxHistoryShelfLifeDays);
