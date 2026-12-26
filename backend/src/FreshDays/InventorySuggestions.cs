@@ -193,7 +193,7 @@ internal sealed record InventoryPreset(string Keyword, string Location, string C
 internal static class InventoryPresets
 {
     private const string Fridge = "fridge", Freezer = "freezer", Pantry = "pantry", Frozen = "冷凍", Egg = "蛋";
-    private const int FrozenDays = 90, FreshNoodleDays = 3;
+    private const int FrozenDays = 90, FreshNoodleDays = 3, PreparedDays = 2;
 
     /// <summary>
     /// The generic rule for a name saying only 冷凍 (frozen). It describes storage rather than a food, so it is used
@@ -201,14 +201,38 @@ internal static class InventoryPresets
     /// </summary>
     private static readonly InventoryPreset FrozenFood = new(Frozen, Freezer, "other", FrozenDays);
 
-    /// <summary>Shelf-stable noodle keywords that a fresh or chilled label (see <see cref="FreshLabels"/>) overrides.</summary>
-    private static readonly string[] DryNoodles = ["麵條", "麵線", "乾麵", "泡麵", "義大利麵", "pasta"];
+    /// <summary>
+    /// Shelf-stable noodle keywords that a fresh or chilled label (see <see cref="FreshLabels"/>) overrides. Rice
+    /// noodles (米粉) and glass noodles (冬粉) are sold chilled as well as dried, so they are included. 乾麵 is not a
+    /// dry-goods keyword at all: in Taiwan it usually names a cooked dish such as 麻醬乾麵, so it falls to the generic
+    /// 麵 rule's short fridge default.
+    /// </summary>
+    private static readonly string[] DryNoodles = ["麵條", "麵線", "泡麵", "義大利麵", "pasta", "米粉", "冬粉", "rice noodle"];
 
     /// <summary>
-    /// Labels marking noodles as fresh or chilled, so 生麵條 or 冷藏麵條 keep only <see cref="FreshNoodleDays"/> days
+    /// Shelf-stable starches that become a cooked dish (see <see cref="Prepared"/>) when the name says it is cooked or
+    /// names another perishable food before them, as in 炒米粉, 蚵仔麵線, 牛肉米粉 or chicken rice. Instant noodles are
+    /// left out: their packs are named after a flavour (牛肉泡麵) and stay dry goods.
+    /// </summary>
+    private static readonly string[] PreparedStarches =
+        ["麵條", "麵線", "義大利麵", "pasta", "米粉", "冬粉", "rice noodle", "白米", "糙米", "米", "rice"];
+
+    /// <summary>
+    /// Labels marking noodles as fresh or chilled, so 生麵條 or 冷藏米粉 keep only <see cref="FreshNoodleDays"/> days
     /// in the fridge instead of the dry noodles' months in the pantry.
     /// </summary>
-    private static readonly string[] FreshLabels = ["生鮮", "新鮮", "冷藏", "鮮麵", "生麵", "濕麵", "fresh"];
+    private static readonly string[] FreshLabels = ["生鮮", "新鮮", "冷藏", "鮮麵", "生麵", "濕麵", "fresh", "chilled"];
+
+    /// <summary>Labels marking a starch as cooked, so 炒米粉 or cooked pasta is a dish, not dry goods.</summary>
+    private static readonly string[] CookedLabels =
+        ["炒", "煮", "熟", "拌", "滷", "湯", "羹", "燴", "焗", "cooked", "fried", "boiled", "steamed", "leftover"];
+
+    /// <summary>
+    /// Words that negate a following 冷凍, as in 雞胸肉（非冷凍）, 鮮奶（不可冷凍） or 請勿冷凍; such a 冷凍 is not a
+    /// freezer instruction. 請勿 and 避免 end with 勿 and 免 and need no entry of their own.
+    /// </summary>
+    internal static readonly string[] FrozenNegations =
+        ["非", "不", "勿", "免", "未", "別", "不可", "不能", "不宜", "不需", "不須", "不要", "不用", "不必", "無需", "無須", "毋需", "毋須", "禁止"];
 
     public static readonly IReadOnlyList<InventoryPreset> All =
     [
@@ -235,7 +259,8 @@ internal static class InventoryPresets
             "萵苣", "生菜", "莧菜", "茼蒿", "芥藍", "青菜", "韭菜", "豆芽", "九層塔", "蒜苗", "青蒜"),
         .. Rules(Fridge, "vegetable", 7, "高麗菜", "大白菜", "花椰菜", "青花菜", "蔥", "青椒", "甜椒", "番茄", "蕃茄"),
         // Roots, gourds and other vegetables.
-        .. Rules(Fridge, "vegetable", 5, "小黃瓜", "黃瓜", "絲瓜", "茄子", "玉米", "菇", "四季豆", "秋葵", "eggplant"),
+        .. Rules(Fridge, "vegetable", 5, "小黃瓜", "黃瓜", "絲瓜", "茄子", "玉米", "菇", "四季豆", "秋葵", "eggplant",
+            "pea"),
         .. Rules(Fridge, "vegetable", 14, "紅蘿蔔", "胡蘿蔔", "白蘿蔔", "蘿蔔", "苦瓜", "冬瓜", "山藥", "牛蒡", "薑"),
         .. Rules(Pantry, "vegetable", 21, "地瓜", "芋頭"),
         .. Rules(Pantry, "vegetable", 30, "馬鈴薯", "洋蔥", "南瓜", "蒜", "紅蔥頭"),
@@ -244,11 +269,17 @@ internal static class InventoryPresets
         .. Rules(Fridge, "fruit", 5, "葡萄", "西瓜", "鳳梨", "木瓜", "芒果", "荔枝", "龍眼", "桃子", "水蜜桃"),
         .. Rules(Fridge, "fruit", 7, "芭樂", "蓮霧", "水梨", "梨", "水果"),
         .. Rules(Fridge, "fruit", 14, "蘋果", "橘子", "柳丁", "柳橙", "橙", "奇異果", "檸檬", "apple"),
-        .. Rules(Pantry, "fruit", 5, "香蕉", "酪梨", "banana"),
+        .. Rules(Pantry, "fruit", 5, "香蕉", "酪梨", "牛油果", "banana"),
+        .. Rules(Fridge, "fruit", 5, "油桃"),
         // Fresh meat.
         .. Rules(Fridge, "protein", 2, "豬肉", "牛肉", "雞肉", "羊肉", "鴨肉", "雞腿", "雞胸", "雞翅", "絞肉", "排骨",
             "五花", "里肌", "梅花", "牛排", "chicken", "pork", "beef"),
         .. Rules(Fridge, "protein", 2, "油雞"),
+        // Any other chicken, duck or meat name, such as 鹽酥雞, 麻油雞, 薑母鴨 or 糖醋肉, may be a cooked dish and must not
+        // fall to the salt, oil or sugar it is seasoned with.
+        .. Rules(Fridge, "protein", 2, "雞", "鴨", "肉"),
+        .. Rules(Pantry, "seasoning", 365, "肉桂", "雞粉"),
+        .. Rules(Pantry, "other", 365, "雞精"),
         .. Rules(Fridge, "protein", 7, "培根", "火腿", "香腸", "熱狗", "bacon"),
         // Seafood.
         .. Rules(Fridge, "protein", 1, "蛤蜊", "蚵仔", "牡蠣", "蝦", "花枝", "透抽", "魷魚", "小卷", "螃蟹", "蟹"),
@@ -262,7 +293,13 @@ internal static class InventoryPresets
         .. Rules(Fridge, "other", 3, "蛋糕", "蛋塔"),
         .. Rules(Fridge, "dairy", 5, "布丁"),
         .. Rules(Pantry, "other", 7, "蛋黃酥", "鳳梨酥", "太陽餅"),
-        .. Rules(Pantry, "other", 60, "蛋捲", "蛋卷", "魚鬆"),
+        .. Rules(Pantry, "other", 60, "蛋捲", "蛋卷", "魚鬆", "肉鬆"),
+        // Other cakes, pancakes, jellies, purées and sweet bean fillings are perishable, like 黑糖糕, 胡椒餅, 茶凍 or
+        // 馬鈴薯泥, rather than the sugar, pepper, tea or potato they are made of.
+        .. Rules(Fridge, "other", 3, "糕", "粿", "蘿蔔糕", "cake", "茶凍", "咖啡凍", "果凍", "仙草", "愛玉", "豆花", "泥",
+            "豆沙", "蜜紅豆", "肉桂捲", "肉桂卷"),
+        .. Rules(Fridge, "staple", 2, "餅"),
+        .. Rules(Fridge, "other", 2, "湯", "soup"),
         .. Rules(Pantry, "other", 180, "餅乾", "蝦餅"),
         .. Rules(Pantry, "other", 365, "罐頭"),
         // Fresh rice and noodle foods.
@@ -275,9 +312,17 @@ internal static class InventoryPresets
         .. Rules(Fridge, "staple", 2, "麵"),
         .. Rules(Fridge, "other", 3, "米漿"),
         .. Rules(Fridge, "other", 5, "米血"),
+        .. Rules(Fridge, "other", 3, "米腸"),
+        // Cooked rice keeps a few days in the fridge, never the dry rice's months in the pantry.
+        .. Rules(Fridge, "staple", 3, "飯", "粽", "fried rice", "cooked rice", "steamed rice", "risotto"),
+        .. Rules(Fridge, "staple", 2, "粥", "congee", "porridge"),
+        .. Rules(Fridge, "staple", 1, "飯糰", "壽司", "便當", "rice ball", "onigiri", "sushi"),
+        .. Rules(Fridge, "staple", 2, "noodle"),
         // Rice, noodles and dry goods.
-        .. Rules(Pantry, "staple", 180, "白米", "糙米", "米", "麵條", "麵線", "乾麵", "泡麵", "麵粉", "燕麥", "麵包粉", "蛋糕粉", "鬆餅粉", "rice"),
-        .. Rules(Pantry, "staple", 365, "義大利麵", "冬粉", "米粉", "乾香菇", "紅豆", "綠豆", "pasta"),
+        .. Rules(Pantry, "staple", 180, "白米", "糙米", "米", "壽司米", "sushi rice", "麵條", "麵線", "泡麵", "麵粉",
+            "燕麥", "麵包粉", "蛋糕粉", "鬆餅粉", "rice", "instant noodle"),
+        .. Rules(Pantry, "staple", 365, "義大利麵", "冬粉", "米粉", "rice noodle", "乾香菇", "紅豆", "綠豆",
+            "pasta", "玉米粉", "太白粉", "地瓜粉", "樹薯粉", "糯米粉", "在來米粉"),
         // Sauces, oils and seasoning.
         .. Rules(Pantry, "seasoning", 365, "醬油", "沙拉油", "橄欖油", "麻油", "香油", "苦茶油", "油", "醋", "胡椒",
             "沙茶醬", "豆瓣醬", "米酒", "醬", "魚露", "薑黃"),
@@ -285,7 +330,7 @@ internal static class InventoryPresets
         .. Rules(Pantry, "seasoning", 730, "鹽", "糖", "salt", "sugar"),
         .. Rules(Fridge, "seasoning", 7, "蒜泥"),
         .. Rules(Fridge, "seasoning", 30, "醬汁"),
-        .. Rules(Fridge, "seasoning", 180, "味噌", "番茄醬", "美乃滋", "ketchup"),
+        .. Rules(Fridge, "seasoning", 180, "味噌", "番茄醬", "美乃滋", "沙拉醬", "ketchup"),
         // Drinks, tea and coffee.
         .. Rules(Fridge, "other", 7, "果汁", "汁", "奶茶", "juice"),
         .. Rules(Pantry, "other", 180, "飲料", "汽水", "可樂", "啤酒", "咖啡", "茶", "coffee"),
@@ -297,28 +342,63 @@ internal static class InventoryPresets
     /// itself last (高麗菜水餃 is a dumpling, 柳橙汁 a juice), so the keyword ending last wins, then the longest one
     /// (油菜 is a vegetable, not 油), then table order. Dietary labels such as 無糖 never match (see
     /// <see cref="DietaryLabels"/>). English keywords match whole words only (see <see cref="LastMatch"/>).
-    /// Dry noodles labelled fresh or chilled (see <see cref="FreshLabels"/>) are kept in the fridge for
-    /// <see cref="FreshNoodleDays"/> days. A name saying 冷凍 (frozen) keeps its food's category and is stored in the
-    /// freezer for at least <see cref="FrozenDays"/> days wherever 冷凍 appears, as in 冰淇淋（冷凍）; only a name
-    /// matching no food rule gets the generic <see cref="FrozenFood"/> rule.
+    /// A shelf-stable starch that is cooked (see <see cref="Prepared"/>) keeps only <see cref="PreparedDays"/> days in
+    /// the fridge, and dry noodles labelled fresh, chilled (see <see cref="FreshLabels"/>) or frozen are fresh
+    /// noodles keeping <see cref="FreshNoodleDays"/> days there, so frozen ones get the freezer's
+    /// <see cref="FrozenDays"/> rather than the dry goods' year. A name saying 冷凍 (frozen) keeps its food's category and is stored
+    /// in the freezer for at least <see cref="FrozenDays"/> days wherever 冷凍 appears, as in 冰淇淋（冷凍）, unless
+    /// the 冷凍 is negated (see <see cref="SaysFrozen"/>); only a name matching no food rule gets the generic
+    /// <see cref="FrozenFood"/> rule.
     /// </summary>
     public static InventoryPreset? Match(string name)
     {
         var food = WithoutDietaryLabels(name);
-        var match = All
+        var candidates = All
             .Where(rule => rule != FrozenFood)
             .Select(rule => (Rule: rule, At: LastMatch(food, rule.Keyword, rule.EndsWord)))
             .Where(candidate => candidate.At >= 0)
             .OrderByDescending(candidate => candidate.At + candidate.Rule.Keyword.Length)
             .ThenByDescending(candidate => candidate.Rule.Keyword.Length)
-            .Select(candidate => candidate.Rule)
-            .FirstOrDefault();
-        if (match is not null && DryNoodles.Contains(match.Keyword) &&
-            FreshLabels.Any(label => name.Contains(label, StringComparison.OrdinalIgnoreCase)))
+            .ToArray();
+        var frozen = SaysFrozen(name);
+        if (candidates.Length == 0)
+            return frozen ? FrozenFood : null;
+
+        var match = candidates[0].Rule;
+        if (Prepared(food, candidates))
+            match = match with { Location = Fridge, Days = PreparedDays };
+        else if (DryNoodles.Contains(match.Keyword) && (frozen || FreshLabels.Any(label => LastMatch(food, label) >= 0)))
             match = match with { Location = Fridge, Days = FreshNoodleDays };
-        if (!name.Contains(Frozen, StringComparison.Ordinal))
-            return match;
-        return match is null ? FrozenFood : match with { Location = Freezer, Days = Math.Max(match.Days, FrozenDays) };
+        return frozen ? match with { Location = Freezer, Days = Math.Max(match.Days, FrozenDays) } : match;
+    }
+
+    /// <summary>
+    /// Whether the winning candidate is a <see cref="PreparedStarches"/> keyword that is part of a dish: the name holds
+    /// a <see cref="CookedLabels"/> label, or another fridge or freezer food ends before the starch begins (蚵仔麵線,
+    /// 牛肉米粉; the overlapping 玉米 in 玉米粉 does not count, and pantry foods such as 綠豆冬粉 are dry goods).
+    /// </summary>
+    private static bool Prepared(string food, (InventoryPreset Rule, int At)[] candidates)
+    {
+        var (starch, at) = candidates[0];
+        return PreparedStarches.Contains(starch.Keyword) &&
+            (CookedLabels.Any(label => LastMatch(food, label) >= 0) ||
+             candidates.Any(other => other.Rule.Location != Pantry && other.At + other.Rule.Keyword.Length <= at));
+    }
+
+    /// <summary>
+    /// Whether the name says 冷凍 (frozen) anywhere without one of the <see cref="FrozenNegations"/> right before it,
+    /// so 雞胸肉（非冷凍） and 鮮奶（不可冷凍） stay fresh while 冷凍水餃 and 冰淇淋（冷凍） are frozen.
+    /// </summary>
+    internal static bool SaysFrozen(string name)
+    {
+        for (var at = name.IndexOf(Frozen, StringComparison.Ordinal); at >= 0;
+             at = name.IndexOf(Frozen, at + Frozen.Length, StringComparison.Ordinal))
+        {
+            var before = name[..at];
+            if (!FrozenNegations.Any(negation => before.EndsWith(negation, StringComparison.Ordinal)))
+                return true;
+        }
+        return false;
     }
 
     /// <summary>

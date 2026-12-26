@@ -117,12 +117,11 @@ public class InventorySuggestionTests
     [InlineData("全麥吐司", "pantry", "staple", 4)]
     [InlineData("菠蘿麵包", "pantry", "staple", 3)]
     [InlineData("池上米", "pantry", "staple", 180)]
-    [InlineData("玉米濃湯", "fridge", "vegetable", 5)]
+    [InlineData("玉米濃湯", "fridge", "other", 2)]
     [InlineData("關廟麵條", "pantry", "staple", 180)]
     [InlineData("義大利麵", "pantry", "staple", 365)]
     [InlineData("冬粉", "pantry", "staple", 365)]
     [InlineData("麵線", "pantry", "staple", 180)]
-    [InlineData("乾麵", "pantry", "staple", 180)]
     [InlineData("陽春麵條", "pantry", "staple", 180)]
     [InlineData("泡麵", "pantry", "staple", 180)]
     [InlineData("Pasta", "pantry", "staple", 365)]
@@ -141,6 +140,10 @@ public class InventorySuggestionTests
     [InlineData("陽春麵", "fridge", "staple", 2)]
     [InlineData("拉麵", "fridge", "staple", 2)]
     [InlineData("麵", "fridge", "staple", 2)]
+    // 乾麵 usually names a cooked noodle dish in Taiwan, so it gets the generic noodle default, not dry goods.
+    [InlineData("乾麵", "fridge", "staple", 2)]
+    [InlineData("麻醬乾麵", "fridge", "staple", 2)]
+    [InlineData("乾麵條", "pantry", "staple", 180)]
     // Seasoning.
     [InlineData("醬油", "pantry", "seasoning", 365)]
     [InlineData("沙拉油", "pantry", "seasoning", 365)]
@@ -366,10 +369,172 @@ public class InventorySuggestionTests
         Assert.Equal(expected, InventoryPresets.WithoutDietaryLabels(name));
 
     [Theory]
-    [InlineData("蛋包飯")]
     [InlineData("蛋白粉")]
-    [InlineData("蛋花湯")]
     public void BareEggBeforeAnotherFoodMatchesNoPreset(string name) => Assert.Null(InventoryPresets.Match(name));
+
+    [Theory]
+    // Rice noodles and glass noodles labelled fresh or chilled keep a few days in the fridge like other fresh noodles.
+    [InlineData("米粉", "pantry", "staple", 365)]
+    [InlineData("新竹米粉", "pantry", "staple", 365)]
+    [InlineData("冷藏米粉", "fridge", "staple", 3)]
+    [InlineData("新鮮米粉", "fridge", "staple", 3)]
+    [InlineData("生鮮冬粉", "fridge", "staple", 3)]
+    [InlineData("冷藏冬粉", "fridge", "staple", 3)]
+    [InlineData("Rice noodles", "pantry", "staple", 365)]
+    [InlineData("Fresh rice noodles", "fridge", "staple", 3)]
+    [InlineData("Chilled pasta", "fridge", "staple", 3)]
+    [InlineData("冷凍米粉", "freezer", "staple", 90)]
+    [InlineData("冷凍義大利麵", "freezer", "staple", 90)]
+    // Cooked or prepared starches are dishes: a cooking word or another perishable food before the starch.
+    [InlineData("炒米粉", "fridge", "staple", 2)]
+    [InlineData("米粉湯", "fridge", "other", 2)]
+    [InlineData("牛肉米粉", "fridge", "staple", 2)]
+    [InlineData("蚵仔麵線", "fridge", "staple", 2)]
+    [InlineData("湯麵線", "fridge", "staple", 2)]
+    [InlineData("雞肉冬粉", "fridge", "staple", 2)]
+    [InlineData("Cooked pasta", "fridge", "staple", 2)]
+    [InlineData("Leftover rice", "fridge", "staple", 2)]
+    [InlineData("Chicken rice", "fridge", "staple", 2)]
+    [InlineData("冷凍炒米粉", "freezer", "staple", 90)]
+    // Dry goods named with a pantry food, an overlapping keyword or an instant-noodle flavour stay dry goods.
+    [InlineData("綠豆冬粉", "pantry", "staple", 365)]
+    [InlineData("玉米粉", "pantry", "staple", 365)]
+    [InlineData("在來米粉", "pantry", "staple", 365)]
+    [InlineData("牛肉泡麵", "pantry", "staple", 180)]
+    [InlineData("壽司米", "pantry", "staple", 180)]
+    [InlineData("Sushi rice", "pantry", "staple", 180)]
+    [InlineData("Instant noodles", "pantry", "staple", 180)]
+    [InlineData("Egg noodles", "fridge", "staple", 2)]
+    public void FreshAndCookedStarchesAreNotDryGoods(string name, string location, string category, int days)
+    {
+        var preset = InventoryPresets.Match(name);
+
+        Assert.NotNull(preset);
+        Assert.Equal((location, category, days), (preset.Location, preset.Category, preset.Days));
+    }
+
+    [Theory]
+    // Cooked rice keeps a few days in the fridge, never the dry rice's months in the pantry.
+    [InlineData("白飯", "fridge", "staple", 3)]
+    [InlineData("白米飯", "fridge", "staple", 3)]
+    [InlineData("炒飯", "fridge", "staple", 3)]
+    [InlineData("蝦仁炒飯", "fridge", "staple", 3)]
+    [InlineData("滷肉飯", "fridge", "staple", 3)]
+    [InlineData("蛋包飯", "fridge", "staple", 3)]
+    [InlineData("油飯", "fridge", "staple", 3)]
+    [InlineData("肉粽", "fridge", "staple", 3)]
+    [InlineData("稀飯", "fridge", "staple", 3)]
+    [InlineData("皮蛋瘦肉粥", "fridge", "staple", 2)]
+    [InlineData("飯糰", "fridge", "staple", 1)]
+    [InlineData("鮭魚壽司", "fridge", "staple", 1)]
+    [InlineData("雞腿便當", "fridge", "staple", 1)]
+    [InlineData("Fried rice", "fridge", "staple", 3)]
+    [InlineData("Chicken fried rice", "fridge", "staple", 3)]
+    [InlineData("Cooked rice", "fridge", "staple", 3)]
+    [InlineData("Steamed rice", "fridge", "staple", 3)]
+    [InlineData("Mushroom risotto", "fridge", "staple", 3)]
+    [InlineData("Rice congee", "fridge", "staple", 2)]
+    [InlineData("Rice balls", "fridge", "staple", 1)]
+    [InlineData("Onigiri", "fridge", "staple", 1)]
+    [InlineData("冷凍炒飯", "freezer", "staple", 90)]
+    [InlineData("Brown rice", "pantry", "staple", 180)]
+    [InlineData("池上米", "pantry", "staple", 180)]
+    public void CookedRiceIsNotDryRice(string name, string location, string category, int days)
+    {
+        var preset = InventoryPresets.Match(name);
+
+        Assert.NotNull(preset);
+        Assert.Equal((location, category, days), (preset.Location, preset.Category, preset.Days));
+    }
+
+    [Theory]
+    // Negated frozen labels are not freezer instructions.
+    [InlineData("雞胸肉（非冷凍）", "fridge", "protein", 2)]
+    [InlineData("鮮奶（不可冷凍）", "fridge", "dairy", 7)]
+    [InlineData("鮮奶 勿冷凍", "fridge", "dairy", 7)]
+    [InlineData("豆腐（不能冷凍）", "fridge", "protein", 3)]
+    [InlineData("優格不宜冷凍", "fridge", "dairy", 14)]
+    [InlineData("草莓（避免冷凍）", "fridge", "fruit", 3)]
+    [InlineData("鮮奶請勿冷凍", "fridge", "dairy", 7)]
+    [InlineData("雞腿不冷凍", "fridge", "protein", 2)]
+    [InlineData("雞腿（無需冷凍）", "fridge", "protein", 2)]
+    [InlineData("鮭魚未冷凍", "fridge", "protein", 2)]
+    // A positive 冷凍 elsewhere in the name still counts.
+    [InlineData("雞腿（非冷凍）冷凍", "freezer", "protein", 90)]
+    [InlineData("可冷凍鮮奶", "freezer", "dairy", 90)]
+    public void NegatedFrozenLabelsKeepTheFoodsOwnStorage(string name, string location, string category, int days)
+    {
+        var preset = InventoryPresets.Match(name);
+
+        Assert.NotNull(preset);
+        Assert.Equal((location, category, days), (preset.Location, preset.Category, preset.Days));
+    }
+
+    [Theory]
+    [InlineData("非冷凍")]
+    [InlineData("不可冷凍")]
+    [InlineData("（請勿冷凍）")]
+    public void NegatedFrozenLabelsAloneMatchNoPreset(string name) => Assert.Null(InventoryPresets.Match(name));
+
+    [Theory]
+    [InlineData("冷凍", true)]
+    [InlineData("冷凍冷凍", true)]
+    [InlineData("非冷凍", false)]
+    [InlineData("不要冷凍", false)]
+    [InlineData("禁止冷凍", false)]
+    [InlineData("非冷凍冷凍", true)]
+    [InlineData("可冷凍", true)]
+    [InlineData("冷藏", false)]
+    [InlineData("", false)]
+    public void SaysFrozenIgnoresNegatedLabels(string name, bool frozen) =>
+        Assert.Equal(frozen, InventoryPresets.SaysFrozen(name));
+
+    [Theory]
+    // Perishable dishes and desserts are not the long-lived salt, sugar, oil, pepper, tea, beans or potatoes in them.
+    [InlineData("鹽酥雞", "fridge", "protein", 2)]
+    [InlineData("鹽水雞", "fridge", "protein", 2)]
+    [InlineData("麻油雞", "fridge", "protein", 2)]
+    [InlineData("薑母鴨", "fridge", "protein", 2)]
+    [InlineData("醬鴨", "fridge", "protein", 2)]
+    [InlineData("糖醋肉", "fridge", "protein", 2)]
+    [InlineData("油封肉", "fridge", "protein", 2)]
+    [InlineData("黑糖糕", "fridge", "other", 3)]
+    [InlineData("綠豆糕", "fridge", "other", 3)]
+    [InlineData("蘿蔔糕", "fridge", "other", 3)]
+    [InlineData("碗粿", "fridge", "other", 3)]
+    [InlineData("Coffee cake", "fridge", "other", 3)]
+    [InlineData("Rice cakes", "fridge", "other", 3)]
+    [InlineData("胡椒餅", "fridge", "staple", 2)]
+    [InlineData("紅豆餅", "fridge", "staple", 2)]
+    [InlineData("茶凍", "fridge", "other", 3)]
+    [InlineData("咖啡凍", "fridge", "other", 3)]
+    [InlineData("仙草凍", "fridge", "other", 3)]
+    [InlineData("豆花", "fridge", "other", 3)]
+    [InlineData("馬鈴薯泥", "fridge", "other", 3)]
+    [InlineData("豆沙包", "fridge", "other", 3)]
+    [InlineData("蜜紅豆", "fridge", "other", 3)]
+    [InlineData("紅豆湯", "fridge", "other", 2)]
+    [InlineData("Tomato soup", "fridge", "other", 2)]
+    [InlineData("糯米腸", "fridge", "other", 3)]
+    [InlineData("肉桂捲", "fridge", "other", 3)]
+    [InlineData("油桃", "fridge", "fruit", 5)]
+    [InlineData("牛油果", "pantry", "fruit", 5)]
+    [InlineData("Sugar snap peas", "fridge", "vegetable", 5)]
+    [InlineData("沙拉醬", "fridge", "seasoning", 180)]
+    // Shelf-stable products named after those foods stay shelf-stable.
+    [InlineData("肉桂粉", "pantry", "seasoning", 365)]
+    [InlineData("雞粉", "pantry", "seasoning", 365)]
+    [InlineData("雞精", "pantry", "other", 365)]
+    [InlineData("肉鬆", "pantry", "other", 60)]
+    [InlineData("仙草茶", "pantry", "other", 180)]
+    [InlineData("太白粉", "pantry", "staple", 365)]
+    public void PerishableDishesAreNotTheirLongLivedSeasoning(string name, string location, string category, int days)
+    {
+        var preset = InventoryPresets.Match(name);
+
+        Assert.NotNull(preset);
+        Assert.Equal((location, category, days), (preset.Location, preset.Category, preset.Days));
+    }
 
     [Fact]
     public void HistoryWhitespaceIsExactlyWhatTrimRemoves()
