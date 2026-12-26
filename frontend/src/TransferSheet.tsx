@@ -7,7 +7,7 @@ import { lockProps, useSheetLock } from './offline';
 import type { Lists } from './Shell';
 import { ConvertConflict, ConvertUnknown, convertToInventory, type ConvertItem, type ConvertResult, type ShoppingItem } from './shoppingApi';
 import {
-  amountOf, blankRow, buildDraft, chipLabels, dateText, edited, expiryPickFor, inventoryChange, judgeRecheck, labelOf, quoted, reconcile,
+  amountOf, blankRow, buildDraft, chipLabels, dateText, edited, expiryPickFor, inventoryChange, judgeRecheck, labelOf, moveRow, quoted, reconcile,
   rowErrors, settlePending, shortList, summaryOf, toConvertItems, withoutDeleted, type Attempt, type DraftRow, type Removed, type RowField,
 } from './transferDraft';
 import { icons, Sheet } from './ui';
@@ -409,9 +409,9 @@ export function TransferSheet({ request, host }: { request: TransferRequest; hos
     convertAbort.current!.abort();
   }
 
-  function editRow(id: string, change: Partial<DraftRow>, field?: RowField) {
+  function editRow(id: string, change: Partial<DraftRow> | ((row: DraftRow) => DraftRow), field?: RowField) {
     if (isFrozen(stateRef.current.phase)) return;
-    update((st) => ({ rows: st.rows.map((row) => row.shoppingItemId !== id ? row
+    update((st) => ({ rows: st.rows.map((row) => row.shoppingItemId !== id ? row : typeof change === 'function' ? change(row)
       : { ...row, ...change, touched: field ? { ...row.touched, [field]: true } : row.touched }) }));
   }
   /** Disabled while loading or frozen. */
@@ -543,7 +543,7 @@ function blocked({ phase, rows, needsRecheck, error }: State) {
 
 function TransferRow({ row, id, baseDate, loading, showErrors, unconfirmed, edit }: {
   row: DraftRow; id: string; baseDate: string; loading: boolean; showErrors: boolean; unconfirmed: boolean;
-  edit: (id: string, change: Partial<DraftRow>, field?: RowField) => void;
+  edit: (id: string, change: Partial<DraftRow> | ((row: DraftRow) => DraftRow), field?: RowField) => void;
 }) {
   const label = labelOf(row);
   const set = (change: Partial<DraftRow>, field?: RowField) => edit(row.shoppingItemId, change, field);
@@ -591,7 +591,7 @@ function TransferRow({ row, id, baseDate, loading, showErrors, unconfirmed, edit
       <fieldset className="segmented">
         <legend>儲存區{named}</legend>
         {(Object.keys(locationNames) as Location[]).map((value) => <label key={value} className={row.location === value ? 'selected' : undefined}>
-          <input type="radio" name={`${id}-location`} value={value} checked={row.location === value} onChange={() => set({ location: value }, 'location')} />
+          <input type="radio" name={`${id}-location`} value={value} checked={row.location === value} onChange={() => edit(row.shoppingItemId, (current) => moveRow(current, value, baseDate))} />
           <span>{locationNames[value]}</span>
         </label>)}
       </fieldset>

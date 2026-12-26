@@ -279,7 +279,10 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
   const offered = remote?.suggestion;
   const wanted = offered && { location: offered.location, category: knownCategory(offered.category), expiresAt: offered.expiresAt ?? '' };
   const differing = wanted ? suggestible.filter((field) => form[field] !== wanted[field]) : [];
-  const applicable = differing.filter((field) => form.sources[field] !== 'user');
+  // The suggested date belongs to the suggested location: a food the family put somewhere else keeps its own date.
+  const heldDate = differing.includes('expiresAt') && form.sources.expiresAt !== 'user' && form.sources.location === 'user'
+    && form.location !== wanted!.location;
+  const applicable = differing.filter((field) => form.sources[field] !== 'user' && !(field === 'expiresAt' && heldDate));
   const kept = differing.filter((field) => form.sources[field] === 'user');
   useEffect(() => {
     if (!remote || announced.current.has(remote.key)) return;
@@ -338,8 +341,8 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
   const describeRemote = (date: string) => date ? `${daysBetween(today, date)} 天後到期（${monthDay(date)}）` : '不設到期日';
   const appliedText = (field: Suggestible) => field === 'location' ? locationNames[form.location]
     : field === 'category' ? categoryNames[form.category] : form.expiresAt ? `${monthDay(form.expiresAt)}到期` : '不設到期日';
-  const smartNote = !shownApplied && differing.length > 0 && (!applicable.length ? '你已自己設定這些欄位，不會覆蓋。'
-    : kept.length ? `${kept.map((field) => fieldNames[field]).join('、')}是你改過的，套用時會保留。` : '');
+  const smartNote = !shownApplied && differing.length > 0 && `${!applicable.length ? '你已自己設定這些欄位，不會覆蓋。'
+    : kept.length ? `${kept.map((field) => fieldNames[field]).join('、')}是你改過的，套用時會保留。` : ''}${heldDate ? '到期日是依建議的儲存區算的，不會套用。' : ''}`;
   const smart = remote && <div className={`smart-suggest${shownApplied ? ' is-applied' : ''}`} id={`${ids}-smart`}>
     {shownApplied ? <>
       <span className="smart-suggest-text">{icons.check}<span>

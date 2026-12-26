@@ -216,6 +216,45 @@ test('"套用" writes only fields not chosen by hand, says so first, and "復原
   expect(screen.queryByRole('button', { name: '套用' })).not.toBeInTheDocument();
 });
 
+test('"套用" leaves the suggested date alone when the food was put somewhere else by hand, and still applies the rest', async () => {
+  setup();
+  type('冷凍水餃');
+  fireEvent.click(screen.getByRole('radio', { name: '常溫' }));
+  await wait(350);
+  expect(smart()).toHaveTextContent('系統建議：冷凍・主食・60 天後到期');
+  expect(screen.getByText('儲存區是你改過的，套用時會保留。到期日是依建議的儲存區算的，不會套用。')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '套用' }));
+  expect(screen.getByRole('radio', { name: '常溫' })).toBeChecked();
+  expect(screen.getByLabelText('分類')).toHaveValue('staple');
+  expect(dateValue()).toBe('');
+  expect(smart()).toHaveTextContent('已套用：主食。你改過的儲存區沒有變。仍可直接修改。');
+  expect(live()).toHaveTextContent('已套用建議，儲存區保留你的設定');
+  // "復原" puts back only the category it wrote.
+  fireEvent.click(screen.getByRole('button', { name: '復原' }));
+  expect(screen.getByLabelText('分類')).toHaveValue('other');
+  expect(dateValue()).toBe('');
+  expect(screen.getByRole('radio', { name: '常溫' })).toBeChecked();
+  // The date is then the only difference left that is not the family's: nothing to apply.
+  fireEvent.change(screen.getByLabelText('分類'), { target: { value: 'staple' } });
+  expect(screen.queryByRole('button', { name: '套用' })).not.toBeInTheDocument();
+  expect(smart()).toHaveTextContent('你已自己設定這些欄位，不會覆蓋。到期日是依建議的儲存區算的，不會套用。');
+});
+
+test('"套用" writes the suggested date as usual when the location chosen by hand is the suggested one', async () => {
+  setup();
+  type('冷凍水餃');
+  fireEvent.click(screen.getByRole('radio', { name: '冷凍' }));
+  await wait(350);
+  expect(screen.queryByText(/不會套用/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '套用' }));
+  expect(screen.getByLabelText('分類')).toHaveValue('staple');
+  expect(dateValue()).toBe(addDays(today, 60));
+  expect(smart()).toHaveTextContent('已套用：主食・2月24日到期。仍可直接修改。');
+  fireEvent.click(screen.getByRole('button', { name: '復原' }));
+  expect(dateValue()).toBe('');
+  expect(screen.getByRole('radio', { name: '冷凍' })).toBeChecked();
+});
+
 test('a plain apply and undo restores the earlier values and sources; renaming recomputes what came from the suggestion', async () => {
   setup();
   type('咖哩塊');

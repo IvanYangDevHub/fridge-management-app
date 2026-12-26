@@ -250,7 +250,8 @@ test('one press sends once; the panel freezes, then the batch moves, a toast tel
   await settle();
   expect(server.convertCalls).toHaveLength(1);
   expect(server.convertCalls[0]).toEqual([
-    { shoppingItemId: 'milk', shoppingItemVersion: 4, name: '鮮奶', location: 'pantry', category: 'other', expiresAt: addDays(today, 7), quantity: 2, unit: '瓶' },
+    // Put somewhere the suggestion did not say: its date (never chosen here) goes with it.
+    { shoppingItemId: 'milk', shoppingItemVersion: 4, name: '鮮奶', location: 'pantry', category: 'other', expiresAt: null, quantity: 2, unit: '瓶' },
     { shoppingItemId: 'eggs', shoppingItemVersion: 1, name: '土雞蛋', location: 'fridge', category: 'protein', expiresAt: null, quantity: 1, unit: '份' },
   ]);
   // Frozen: what is on screen is what was sent.
@@ -514,7 +515,49 @@ test('without suggestions everything starts in the fridge with no date; asking a
   expect(screen.getByRole('button', { name: '全部取消勾選' })).toHaveFocus();
   expect(within(card('冷凍水餃')).getByText('系統建議')).toBeInTheDocument();
   expect(within(card('冷凍水餃')).getByRole('radio', { name: '常溫' })).toBeChecked();
+  // The suggested date is for the freezer; the food stays in the pantry, so it gets no date until one is chosen.
+  expect(within(card('冷凍水餃')).getByLabelText(/^到期日/, { selector: 'input' })).toHaveValue('');
+  expect(within(card('冷凍水餃')).getByText('還沒設定到期日')).toBeInTheDocument();
+  // Back in the freezer, the suggested date comes back.
+  fireEvent.click(within(card('冷凍水餃')).getByRole('radio', { name: '冷凍' }));
   expect(within(card('冷凍水餃')).getByLabelText(/^到期日/, { selector: 'input' })).toHaveValue(addDays(today, 60));
+});
+
+test('a row moved away from its suggestion drops the suggested date, gets it back when moved back, and keeps a date chosen by hand', async () => {
+  serve([bought('milk', '鮮奶'), bought('dump', '冷凍水餃'), bought('odd', '神秘果')]);
+  open();
+  await openTransfer();
+  const dump = card('冷凍水餃');
+  const date = () => within(dump).getByLabelText(/^到期日/, { selector: 'input' });
+  expect(date()).toHaveValue(addDays(today, 60));
+  fireEvent.click(within(dump).getByRole('radio', { name: '冷藏' }));
+  expect(date()).toHaveValue('');
+  expect(within(dump).getByText('還沒設定到期日')).toBeInTheDocument();
+  expect(within(dump).queryAllByRole('button', { pressed: true })).toHaveLength(0);
+  // The source tag stays.
+  expect(within(dump).getByText('系統建議')).toBeInTheDocument();
+  fireEvent.click(within(dump).getByRole('radio', { name: '常溫' }));
+  expect(date()).toHaveValue('');
+  fireEvent.click(within(dump).getByRole('radio', { name: '冷凍' }));
+  expect(date()).toHaveValue(addDays(today, 60));
+  // A chip moved elsewhere, then back: the chosen date stays both times.
+  fireEvent.click(within(dump).getByRole('button', { name: '+3天' }));
+  fireEvent.click(within(dump).getByRole('radio', { name: '冷藏' }));
+  expect(date()).toHaveValue(addDays(today, 3));
+  expect(within(dump).getByRole('button', { name: '+3天' })).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(within(dump).getByRole('radio', { name: '冷凍' }));
+  expect(date()).toHaveValue(addDays(today, 3));
+  // A date typed by hand, even cleared, is never filled back in.
+  const milk = card('鮮奶');
+  const milkDate = within(milk).getByLabelText(/^到期日/, { selector: 'input' });
+  fireEvent.change(milkDate, { target: { value: '' } });
+  fireEvent.click(within(milk).getByRole('radio', { name: '冷凍' }));
+  fireEvent.click(within(milk).getByRole('radio', { name: '冷藏' }));
+  expect(milkDate).toHaveValue('');
+  // Without a suggested date there is nothing to drop or bring back.
+  const odd = card('神秘果');
+  fireEvent.click(within(odd).getByRole('radio', { name: '冷凍' }));
+  expect(within(odd).getByLabelText(/^到期日/, { selector: 'input' })).toHaveValue('');
 });
 
 test('offline inside the panel: everything can still be changed, sending says why it cannot, and it unlocks by itself', async () => {

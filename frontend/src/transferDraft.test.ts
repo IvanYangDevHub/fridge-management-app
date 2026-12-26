@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import type { FoodItem, InventorySuggestion } from './inventoryApi';
 import {
-  blankRow, buildDraft, dateText, edited, expiryPickFor, inventoryChange, judgeRecheck, prefill, quoted, reconcile, rowErrors,
+  blankRow, buildDraft, dateText, edited, expiryPickFor, inventoryChange, judgeRecheck, moveRow, prefill, quoted, reconcile, rowErrors,
   settlePending, shortList, summaryOf, toConvertItems, validDate, withoutDeleted, type Attempt, type DraftRow,
 } from './transferDraft';
 
@@ -56,6 +56,21 @@ test('prefill never overwrites fields the family changed', () => {
   const row = { ...blankRow(milk), location: 'pantry' as const, category: 'fruit', expiresAt: '2027-03-01', pick: 'custom' as const,
     touched: { location: true, category: true, expiresAt: true } as const, source: 'unavailable' as const };
   expect(prefill(row, suggestion({ source: 'preset' }), base)).toMatchObject({ source: 'preset', location: 'pantry', category: 'fruit', expiresAt: '2027-03-01' });
+});
+
+test('moveRow drops a suggested date away from the suggested location and brings it back; a chosen date stays', () => {
+  const moved = moveRow(ready(), 'pantry', base);
+  expect(moved).toMatchObject({ location: 'pantry', expiresAt: '', pick: null, badDate: false, source: 'history', touched: { location: true } });
+  expect(edited(moved)).toBe(true);
+  expect(moveRow(moved, 'fridge', base)).toMatchObject({ location: 'fridge', expiresAt: '2027-01-02', pick: '7' });
+  const chosen = ready({ expiresAt: '2026-12-29', pick: '3', touched: { expiresAt: true } });
+  expect(moveRow(chosen, 'pantry', base)).toMatchObject({ location: 'pantry', expiresAt: '2026-12-29', pick: '3' });
+  // Suggestions read again keep a moved row without the date meant for elsewhere, and a moved-back row with it.
+  expect(prefill(moved, suggestion(), base)).toMatchObject({ location: 'pantry', expiresAt: '', pick: null });
+  expect(prefill(moved, suggestion({ location: 'pantry' }), base)).toMatchObject({ location: 'pantry', expiresAt: '2027-01-02', pick: '7' });
+  // No suggestion: the fridge with no date.
+  expect(moveRow(prefill(blankRow(milk), undefined, base), 'freezer', base)).toMatchObject({ expiresAt: '', pick: null });
+  expect(blankRow(milk).suggested).toEqual({ location: 'fridge', expiresAt: '' });
 });
 
 test('rowErrors checks name, quantity and date of checked rows only', () => {

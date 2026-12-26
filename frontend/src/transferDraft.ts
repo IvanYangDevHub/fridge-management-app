@@ -31,6 +31,11 @@ export type DraftRow = {
   /** The date field holds something the browser cannot read as a date (`validity.badInput`). */
   badDate: boolean;
   pick: ExpiryPick;
+  /**
+   * Where the suggestion puts the food and the date it gives (the fridge and no date for `none`, `unavailable` and
+   * while loading): a row moved elsewhere drops a date it did not choose, and gets it back when moved back.
+   */
+  suggested: { location: Location; expiresAt: string };
   /** `unavailable`: suggestions could not be read, so no source is shown. `loading`: not answered yet. */
   source: SuggestSource | 'unavailable' | 'loading';
   /** Fields the family changed: suggestions read again never overwrite them. */
@@ -72,7 +77,7 @@ export function blankRow(item: ShoppingItem): DraftRow {
   return {
     shoppingItemId: item.id, shoppingItemVersion: item.version ?? null, originalName: item.name, checked: true, name: item.name,
     quantity: '1', unit: '份', location: 'fridge', category: 'other', expiresAt: '', badDate: false, pick: null,
-    source: 'loading', touched: {}, conflict: item.version == null, more: false, flash: false,
+    suggested: { location: 'fridge', expiresAt: '' }, source: 'loading', touched: {}, conflict: item.version == null, more: false, flash: false,
   };
 }
 
@@ -82,15 +87,26 @@ export function blankRow(item: ShoppingItem): DraftRow {
  */
 export function prefill(row: DraftRow, suggestion: InventorySuggestion | undefined, baseDate: string): DraftRow {
   const known = suggestion && suggestion.source !== 'none' ? suggestion : null;
-  const next: DraftRow = { ...row, source: suggestion?.source ?? 'unavailable' };
-  if (!row.touched.location) next.location = known?.location ?? 'fridge';
+  const suggested = { location: known?.location ?? 'fridge', expiresAt: known?.expiresAt ?? '' };
+  const next: DraftRow = { ...row, suggested, source: suggestion?.source ?? 'unavailable' };
+  if (!row.touched.location) next.location = suggested.location;
   if (!row.touched.category) next.category = knownCategory(known?.category ?? 'other');
-  if (!row.touched.expiresAt) {
-    next.expiresAt = known?.expiresAt ?? '';
-    next.pick = expiryPickFor(next.expiresAt, baseDate);
-    next.badDate = false;
-  }
-  return next;
+  return row.touched.expiresAt ? next : withSuggestedDate(next, baseDate);
+}
+
+/** An expiry the family did not choose: the suggested date where the suggestion puts the food, no date elsewhere. */
+function withSuggestedDate(row: DraftRow, baseDate: string): DraftRow {
+  const expiresAt = row.location === row.suggested.location ? row.suggested.expiresAt : '';
+  return { ...row, expiresAt, pick: expiryPickFor(expiresAt, baseDate), badDate: false };
+}
+
+/**
+ * The family puts the row somewhere else. A date they chose stays; the suggested date only holds where the suggestion
+ * puts the food, so elsewhere the row has no date yet (the chips fill it) and moving back brings the suggestion back.
+ */
+export function moveRow(row: DraftRow, location: Location, baseDate: string): DraftRow {
+  const next: DraftRow = { ...row, location, touched: { ...row.touched, location: true } };
+  return row.touched.expiresAt ? next : withSuggestedDate(next, baseDate);
 }
 
 /**
