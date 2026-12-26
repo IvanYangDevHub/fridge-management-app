@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import type { FoodItem, InventorySuggestion } from './inventoryApi';
 import {
   blankRow, buildDraft, dateText, edited, expiryPickFor, inventoryChange, judgeRecheck, moveRow, prefill, quoted, reconcile, rowErrors,
@@ -145,6 +145,37 @@ test('inventoryChange adds created food once, keeps the newer version and never 
   expect(inventoryChange([food({ id: 'old', version: undefined, quantity: 7 })], token, 4)([food({ id: 'old', version: undefined })])[0].quantity).toBe(1);
   // A list read after the 200 is the truth: food missing from it was deleted meanwhile.
   expect(inventoryChange(created, { readSeq: 6, appliedSeq: 6 }, 4)([food({ id: 'old' })]).map((item) => item.id)).toEqual(['old']);
+});
+
+test('DR-01: inventoryChange only replaces with a strictly newer valid version; anything not comparable keeps the listed food and asks for a reread', () => {
+  const token = { readSeq: 4, appliedSeq: 4 };
+  const reread = vi.fn();
+  // The listed row has no version, the response has one: the listed row stays (it may be newer), and a reread is asked.
+  const kept = inventoryChange([food({ id: 'x', version: 1, quantity: 7 })], token, 4, reread)([food({ id: 'x', version: undefined, quantity: 3 })]);
+  expect(kept).toEqual([food({ id: 'x', version: undefined, quantity: 3 })]);
+  expect(reread).toHaveBeenCalledTimes(1);
+  // The response has no version (or one that is not a number): the listed row stays too.
+  reread.mockClear();
+  expect(inventoryChange([food({ id: 'x', version: undefined, quantity: 7 })], token, 4, reread)([food({ id: 'x', version: 2, quantity: 3 })])[0].quantity).toBe(3);
+  expect(inventoryChange([food({ id: 'x', version: NaN, quantity: 7 })], token, 4, reread)([food({ id: 'x', version: 2, quantity: 3 })])[0].quantity).toBe(3);
+  expect(reread).toHaveBeenCalledTimes(2);
+  // The same version keeps the listed row, and comparable versions ask for nothing.
+  reread.mockClear();
+  expect(inventoryChange([food({ id: 'x', version: 2, quantity: 7 })], token, 4, reread)([food({ id: 'x', version: 2, quantity: 3 })])[0].quantity).toBe(3);
+  expect(inventoryChange([food({ id: 'x', version: 3, quantity: 7 })], token, 4, reread)([food({ id: 'x', version: 2, quantity: 3 })])[0].quantity).toBe(7);
+  expect(reread).not.toHaveBeenCalled();
+  // Without a callback the rule is the same.
+  expect(inventoryChange([food({ id: 'x', version: 1 })], token, 4)([food({ id: 'x', version: undefined, quantity: 3 })])[0].quantity).toBe(3);
+});
+
+test('DR-01: inventoryChange lists every ID once, also when the current list (or the response) already holds it twice', () => {
+  const token = { readSeq: 4, appliedSeq: 4 };
+  const current = [food({ id: 'a', version: 1, quantity: 1 }), food({ id: 'b', version: 1 }), food({ id: 'a', version: 3, quantity: 3 }), food({ id: 'b', version: 1, quantity: 9 })];
+  const created = [food({ id: 'n', version: 1 }), food({ id: 'n', version: 2, quantity: 5 }), food({ id: 'a', version: 2 })];
+  const merged = inventoryChange(created, token, 4)(current);
+  expect(merged.map((item) => [item.id, item.version, item.quantity])).toEqual([['n', 2, 5], ['a', 3, 3], ['b', 1, 1]]);
+  // A list read after the 200 is not given back what it lacks, but its own duplicates still go.
+  expect(inventoryChange(created, { readSeq: 6, appliedSeq: 6 }, 4)(current).map((item) => item.id)).toEqual(['a', 'b']);
 });
 
 test('small text helpers', () => {

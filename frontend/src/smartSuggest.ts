@@ -21,8 +21,11 @@ const requestTimeout = 5000;
 export function useRemoteSuggestion(householdId: string | undefined, name: string, enabled: boolean, composing: boolean) {
   // Read on every render: past midnight the key changes and the name is asked again.
   const baseDate = localDate();
-  const key = householdId && enabled && normalizeName(name) ? keyOf(householdId, baseDate, name) : null;
+  const keyFor = (date: string) => householdId && enabled && normalizeName(name) ? keyOf(householdId, date, name) : null;
+  const key = keyFor(baseDate);
   const [remote, setRemote] = useState<Remote | null>(null);
+  /** Bumped to render again (and so read the day again) without any other change. */
+  const [, setRound] = useState(0);
   /** Per household, day and name; dropped with the panel. */
   const cache = useRef(new Map<RemoteKey, InventorySuggestion>());
   useEffect(() => {
@@ -49,5 +52,16 @@ export function useRemoteSuggestion(householdId: string | undefined, name: strin
     return () => { clearTimeout(timer); controller.abort(); };
   }, [key, composing]);
   const shown = remote && remote.key === key && remote.suggestion.source !== 'none' ? remote : null;
-  return { remote: shown, key };
+  /**
+   * §4.2: checked again at the moment "套用" is pressed. The day is read now, not at the last render: past midnight
+   * with nothing rendered since, the shown answer is for yesterday. Then it is dropped, the form is left alone and
+   * the name is asked again for today; false tells the caller to write nothing.
+   */
+  function stillValid() {
+    if (shown && keyFor(localDate()) === shown.key) return true;
+    setRemote(null);
+    setRound((round) => round + 1);
+    return false;
+  }
+  return { remote: shown, key, stillValid };
 }

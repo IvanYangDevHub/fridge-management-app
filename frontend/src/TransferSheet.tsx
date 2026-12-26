@@ -17,8 +17,11 @@ import type { ListToken } from './useListSync';
 export type TransferRequest = { key: string; householdId: string; householdName: string; items: ShoppingItem[] };
 /** Batches sent without an answer, kept by the Shell so closing or replacing the panel never loses them (§3.9.5). */
 export type UnresolvedTransfer = { householdId: string; householdName: string; attempts: Attempt[] };
-/** A batch that was written while a save was stuck: its food appears in the inventory once that save ends (§3.10). */
-export type TransferSyncing = { householdId: string; count: number };
+/**
+ * A batch that was written while a save was stuck: its food appears in the inventory once that save ends (§3.10).
+ * Every batch is its own entry, so a second one never hides how many of the first are still on their way.
+ */
+export type TransferSyncing = { householdId: string; batch: string; count: number };
 
 /** What the panel needs from the Shell. */
 export type TransferHost = {
@@ -32,10 +35,15 @@ export type TransferHost = {
   unresolved: UnresolvedTransfer | null;
   setAttempts: (attempts: Attempt[]) => void;
   hideShopping: (ids: string[]) => void;
-  setSyncing: (syncing: TransferSyncing | null) => void;
+  /** A batch starts waiting for a stuck save; `endSyncing` removes only that batch. */
+  startSyncing: (syncing: TransferSyncing) => void;
+  endSyncing: (batch: string) => void;
   showInventory: () => void;
-  /** Reads both lists again a few times in the background (a success while an older batch is still unresolved). */
-  resyncSoon: () => void;
+  /**
+   * Reads both lists again a few times in the background (a success while an older batch is still unresolved), for
+   * the household the tokens belong to only.
+   */
+  resyncSoon: (tokens: { shopping: ListToken; inventory: ListToken }) => void;
 };
 
 type Phase = 'loading' | 'ready' | 'submitting' | 'refreshing' | 'committed';
@@ -53,6 +61,11 @@ type State = {
   slow: boolean;
   /** The batch was written but a stuck save keeps a list from showing it yet. */
   late: boolean;
+  /**
+   * Said once when the suggestions first fill the draft (§3.2 point 3). `rows` is the draft as it was then: until it
+   * changes, the footer's summary says the same thing, so it is left out of the live region.
+   */
+  ready: { note: string; rows: DraftRow[] } | null;
 };
 
 const suggestTimeout = 8000;
@@ -102,7 +115,7 @@ export function TransferSheet({ request, host }: { request: TransferRequest; hos
     return {
       rows, phase: 'loading', pending, needsRecheck, showErrors: false, confirm: null,
       notice: rows.some((row) => row.conflict) ? versionNotice() : null, suggestFailed: false,
-      error: needsRecheck ? { kind: 'unknown', network: false, reopened: true, failed: false } : null, slow: false, late: false,
+      error: needsRecheck ? { kind: 'unknown', network: false, reopened: true, failed: false } : null, slow: false, late: false, ready: null,
     };
   });
   const stateRef = useRef(state);
@@ -155,9 +168,25 @@ export function TransferSheet({ request, host }: { request: TransferRequest; hos
         // Sending and reading again cancel this request first (stopSuggestions), so an answer never edits or unlocks a
         // frozen panel; an answer for rows that changed meanwhile is matched by item, never by position.
         if (suggestions) {
-          update((st) => ({ rows: buildDraft(st.rows, suggestions, baseDate, askedFor), phase: 'ready', suggestFailed: false }), again ? 'all' : undefined);
+          update((st) => {
+            const rows = buildDraft(st.rows, suggestions, baseDate, askedFor);
+            return { rows, phase: 'ready', suggestFailed: false, ready: st.phase === 'loading' ? { note: readyNote(rows), rows } : st.ready };
+          }, again ? retryFocus() : undefined);
         } else if (!again) update((st) => ({ rows: buildDraft(st.rows, null, baseDate), phase: 'ready', suggestFailed: true }));
       });
+  }
+
+  /**
+   * The retry button goes once suggestions come back: only when it still holds focus does focus move on, to the
+   * confirmation's "留下" while closing asks, otherwise to "全選" (§3.9.1). Focus the family put elsewhere stays there.
+   */
+  function retryFocus(): Focus | undefined {
+    if (document.activeElement?.id !== 'transfer-suggest-retry') return undefined;
+    return stateRef.current.confirm ? 'stay' : 'all';
+  }
+  function retrySuggestions(event: SyntheticEvent) {
+    if (lock.block(event)) return;
+    loadSuggestions(true);
   }
 
   useEffect(() => {
@@ -386,22 +415,26 @@ export function TransferSheet({ request, host }: { request: TransferRequest; hos
     }
     host.hideShopping(result.deletedShoppingItemIds);
     const pending = keepAttempts(withoutDeleted(stateRef.current.pending, s.deleted));
+    // Older batches are still unsure: read both lists again in the background now, whatever a stuck save does (§3.9.5).
+    if (pending.length) host.resyncSoon(tokens);
     patch({ phase: 'committed', pending, confirm: null }, 'done');
     const seqAt200 = tokens.inventory.readSeq;
     const deadline = Date.now() + syncDeadline;
+    // Versions that cannot be compared keep the listed food; reading the list again corrects it (§3.10).
+    const correct = () => queueMicrotask(() => void lists.inventory.syncLatest(tokens.inventory));
     const shopping = await lists.shopping.apply((current) => current.filter((item) => !s.deleted.has(item.id)), tokens.shopping, deadline);
-    const inventory = shopping && await lists.inventory.apply(inventoryChange(result.createdInventoryItems, tokens.inventory, seqAt200), tokens.inventory, deadline);
+    const inventory = shopping && await lists.inventory.apply(inventoryChange(result.createdInventoryItems, tokens.inventory, seqAt200, correct), tokens.inventory, deadline);
     if (!shopping || !inventory) return;
     const waits = [shopping, inventory].flatMap((applied) => typeof applied === 'object' ? [applied.settled] : []);
     if (waits.length) {
       if (!s.closed) patch({ late: true });
-      if (typeof inventory === 'object') host.setSyncing({ householdId, count: s.count });
+      const batch = crypto.randomUUID();
+      if (typeof inventory === 'object') host.startSyncing({ householdId, batch, count: s.count });
       const settled = await Promise.all(waits);
-      host.setSyncing(null);
+      host.endSyncing(batch);
       if (settled.includes(false)) return;
     }
     s.settled = true;
-    if (pending.length) host.resyncSoon();
     if (s.closed || host.closing.current) return;
     s.toasted = true;
     host.close(() => toastSuccess(false));
@@ -437,6 +470,7 @@ export function TransferSheet({ request, host }: { request: TransferRequest; hos
   const conflictChecked = checked.filter((row) => row.conflict).length;
   const conflictRows = rows.filter((row) => row.conflict);
   const pendingIds = pendingIdsOf(pending);
+  const summary = undated ? `${undated} 件還沒設到期日，也可以直接入庫，之後再補。` : '';
   const footMessage = phase === 'committed' ? state.late ? '已成功加入庫存，清單仍在同步中。可以先關閉，不需要再送一次。' : '已成功加入庫存，正在更新清單…'
     : phase === 'submitting' ? state.slow ? '還在等待伺服器回應。可以按「停止等待」，修改都會保留。' : '正在加入庫存，請稍候…'
     : phase === 'refreshing' ? '正在重新讀取採買清單與庫存…'
@@ -446,7 +480,9 @@ export function TransferSheet({ request, host }: { request: TransferRequest; hos
     : state.needsRecheck ? '請先重新確認目前的清單，避免重複加入。'
     : conflictChecked ? '請先重新整理採買清單，或取消勾選標示的項目。'
     : showErrors ? `有 ${invalid} 件需要修正，已標在清單上。`
-    : undated ? `${undated} 件還沒設到期日，也可以直接入庫，之後再補。` : '';
+    : summary;
+  // Right after the suggestions filled the draft, the ready note already says how many have no date.
+  const quietSummary = Boolean(summary) && footMessage === summary && phase === 'ready' && state.ready?.rows === rows;
   const refreshButton = <button type="button" className="btn secondary" id="transfer-refresh" {...lockProps(lock, frozen || lists.shopping.pending, loading)}
     onClick={(event) => void refreshList(event)}>{phase === 'refreshing' ? <Spinner /> : icons.refresh}重新整理採買清單</button>;
   const refreshFailed = <p className="field-error">{icons.alert}<span>沒有更新成功，請檢查網路後再試一次。</span></p>;
@@ -494,7 +530,7 @@ export function TransferSheet({ request, host }: { request: TransferRequest; hos
         {state.suggestFailed && <div className="transfer-notice" role="status">
           <strong>{icons.alert}暫時拿不到建議</strong>
           <p>已先帶入「冷藏、不設到期日」，可以直接修改後入庫。</p>
-          <button type="button" className="btn secondary" disabled={frozen} onClick={() => loadSuggestions(true)}>{icons.refresh}重新取得建議</button>
+          <button type="button" className="btn secondary" id="transfer-suggest-retry" {...lockProps(lock, frozen)} onClick={retrySuggestions}>{icons.refresh}重新取得建議</button>
         </div>}
         {rows.length > 0 && <>
           <div className="transfer-bar">
@@ -519,7 +555,8 @@ export function TransferSheet({ request, host }: { request: TransferRequest; hos
           </div>
         </div>}
         <p className={`transfer-foot-msg${showErrors ? ' is-error' : ''}`} id="transfer-foot-msg" role={showErrors ? 'alert' : undefined}
-          aria-live={showErrors ? undefined : 'polite'} hidden={Boolean(confirm)}>{footMessage}</p>
+          aria-live={showErrors ? undefined : 'polite'} hidden={Boolean(confirm)}>{quietSummary ? <span aria-hidden="true">{footMessage}</span> : footMessage}</p>
+        <p className="sr-only" id="transfer-ready-live" aria-live="polite">{state.ready?.note}</p>
         {!confirm && <div className="sheet-foot-actions transfer-actions">
           {phase === 'committed' ? null : phase === 'submitting' && state.slow
             ? <button type="button" className="btn ghost" onClick={stopWaiting}>停止等待</button>
@@ -531,6 +568,12 @@ export function TransferSheet({ request, host }: { request: TransferRequest; hos
       </div>
     </form>
   </Sheet>;
+}
+
+/** §3.2 point 3: "已帶入 N 件的建議，K 件還沒設到期日", also when every item has a date. */
+function readyNote(rows: DraftRow[]) {
+  const undated = rows.filter((row) => row.checked && !row.expiresAt && row.pick !== 'none').length;
+  return `已帶入 ${rows.length} 件的建議，${undated} 件還沒設到期日`;
 }
 
 /** Enter in a name field never sends the batch, but while an input method composes it picks the candidate (§7). */

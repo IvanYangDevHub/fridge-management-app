@@ -216,23 +216,48 @@ export function unsureIdsOf(pending: Attempt[]) {
   return new Set(pending.flatMap((attempt) => attempt.ids.filter((id) => !attempt.confirmed.includes(id))));
 }
 
-const versionOf = (item: FoodItem) => Number.isFinite(item.version) ? item.version! : -1;
+const versionOf = (item: FoodItem) => typeof item.version === 'number' && Number.isFinite(item.version) ? item.version : null;
 
 /**
- * Adds the food a batch created to the inventory, at the moment the change is shown: an ID already listed keeps the
- * newer of the two, and an ID missing from a list read after the 200 (`appliedSeq` past `seqAt200`) was deleted since,
- * so it is not put back.
+ * Which of two rows with the same ID stays: the other one only replaces `kept` when both have a valid version and its
+ * version is strictly higher. A tie keeps `kept`; a missing or invalid version on either side keeps `kept` too and is
+ * reported as not comparable (`uncertain`), since nothing says which one is newer.
  */
-export function inventoryChange(created: FoodItem[], token: ListToken, seqAt200: number) {
+function newer(kept: FoodItem, other: FoodItem) {
+  const a = versionOf(kept);
+  const b = versionOf(other);
+  if (a === null || b === null) return { item: kept, uncertain: true };
+  return { item: b > a ? other : kept, uncertain: false };
+}
+
+/**
+ * Adds the food a batch created to the inventory, at the moment the change is shown: every ID appears once (duplicates
+ * already in the list are merged too), an ID already listed is only replaced by a strictly newer valid version, and an
+ * ID missing from a list read after the 200 (`appliedSeq` past `seqAt200`) was deleted since, so it is not put back.
+ * `onUncertain` runs when versions could not be compared, so the caller reads the list again to correct it (§3.10).
+ */
+export function inventoryChange(created: FoodItem[], token: ListToken, seqAt200: number, onUncertain?: () => void) {
   return (current: FoodItem[]) => {
     const readSince = token.appliedSeq > seqAt200;
-    const byId = new Map(created.map((item) => [item.id, item]));
-    const merged = current.map((item) => {
-      const fresh = byId.get(item.id);
-      byId.delete(item.id);
-      return fresh && versionOf(fresh) > versionOf(item) ? fresh : item;
-    });
-    return readSince ? merged : [...byId.values(), ...merged];
+    let uncertain = false;
+    const merge = (into: Map<string, FoodItem>, item: FoodItem) => {
+      const kept = into.get(item.id);
+      if (!kept) { into.set(item.id, item); return; }
+      const picked = newer(kept, item);
+      uncertain ||= picked.uncertain;
+      into.set(item.id, picked.item);
+    };
+    const byId = new Map<string, FoodItem>();
+    for (const item of current) merge(byId, item);
+    const fresh = new Map<string, FoodItem>();
+    for (const item of created) merge(fresh, item);
+    const added: FoodItem[] = [];
+    for (const item of fresh.values()) {
+      if (byId.has(item.id)) merge(byId, item);
+      else if (!readSince) added.push(item);
+    }
+    if (uncertain) onUncertain?.();
+    return [...added, ...byId.values()];
   };
 }
 

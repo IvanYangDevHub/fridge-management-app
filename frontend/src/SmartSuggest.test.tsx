@@ -93,8 +93,8 @@ test('asks once typing pauses for 350 ms, only for the last name, and drops olde
   expect(smart()).not.toBeNull();
   await wait(1000);
   expect(calls).toHaveLength(1);
-  // Announced once per name.
-  expect(live()).toHaveTextContent('找到上次紀錄的建議，可按套用');
+  // Announced once per name: coming back to it says nothing again (the region was emptied when it went).
+  expect(live()).toHaveTextContent(/^$/);
 });
 
 test('an older answer arriving late is never shown, and a failure clears the earlier suggestion', async () => {
@@ -502,4 +502,55 @@ test('a "套用" pressed as the day changes takes its fallen focus to the name f
   fireEvent.click(apply);
   expect(smart()).toBeNull();
   expect(quantity).toHaveFocus();
+});
+
+test('DR-04: "套用" pressed after midnight with nothing rendered since writes nothing and asks again for today', async () => {
+  setup();
+  type('冷凍水餃');
+  await wait(350);
+  expect(smart()).toHaveTextContent('60 天後到期（2月24日）');
+  const before = { date: dateValue(), category: (screen.getByLabelText('分類') as HTMLSelectElement).value };
+  expect(screen.getByRole('radio', { name: '冷藏' })).toBeChecked();
+  // The clock crosses midnight; no render happens before the press.
+  vi.setSystemTime(new Date('2026-12-27T00:01:00+08:00'));
+  const apply = screen.getByRole('button', { name: '套用' });
+  apply.focus();
+  fireEvent.click(apply);
+  // Not one field took yesterday's suggestion.
+  expect(dateValue()).toBe(before.date);
+  expect(dateValue()).not.toBe(addDays(today, 60));
+  expect(screen.getByLabelText('分類')).toHaveValue(before.category);
+  expect(screen.getByRole('radio', { name: '冷藏' })).toBeChecked();
+  expect(screen.queryByRole('button', { name: '復原' })).not.toBeInTheDocument();
+  expect(smart()).toBeNull();
+  expect(nameField()).toHaveFocus();
+  // The name is asked again for the new day, and that answer can be applied.
+  await wait(350);
+  expect(calls.at(-1)).toMatchObject({ names: ['冷凍水餃'], baseDate: '2026-12-27' });
+  expect(smart()).toHaveTextContent('60 天後到期（2月25日）');
+  fireEvent.click(screen.getByRole('button', { name: '套用' }));
+  expect(dateValue()).toBe(addDays('2026-12-27', 60));
+});
+
+test('DR-06: two names in a row with the same announcement are both announced; the region stays and is emptied in between', async () => {
+  answers.冷凍包子 = { location: 'freezer', category: 'staple', days: 30, source: 'preset' };
+  setup();
+  const region = live();
+  type('冷凍水餃');
+  await wait(350);
+  expect(region).toHaveTextContent('有系統建議，可按套用');
+  type('冷凍包子');
+  // The old suggestion is gone at once: the region (the same node) is emptied.
+  expect(smart()).toBeNull();
+  expect(live()).toBe(region);
+  expect(region).toHaveTextContent(/^$/);
+  await wait(350);
+  // Same words for another name: written again into an empty region, so it is announced.
+  expect(live()).toBe(region);
+  expect(region).toHaveTextContent('有系統建議，可按套用');
+  // Back to the first name: already announced, so nothing is said again.
+  type('冷凍水餃');
+  await wait(350);
+  expect(smart()).not.toBeNull();
+  expect(region).toHaveTextContent(/^$/);
 });

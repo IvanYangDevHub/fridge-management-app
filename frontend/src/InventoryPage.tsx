@@ -103,9 +103,12 @@ function Inventory({ app, active }: { app: ShellApp; active: FoodItem[] }) {
   const searched = active.filter((item) => !needle || item.name.toLocaleLowerCase().includes(needle));
   const visible = searched.filter(matches(filter));
 
+  // Every batch still waiting in this household counts (§3.10 point 6).
+  const syncingCount = app.transferSyncing.filter((entry) => entry.householdId === lists.scope.householdId).reduce((sum, entry) => sum + entry.count, 0);
+
   return <>
-    {app.transferSyncing && app.transferSyncing.householdId === lists.scope.householdId && <div className="narrow"><div className="transfer-notice is-done" role="status" id="inv-syncing">
-      <strong>{icons.refresh}剛轉入的 {app.transferSyncing.count} 件還在同步</strong>
+    {syncingCount > 0 && <div className="narrow"><div className="transfer-notice is-done" role="status" id="inv-syncing">
+      <strong>{icons.refresh}剛轉入的 {syncingCount} 件還在同步</strong>
       <p>已成功加入庫存，稍後會自動出現在這裡，不需要再送一次。</p>
     </div></div>}
     {active.length === 0 && !query

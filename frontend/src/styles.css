@@ -754,7 +754,13 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; a
 .transfer-actions > .primary { flex: 3 1 12rem; min-height: 52px; font-size: var(--fs-md); line-height: 1.35; text-align: center; }
 .transfer-sheet .primary .spinner { flex: none; width: 16px; height: 16px; }
 @media (min-width: 600px) and (max-width: 959px) { .transfer-sheet { width: min(100%, 600px); margin-inline: auto; } }
-@media (min-width: 960px) { .transfer-dock { bottom: var(--s5); } .transfer-sheet { width: 480px; } }
+/* Desktop: the toast and the update prompt start 24px from the bottom too, so the sticky dock keeps that 24px and sits
+   above whichever of them is shown (§11: they push it up, never cover it). */
+@media (min-width: 960px) {
+  .transfer-dock { bottom: calc(var(--s5) + var(--toast-h) + var(--float-gap) + var(--update-h)); }
+  .shell.update-visible .transfer-dock { bottom: calc(var(--s5) + var(--toast-h) + var(--float-gap) + var(--update-h) + var(--s3)); }
+  .transfer-sheet { width: 480px; }
+}
 /* #59 §6 矮視窗：標題、清單與底部一起捲動，每張卡片與按鈕都捲得到 */
 .transfer-sheet.is-compact .sheet-frame { overflow-y: auto; }
 .transfer-sheet.is-compact :is(.sheet-form, .sheet-body) { flex: none; max-height: none; overflow: visible; }

@@ -17,7 +17,7 @@ import { MAX_TRANSFER, unsureIdsOf, type Attempt } from './transferDraft';
 import type { ShoppingItem } from './shoppingApi';
 import { Banner, icons, PageHeader } from './ui';
 import { UpdateContext, UpdatePrompt } from './UpdatePrompt';
-import { useListSync, type ListFeedback } from './useListSync';
+import { useListSync, type ListFeedback, type ListToken } from './useListSync';
 import type { SaveOutcome } from './useListSync';
 
 /** `deleteId` marks the undo toast of a delayed deletion, so it can be taken away once that deletion is sent. */
@@ -111,7 +111,8 @@ export type ShellApp = {
   /** Bought items in a batch sent without a clear answer, in the household open now (§3.9.5). */
   unresolvedTransferIds: string[];
   /** A moved batch the inventory does not show yet (§3.10 point 6). */
-  transferSyncing: TransferSyncing | null;
+  /** One entry per batch still waiting; the inventory page shows them all together. */
+  transferSyncing: TransferSyncing[];
 };
 
 type PanelKind = SheetRequest['mode'] | 'use' | 'transfer';
@@ -171,7 +172,7 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
   const [transfer, setTransfer] = useState<TransferRequest | null>(null);
   const [transferHidden, setTransferHidden] = useState<string[]>([]);
   const [unresolvedTransfer, setUnresolvedTransfer] = useState<UnresolvedTransfer | null>(null);
-  const [transferSyncing, setTransferSyncing] = useState<TransferSyncing | null>(null);
+  const [transferSyncing, setTransferSyncing] = useState<TransferSyncing[]>([]);
   const resyncTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const useReturnFocus = useRef<HTMLElement | null>(null);
   const [hiddenDeletes, setHiddenDeletes] = useState<string[]>([]);
@@ -264,11 +265,15 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
     navigate('/inventory');
     requestAnimationFrame(() => document.querySelector<HTMLElement>('main h1')?.focus());
   }
-  function resyncSoon() {
+  /**
+   * §3.9.5 point 6: reads both lists 5, 15 and 30 s after a success while older batches are unresolved. The reads use
+   * the tokens of the household the batch went to, so they never touch another one; switching households cancels them.
+   */
+  function resyncSoon(tokens: { shopping: ListToken; inventory: ListToken }) {
     for (const delay of [5000, 15_000, 30_000]) resyncTimers.current.push(setTimeout(() => {
       const { shopping, inventory } = listsNow.current;
-      void shopping.syncLatest(shopping.token());
-      void inventory.syncLatest(inventory.token());
+      void shopping.syncLatest(tokens.shopping);
+      void inventory.syncLatest(tokens.inventory);
     }, delay));
   }
   function focusFoodAction(id: string | null) {
@@ -430,7 +435,9 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
     householdRef.current = householdScope;
     setUnconfirmedDeletes([]);
     setTransferHidden([]);
-    setTransferSyncing(null);
+    setTransferSyncing([]);
+    resyncTimers.current.forEach(clearTimeout);
+    resyncTimers.current = [];
     // An open transfer panel tells about its own batches as it closes (§3.9.10).
     if (unresolvedTransfer && !transfer) lists.setToast({ message: `無法確認「${unresolvedTransfer.householdName}」剛才的轉入是否完成，請回到該家庭查看庫存` });
     setUnresolvedTransfer(null);
@@ -523,7 +530,8 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
     setAttempts: (attempts: Attempt[]) => setUnresolvedTransfer(attempts.length && transfer
       ? { householdId: transfer.householdId, householdName: transfer.householdName, attempts } : null),
     hideShopping: (ids) => setTransferHidden((hidden) => [...new Set([...hidden, ...ids])]),
-    setSyncing: setTransferSyncing,
+    startSyncing: (entry) => setTransferSyncing((entries) => [...entries, entry]),
+    endSyncing: (batch) => setTransferSyncing((entries) => entries.filter((entry) => entry.batch !== batch)),
   };
   const fab = lists.ready && lists.inventory.ready && (pathname === '/today' || pathname === '/inventory');
   // §1.5: the household page and a list page without any copy to show explain being offline themselves.

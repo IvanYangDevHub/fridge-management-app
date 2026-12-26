@@ -114,7 +114,7 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
   const [composing, setComposing] = useState(false);
   const committedName = useRef(form.name);
   if (!composing) committedName.current = form.name;
-  const { remote, key } = useRemoteSuggestion(lists.scope?.householdId, committedName.current, !editing && !lock.readOnly, composing);
+  const { remote, key, stillValid } = useRemoteSuggestion(lists.scope?.householdId, committedName.current, !editing && !lock.readOnly, composing);
   const [applied, setApplied] = useState<Applied | null>(null);
   const shownApplied = applied?.key === key ? applied : null;
   const [live, setLive] = useState('');
@@ -295,7 +295,10 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
   const applicable = differing.filter((field) => form.sources[field] !== 'user' && !(field === 'expiresAt' && heldDate));
   const kept = differing.filter((field) => form.sources[field] === 'user');
   useEffect(() => {
-    if (!remote || announced.current.has(remote.key)) return;
+    // The live region stays; it is emptied when the suggestion goes, so the next name's suggestion is announced even
+    // when it says the same words.
+    if (!remote) { setLive(''); return; }
+    if (announced.current.has(remote.key)) return;
     announced.current.add(remote.key);
     setLive(`${remote.suggestion.source === 'history' ? '找到上次紀錄的建議' : '有系統建議'}${applicable.length ? '，可按套用' : differing.length ? '，你設定的欄位不會被覆蓋' : '，已帶入'}`);
   }, [remote?.key]);
@@ -313,7 +316,12 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
   });
 
   function applySuggestion() {
-    // `remote` is only ever the suggestion for this render's household, day and name.
+    // `remote` is the suggestion for the last render's household, day and name; the day may have turned since (§4.2).
+    if (!stillValid()) {
+      // The pressed button goes with the suggestion: its fallen focus goes to the name field.
+      smartFocus.current = 'apply';
+      return;
+    }
     const prev: Applied['prev'] = {};
     const patch: Partial<Form> = {};
     const sources = { ...form.sources };

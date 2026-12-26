@@ -9,6 +9,7 @@ import { localDate } from './food';
 import type { FoodItem } from './inventoryApi';
 import { Shell, useLists } from './Shell';
 import type { ShoppingItem } from './shoppingApi';
+import styles from './styles.css?raw';
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
 const today = localDate();
@@ -530,6 +531,8 @@ test('without suggestions everything starts in the fridge with no date; asking a
   await settle();
   expect(screen.getByText('暫時拿不到建議')).toBeInTheDocument();
   server.suggest = null;
+  // A real press focuses the button; it is about to go, so focus moves on to "全選".
+  screen.getByRole('button', { name: '重新取得建議' }).focus();
   fireEvent.click(screen.getByRole('button', { name: '重新取得建議' }));
   await waitFor(() => expect(screen.queryByText('暫時拿不到建議')).not.toBeInTheDocument());
   expect(screen.getByRole('button', { name: '全部取消勾選' })).toHaveFocus();
@@ -1402,4 +1405,279 @@ test('the shopping list shows its empty state while the last transferred items w
   expect(screen.getByRole('heading', { name: '採買清單是空的' })).toBeInTheDocument();
   await act(async () => { release(); });
   await settle();
+});
+
+const inventoryReads = (fetcher: ReturnType<typeof serve>['fetcher']) =>
+  fetcher.mock.calls.filter(([path, options]) => path === '/api/households/home/inventory' && ((options as RequestInit | undefined)?.method ?? 'GET') === 'GET').length;
+
+test('DR-01: food the response lists without a comparable version keeps the listed row, and the inventory is read again', async () => {
+  const tea: FoodItem = { id: 'tea', name: '綠茶', quantity: 1, unit: '瓶', location: 'fridge', category: 'other', expiresAt: null, createdAt: '', status: 'active' };
+  const { server, fetcher } = serve([bought('milk', '鮮奶')], [tea]);
+  // The batch answers with a row for an ID the inventory already lists without a version.
+  server.convert = () => json({ createdInventoryItems: [{ ...tea, name: '舊綠茶', quantity: 9, version: 1 }], deletedShoppingItemIds: ['milk'] });
+  open('/inventory');
+  expect(await screen.findByText('綠茶')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('link', { name: '採買' }));
+  await openTransfer();
+  const before = inventoryReads(fetcher);
+  fireEvent.click(submitButton());
+  expect(await screen.findByText('已將 1 件食材加入庫存')).toBeInTheDocument();
+  await settle();
+  // The applied change's own reread plus the corrective one for the versions that could not be compared.
+  await waitFor(() => expect(inventoryReads(fetcher)).toBeGreaterThanOrEqual(before + 2));
+  fireEvent.click(screen.getByRole('link', { name: '庫存' }));
+  expect(await screen.findByText('綠茶')).toBeInTheDocument();
+  expect(screen.queryByText('舊綠茶')).not.toBeInTheDocument();
+  expect(document.querySelectorAll('[data-food-id="tea"]')).toHaveLength(1);
+});
+
+test('DR-02: a success while an older batch is unresolved schedules the 5/15/30 s rereads at once, even while a save is stuck', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const { server, fetcher } = serve([bought('milk', '鮮奶'), bought('eggs', '土雞蛋'), { id: 'todo', name: '蔥', completed: false, version: 1 }]);
+  server.convert = () => { throw new TypeError('offline'); };
+  open();
+  await openTransfer();
+  fireEvent.click(screen.getByRole('checkbox', { name: '轉入 土雞蛋' }));
+  fireEvent.click(submitButton());
+  expect(await screen.findByText(/連線中斷了。/)).toBeInTheDocument();
+  await act(async () => { window.dispatchEvent(new Event('online')); });
+  fireEvent.click(await screen.findByRole('button', { name: '重新確認' }));
+  expect(await screen.findByText('項目目前仍在採買清單')).toBeInTheDocument();
+  // A shopping save hangs from now on: the batch's shopping change has to wait for it.
+  let release!: () => void;
+  const realFetch = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation(async (path: string, options: RequestInit = {}) => {
+    if (path.includes('/shopping/item') && options.method === 'PUT') await new Promise<void>((resolve) => { release = resolve; });
+    return realFetch(path, options);
+  });
+  fireEvent.click(screen.getByRole('checkbox', { name: '蔥' }));
+  await settle();
+  server.convert = null;
+  fireEvent.click(screen.getByRole('checkbox', { name: '轉入 鮮奶' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: '轉入 土雞蛋' }));
+  const timers = vi.spyOn(globalThis, 'setTimeout');
+  fireEvent.click(submitButton());
+  await waitFor(() => expect(document.getElementById('transfer-done')).toHaveFocus());
+  // Scheduled right at the 200, not after the stuck save.
+  const delays = timers.mock.calls.map(([, delay]) => delay);
+  expect(delays).toEqual(expect.arrayContaining([5000, 15_000, 30_000]));
+  timers.mockRestore();
+  const before = inventoryReads(fetcher);
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+  expect(inventoryReads(fetcher)).toBeGreaterThan(before);
+  // Another household cancels the rest: nothing more is read for this one.
+  const cleared = vi.spyOn(globalThis, 'clearTimeout');
+  act(() => switchHousehold('other'));
+  expect(cleared.mock.calls.length).toBeGreaterThanOrEqual(3);
+  cleared.mockRestore();
+  const afterSwitch = inventoryReads(fetcher);
+  await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+  expect(inventoryReads(fetcher)).toBe(afterSwitch);
+  await act(async () => { release(); });
+});
+
+test('DR-03: two batches waiting at once each keep their own count; one ending leaves the other\'s', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const tea: FoodItem = { id: 'tea', name: '綠茶', quantity: 1, unit: '瓶', location: 'fridge', category: 'other', expiresAt: null, createdAt: '', status: 'active', version: 1 };
+  const { server, fetcher } = serve([bought('milk', '鮮奶'), bought('eggs', '土雞蛋'), bought('tofu', '豆腐'), { id: 'todo', name: '蔥', completed: false, version: 1 }], [tea]);
+  let releaseInventory!: () => void;
+  let releaseShopping!: () => void;
+  const realFetch = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation(async (path: string, options: RequestInit = {}) => {
+    if (path.includes('/inventory/item') && options.method === 'PUT') {
+      await new Promise<void>((resolve) => { releaseInventory = resolve; });
+      const consumed = { ...tea, status: 'consumed', version: 2 } as FoodItem;
+      server.inventory = server.inventory.map((item) => item.id === tea.id ? consumed : item);
+      return json(consumed);
+    }
+    if (path.includes('/shopping/item') && options.method === 'PUT') await new Promise<void>((resolve) => { releaseShopping = resolve; });
+    return realFetch(path, options);
+  });
+  // An inventory save hangs.
+  open('/inventory');
+  fireEvent.click(await screen.findByRole('button', { name: '用掉 綠茶' }));
+  fireEvent.click(screen.getByRole('button', { name: '全部用完' }));
+  await settle();
+  fireEvent.click(screen.getByRole('link', { name: '採買' }));
+  // First batch: 鮮奶 only, waiting for the inventory save.
+  await openTransfer();
+  fireEvent.click(screen.getByRole('checkbox', { name: '轉入 土雞蛋' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: '轉入 豆腐' }));
+  fireEvent.click(submitButton());
+  await waitFor(() => expect(document.getElementById('transfer-done')).toHaveFocus());
+  await act(async () => { await vi.advanceTimersByTimeAsync(8000); });
+  fireEvent.keyDown(document, { key: 'Escape' });
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  // Second batch: 2 items, waiting for the inventory save and for a shopping save that hangs too.
+  await openTransfer();
+  fireEvent.click(screen.getByRole('checkbox', { name: '蔥' }));
+  await settle();
+  fireEvent.click(submitButton());
+  await waitFor(() => expect(document.getElementById('transfer-done')).toHaveFocus());
+  await act(async () => { await vi.advanceTimersByTimeAsync(8000); });
+  fireEvent.keyDown(document, { key: 'Escape' });
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  fireEvent.click(screen.getAllByRole('button', { name: '查看庫存' })[0]);
+  // Both batches count: the second does not replace the first.
+  expect(await screen.findByText('剛轉入的 3 件還在同步')).toBeInTheDocument();
+  // The inventory save ends: the first batch is done, the second still waits for the shopping save.
+  await act(async () => { releaseInventory(); });
+  await settle();
+  // (The "用掉" panel's own late close steps back a page, as in the test above.)
+  fireEvent.click(screen.getByRole('link', { name: '庫存' }));
+  expect(await screen.findByText('剛轉入的 2 件還在同步')).toBeInTheDocument();
+  await act(async () => { releaseShopping(); });
+  await waitFor(() => expect(document.getElementById('inv-syncing')).not.toBeInTheDocument());
+});
+
+test('DR-03: switching households clears every batch still syncing', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const tea: FoodItem = { id: 'tea', name: '綠茶', quantity: 1, unit: '瓶', location: 'fridge', category: 'other', expiresAt: null, createdAt: '', status: 'active', version: 1 };
+  const { fetcher } = serve([bought('milk', '鮮奶')], [tea]);
+  const realFetch = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation(async (path: string, options: RequestInit = {}) => {
+    if (path.includes('/inventory/item') && options.method === 'PUT') await new Promise<void>(() => undefined);
+    return realFetch(path, options);
+  });
+  open('/inventory');
+  fireEvent.click(await screen.findByRole('button', { name: '用掉 綠茶' }));
+  fireEvent.click(screen.getByRole('button', { name: '全部用完' }));
+  await settle();
+  fireEvent.click(screen.getByRole('link', { name: '採買' }));
+  await openTransfer();
+  fireEvent.click(submitButton());
+  await waitFor(() => expect(document.getElementById('transfer-done')).toHaveFocus());
+  await act(async () => { await vi.advanceTimersByTimeAsync(8000); });
+  fireEvent.keyDown(document, { key: 'Escape' });
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  fireEvent.click(screen.getAllByRole('button', { name: '查看庫存' })[0]);
+  expect(await screen.findByText('剛轉入的 1 件還在同步')).toBeInTheDocument();
+  act(() => switchHousehold('other'));
+  act(() => switchHousehold('home'));
+  await settle();
+  expect(document.getElementById('inv-syncing')).not.toBeInTheDocument();
+});
+
+test('DR-05: offline, "重新取得建議" keeps its focus, says why, sends nothing, and unlocks when back online', async () => {
+  const { server } = serve([bought('dump', '冷凍水餃')]);
+  server.suggest = () => new Response(null, { status: 500 });
+  open();
+  await openTransfer();
+  const retry = screen.getByRole('button', { name: '重新取得建議' });
+  await act(async () => { window.dispatchEvent(new Event('offline')); });
+  expect(retry).toHaveAttribute('aria-disabled', 'true');
+  expect(retry).not.toBeDisabled();
+  expect(retry).toHaveAccessibleDescription(/目前離線/);
+  server.suggest = null;
+  const asked = server.suggestCalls.length;
+  retry.focus();
+  fireEvent.click(retry);
+  await settle();
+  expect(server.suggestCalls).toHaveLength(asked);
+  expect(retry).toHaveFocus();
+  expect(await screen.findByText('目前離線，內容已保留，連線後可轉入庫存。')).toBeInTheDocument();
+  expect(screen.getByText('暫時拿不到建議')).toBeInTheDocument();
+  await act(async () => { window.dispatchEvent(new Event('online')); });
+  await waitFor(() => expect(retry).not.toHaveAttribute('aria-disabled'));
+  fireEvent.click(retry);
+  await waitFor(() => expect(screen.queryByText('暫時拿不到建議')).not.toBeInTheDocument());
+  expect(server.suggestCalls).toHaveLength(asked + 1);
+});
+
+test('DR-07: once the suggestions fill the draft, a polite region says so once, also when every item has a date', async () => {
+  const { server } = serve([bought('milk', '鮮奶'), bought('dump', '冷凍水餃')]);
+  open();
+  fireEvent.click(await dock());
+  const region = document.getElementById('transfer-ready-live')!;
+  expect(region).toHaveAttribute('aria-live', 'polite');
+  expect(region).toHaveClass('sr-only');
+  expect(region).toHaveTextContent(/^$/);
+  await waitFor(() => expect(document.getElementById('transfer-body')).toHaveAttribute('aria-busy', 'false'));
+  expect(region).toHaveTextContent('已帶入 2 件的建議，0 件還沒設到期日');
+  expect(document.getElementById('transfer-foot-msg')).toHaveTextContent(/^$/);
+  fireEvent.click(screen.getByRole('button', { name: '取消' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+  // With items without a date: the footer still shows its summary, left out of its live region until the draft changes.
+  server.shopping = [bought('milk', '鮮奶'), bought('eggs', '土雞蛋')];
+  act(() => switchHousehold('other'));
+  act(() => switchHousehold('home'));
+  await openTransfer();
+  const note = document.getElementById('transfer-ready-live')!;
+  expect(note).toHaveTextContent('已帶入 2 件的建議，1 件還沒設到期日');
+  const foot = document.getElementById('transfer-foot-msg')!;
+  expect(foot).toHaveTextContent('1 件還沒設到期日，也可以直接入庫，之後再補。');
+  expect(foot.querySelector('[aria-hidden="true"]')).toHaveTextContent('1 件還沒設到期日');
+  fireEvent.click(within(card('鮮奶')).getByRole('button', { name: '不設效期' }));
+  expect(foot).toHaveTextContent('1 件還沒設到期日，也可以直接入庫，之後再補。');
+  expect(foot.querySelector('[aria-hidden="true"]')).toBeNull();
+  // Said once: later changes leave the note as it was.
+  fireEvent.click(within(card('土雞蛋')).getByRole('button', { name: '+3天' }));
+  expect(note).toHaveTextContent('已帶入 2 件的建議，1 件還沒設到期日');
+  expect(document.querySelectorAll('#transfer-ready-live')).toHaveLength(1);
+});
+
+test('DR-07: suggestions that failed and then come back on asking again are not announced as the first fill', async () => {
+  const { server } = serve([bought('eggs', '土雞蛋')]);
+  server.suggest = () => new Response(null, { status: 500 });
+  open();
+  await openTransfer();
+  expect(document.getElementById('transfer-ready-live')).toHaveTextContent(/^$/);
+  server.suggest = null;
+  fireEvent.click(screen.getByRole('button', { name: '重新取得建議' }));
+  await waitFor(() => expect(screen.queryByText('暫時拿不到建議')).not.toBeInTheDocument());
+  expect(document.getElementById('transfer-ready-live')).toHaveTextContent(/^$/);
+  expect(document.getElementById('transfer-foot-msg')!.querySelector('[aria-hidden="true"]')).toBeNull();
+});
+
+test('DR-09: a suggestion retry answering while closing asks never takes focus from the confirmation', async () => {
+  const { server } = serve([bought('milk', '鮮奶'), bought('dump', '冷凍水餃')]);
+  server.suggest = () => new Response(null, { status: 500 });
+  open();
+  await openTransfer();
+  fireEvent.click(within(card('鮮奶')).getByRole('button', { name: '+3天' }));
+  let answer!: () => void;
+  server.suggest = (body) => new Promise((resolve) => { answer = () => resolve(json(body.names!.map(suggestionFor))); });
+  const retry = screen.getByRole('button', { name: '重新取得建議' });
+  retry.focus();
+  fireEvent.click(retry);
+  await settle();
+  fireEvent.click(screen.getByRole('button', { name: '取消' }));
+  expect(screen.getByRole('button', { name: '留下' })).toHaveFocus();
+  await act(async () => { answer(); });
+  await waitFor(() => expect(screen.queryByText('暫時拿不到建議')).not.toBeInTheDocument());
+  expect(screen.getByRole('button', { name: '留下' })).toHaveFocus();
+  expect(screen.getByRole('button', { name: '全部取消勾選' })).not.toHaveFocus();
+  expect(within(card('冷凍水餃')).getByRole('radio', { name: '冷凍' })).toBeChecked();
+});
+
+test('DR-09: the retry button holding focus while closing asks hands it to "留下" when it goes', async () => {
+  const { server } = serve([bought('milk', '鮮奶')]);
+  server.suggest = () => new Response(null, { status: 500 });
+  open();
+  await openTransfer();
+  fireEvent.click(within(card('鮮奶')).getByRole('button', { name: '+3天' }));
+  fireEvent.click(screen.getByRole('button', { name: '取消' }));
+  expect(screen.getByRole('button', { name: '留下' })).toHaveFocus();
+  let answer!: () => void;
+  server.suggest = (body) => new Promise((resolve) => { answer = () => resolve(json(body.names!.map(suggestionFor))); });
+  const retry = screen.getByRole('button', { name: '重新取得建議' });
+  retry.focus();
+  fireEvent.click(retry);
+  await settle();
+  await act(async () => { answer(); });
+  await waitFor(() => expect(screen.queryByText('暫時拿不到建議')).not.toBeInTheDocument());
+  expect(screen.getByRole('button', { name: '留下' })).toHaveFocus();
+});
+
+test('DR-08: on desktop the sticky entry keeps 24px and rises above the toast and the update prompt', () => {
+  const desktop = [...styles.matchAll(/@media \(min-width: 960px\) \{([\s\S]*?)\n\}/g)].map((match) => match[1]).join('\n');
+  const rule = (selector: string) => new RegExp(`(^|\\n)\\s*${selector.replace(/\./g, '\\.')} \\{ bottom: ([^;]+);`).exec(desktop)?.[2];
+  const base = rule('.transfer-dock');
+  expect(base).toBeDefined();
+  for (const part of ['var(--s5)', 'var(--toast-h)', 'var(--update-h)', 'var(--float-gap)']) expect(base).toContain(part);
+  const withUpdate = rule('.shell.update-visible .transfer-dock');
+  for (const part of ['var(--s5)', 'var(--toast-h)', 'var(--update-h)', 'var(--s3)']) expect(withUpdate).toContain(part);
+  // Nothing else on desktop puts it back at a bare 24px.
+  expect(styles).not.toMatch(/\.transfer-dock \{ bottom: var\(--s5\); \}/);
 });
