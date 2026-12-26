@@ -30,6 +30,11 @@ export type DraftRow = {
   expiresAt: string;
   /** The date field holds something the browser cannot read as a date (`validity.badInput`). */
   badDate: boolean;
+  /**
+   * `badDate` came from a half-typed entry the browser dropped when the row was unchecked and its fields collapsed: the
+   * date field shown again is empty, yet the entry stays invalid until the family sets a date.
+   */
+  heldDate: boolean;
   pick: ExpiryPick;
   /**
    * Where the suggestion puts the food and the date it gives (the fridge and no date for `none`, `unavailable` and
@@ -77,7 +82,7 @@ export function validDate(date: string) {
 export function blankRow(item: ShoppingItem): DraftRow {
   return {
     shoppingItemId: item.id, shoppingItemVersion: item.version ?? null, originalName: item.name, checked: true, name: item.name,
-    quantity: '1', unit: '份', location: 'fridge', category: 'other', expiresAt: '', badDate: false, pick: null,
+    quantity: '1', unit: '份', location: 'fridge', category: 'other', expiresAt: '', badDate: false, heldDate: false, pick: null,
     suggested: { location: 'fridge', expiresAt: '' }, source: 'loading', touched: {}, conflict: item.version == null, more: false, flash: false,
   };
 }

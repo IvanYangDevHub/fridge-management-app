@@ -1329,6 +1329,55 @@ test('a half-typed date survives moving the food away and back, and still blocks
   expect(server.convertCalls).toHaveLength(0);
 });
 
+test('a half-typed date survives unchecking and rechecking its row, and still blocks sending until a date is set', async () => {
+  const { server } = serve([bought('milk', '鮮奶'), bought('left', '蔥')]);
+  open();
+  await openTransfer();
+  await settle();
+  const check = within(card('鮮奶')).getByRole('checkbox', { name: /轉入/ });
+  const typed = within(card('鮮奶')).getByLabelText(/^到期日/, { selector: 'input' }) as HTMLInputElement;
+  // The family starts typing a date: the value stays '' and no change event fires; then they uncheck the row.
+  Object.defineProperty(typed, 'validity', { configurable: true, get: () => ({ badInput: true }) });
+  fireEvent.click(check);
+  expect(within(card('鮮奶')).queryByLabelText(/^到期日/, { selector: 'input' })).not.toBeInTheDocument();
+  fireEvent.click(check);
+  // The field shown again is empty (the browser dropped the entry), yet the entry is still the family's own, still invalid.
+  const date = within(card('鮮奶')).getByLabelText(/^到期日/, { selector: 'input' }) as HTMLInputElement;
+  expect(date).not.toBe(typed);
+  expect(date).toHaveValue('');
+  fireEvent.click(submitButton());
+  expect(date).toHaveFocus();
+  expect(date).toHaveAttribute('aria-invalid', 'true');
+  expect(date).toHaveAccessibleDescription(/日期無效，請重新選擇或按「不設效期」/);
+  expect(server.convertCalls).toHaveLength(0);
+  // Setting a date clears it.
+  fireEvent.change(date, { target: { value: addDays(today, 5) } });
+  expect(date).not.toHaveAttribute('aria-invalid');
+  fireEvent.click(submitButton());
+  await waitFor(() => expect(server.convertCalls).toHaveLength(1));
+});
+
+test('a half-typed date survives 全部取消勾選 then 全選, and still blocks sending and asks before closing', async () => {
+  const { server } = serve([bought('milk', '鮮奶'), bought('left', '蔥')]);
+  open();
+  await openTransfer();
+  await settle();
+  const typed = within(card('蔥')).getByLabelText(/^到期日/, { selector: 'input' }) as HTMLInputElement;
+  Object.defineProperty(typed, 'validity', { configurable: true, get: () => ({ badInput: true }) });
+  fireEvent.click(screen.getByRole('button', { name: '全部取消勾選' }));
+  expect(within(card('蔥')).queryByLabelText(/^到期日/, { selector: 'input' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '全選' }));
+  const date = within(card('蔥')).getByLabelText(/^到期日/, { selector: 'input' }) as HTMLInputElement;
+  expect(date).toHaveValue('');
+  expect(within(card('鮮奶')).getByLabelText(/^到期日/, { selector: 'input' })).not.toHaveAttribute('aria-invalid');
+  fireEvent.click(submitButton());
+  expect(date).toHaveFocus();
+  expect(date).toHaveAttribute('aria-invalid', 'true');
+  expect(server.convertCalls).toHaveLength(0);
+  fireEvent.click(screen.getByRole('button', { name: '取消' }));
+  expect(screen.getByText('剛剛的修改還沒入庫，關閉就會放棄（採買清單不會變）。')).toBeInTheDocument();
+});
+
 test('a half-typed date as the only change still asks before closing, by button or by back', async () => {
   serve([bought('left', '蔥')]);
   const router = open();
