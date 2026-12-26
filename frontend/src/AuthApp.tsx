@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createBrowserRouter, RouterProvider, useNavigate } from 'react-router';
 import { OAUTH_AUTHORIZE_PATH } from './oauth';
 import { OAuthAuthorize, OAuthNotice } from './OAuthAuthorize';
@@ -7,6 +7,7 @@ import HouseholdApp from './HouseholdApp';
 import { isNetworkError, UNAUTHORIZED_EVENT } from './network';
 import { clearOfflineData, clearOtherAccountData, readOfflineHint, type OfflineHint } from './offlineData';
 import { UpdateContext, useServiceWorkerUpdate } from './UpdatePrompt';
+import { icons } from './ui';
 
 export type Session = { userId: string; email: string; canClaimLegacy: boolean };
 type Product = { mode: 'phase-one' } | { mode: 'phase-two'; googleClientId: string };
@@ -26,6 +27,10 @@ declare global {
     google?: { accounts: { id: GoogleButtonApi } };
   }
 }
+
+const SIGN_IN_FAILED = 'Google 登入失敗，請再試一次。';
+const SESSION_EXPIRED = '登入已過期，請重新登入。';
+const noticeTone = (message: string) => message === SIGN_IN_FAILED ? 'error' : message === SESSION_EXPIRED ? 'warn' : undefined;
 
 function checked(response: Response) {
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -101,7 +106,7 @@ function Startup() {
   if (startup.mode === 'phase-two') return <GoogleSignIn clientId={startup.googleClientId} initialSession={startup.session} />;
   if (startup.mode === 'offline') return <GoogleSignIn clientId="" initialSession={startup.session} offline recheck={recheck} />;
 
-  return <main className="app-shell"><section className="card">
+  return <main className="app-shell startup"><section className="card">
     <h1 className="brand">鮮日子</h1>
     {startup.mode === 'loading' ? <p role="status">正在連線…</p> :
       <><p role="alert">無法連線到鮮日子。</p><button className="btn secondary" onClick={() => {
@@ -143,7 +148,7 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
       clearOtherAccountData(signedIn.userId);
       setSession(signedIn);
     } catch {
-      setMessage('Google 登入失敗，請再試一次。');
+      setMessage(SIGN_IN_FAILED);
     } finally {
       setBusy(false);
     }
@@ -160,7 +165,7 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
   useEffect(() => {
     function expired() {
       clearSession();
-      setMessage('登入已過期，請重新登入。');
+      setMessage(SESSION_EXPIRED);
     }
     window.addEventListener(UNAUTHORIZED_EVENT, expired);
     return () => window.removeEventListener(UNAUTHORIZED_EVENT, expired);
@@ -178,7 +183,7 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
       }
       if (response.status !== 401) checked(response);
       clearSession();
-      setMessage(response.status === 401 ? '登入已過期，請重新登入。' : '已刪除鮮日子帳號。');
+      setMessage(response.status === 401 ? SESSION_EXPIRED : '已刪除鮮日子帳號。');
     } catch {
       setMessage('無法刪除個人帳號，請再試一次。');
     } finally {
@@ -231,7 +236,7 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
       const response = await fetch('/api/households/legacy/claim', { method: 'POST' });
       if (response.status === 401) {
         clearSession();
-        setMessage('登入已過期，請重新登入。');
+        setMessage(SESSION_EXPIRED);
         return;
       }
       if (response.status === 403 || response.status === 409) {
@@ -255,15 +260,8 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
 
   const status = <p className="notice" role="status">{message}</p>;
   if (session === null) {
-    return <main className="app-shell">
-      <header className="login-head"><h1 className="brand">鮮日子</h1><p className="muted">把冰箱裡的每一份新鮮，好好記下來。</p></header>
-      <section className="card">
-        <h2>登入</h2>
-        {invitationToken && <p>收到家庭邀請，請使用受邀的 Google 帳號登入。</p>}
-        <div inert={busy}><GoogleButton clientId={clientId} onCredential={signIn} /></div>
-        {status}
-      </section>
-    </main>;
+    return <SignInPage invited={Boolean(invitationToken)} busy={busy} message={message}
+      googleButton={<GoogleButton clientId={clientId} onCredential={signIn} />} />;
   }
 
   const offlineHousehold = hint?.userId === session.userId ? { id: hint.householdId, name: hint.householdName } : undefined;
@@ -301,6 +299,126 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
       <p className="muted">以前用配對碼建立的家庭，可以認領到這個 Google 帳號。</p>
       <button className="btn secondary" disabled={busy} onClick={() => void claim(session)}>認領舊家庭</button>
     </>} />;
+}
+
+/** 未登入頁自己的連線提示：只顯示，不觸發任何請求（§6）。 */
+function useOnline() {
+  const [online, setOnline] = useState(() => navigator.onLine);
+  useEffect(() => {
+    const up = () => setOnline(true);
+    const down = () => setOnline(false);
+    window.addEventListener('online', up);
+    window.addEventListener('offline', down);
+    return () => {
+      window.removeEventListener('online', up);
+      window.removeEventListener('offline', down);
+    };
+  }, []);
+  return online;
+}
+
+/** 首次 commit 為 false：讓 live region 先以空白進入無障礙樹，下一次 commit 才寫入內容（§10.1）。 */
+function useMounted() {
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  return mounted;
+}
+
+const FOOTER = <footer className="landing-foot"><p><span>鮮日子 Fresh Days</span> · <span>支援加入手機主畫面</span> · <span>資料僅家庭成員可見</span></p></footer>;
+
+function SignInPage({ invited, busy, message, googleButton }: { invited: boolean; busy: boolean; message: string; googleButton: ReactNode }) {
+  const online = useOnline();
+  const mounted = useMounted();
+  const shown = mounted ? (busy ? 'progress' : message) : '';
+  const signIn = <section className="landing-signin" aria-labelledby="landing-signin-title">
+    <h2 id="landing-signin-title" className="sr-only">登入</h2>
+    <p className="landing-offline" role="status">{mounted && !online && <>{icons.wifiOff}<span>目前沒有網路。連上網路後，就能用 Google 登入。</span></>}</p>
+    <div className="landing-gis" inert={busy} aria-busy={busy || undefined}>{googleButton}</div>
+    <p className="landing-hint">用 Google 帳號登入，不必另外記密碼。</p>
+    <p className="notice" role="status" data-tone={shown === 'progress' ? 'progress' : noticeTone(shown)}>
+      {shown === 'progress' ? <><span className="spinner" aria-hidden="true" />正在登入，請稍候…</> : shown}
+    </p>
+  </section>;
+
+  return <div className="landing" data-mode={invited ? 'invite' : 'general'}>
+    <header className="landing-head"><p className="brand landing-brand">鮮日子<span className="landing-brand-en" lang="en">Fresh Days</span></p></header>
+    <main className="landing-main">
+      {invited ? <section className="landing-invite" aria-labelledby="landing-title">
+        <span className="landing-invite-mark" aria-hidden="true">{icons.household}</span>
+        <h1 id="landing-title">家人邀請你一起管理冰箱</h1>
+        <p className="landing-invite-lede">收到家庭邀請，請使用受邀的 Google 帳號登入。</p>
+        <ol className="landing-steps">
+          <li>用受邀的 Google 帳號登入</li>
+          <li>按「接受家庭邀請」</li>
+          <li>和家人共用冰箱庫存與採買清單</li>
+        </ol>
+        {signIn}
+        <p className="landing-invite-note">登入後若顯示無法接受，請確認邀請連結，或換成受邀的 Google 帳號再試一次。</p>
+      </section> : <>
+        <section className="landing-hero" aria-labelledby="landing-title">
+          <div className="landing-intro">
+            <h1 id="landing-title" className="landing-title"><span>今天先吃哪一樣，</span><span>打開就知道。</span></h1>
+            <p className="landing-lede">鮮日子幫你記下冰箱裡有什麼、什麼時候到期。全家用手機一起看、一起更新，好好吃完每一份新鮮。</p>
+            {signIn}
+          </div>
+          <TodayPreview />
+        </section>
+        <Scenes />
+      </>}
+    </main>
+    {FOOTER}
+  </div>;
+}
+
+/** 冰箱門上的「今天」便條：固定示意資料，整塊 aria-hidden（§3.5）。 */
+function TodayPreview() {
+  return <div className="landing-door" aria-hidden="true">
+    <div className="landing-memo">
+      <div className="landing-memo-head"><strong>今天</strong><span>2 項需要優先處理</span></div>
+      <p className="landing-memo-label">需要優先處理</p>
+      <ul>
+        <li><span><strong>鮮奶</strong><small>1 瓶 · 冷藏</small></span><span className="status today">今天到期</span></li>
+        <li><span><strong>板豆腐</strong><small>1 盒 · 冷藏</small></span><span className="status soon">3 天內到期</span></li>
+        <li><span><strong>高麗菜</strong><small>半顆 · 冷藏</small></span><span className="status">正常</span></li>
+      </ul>
+      <div className="landing-memo-recipe"><span>今晚吃什麼</span><strong>快手蔬菜烘蛋</strong></div>
+    </div>
+    <p className="landing-door-note">示意畫面</p>
+  </div>;
+}
+
+/** 三張日常情境卡：微縮介面只用非互動元素（§3.6）。 */
+function Scenes() {
+  return <section className="landing-scenes" aria-labelledby="landing-scenes-title"><div className="landing-scenes-inner">
+    <h2 id="landing-scenes-title">冰箱裡的日常小事，鮮日子幫你記著</h2>
+    <ul className="landing-scene-list">
+      <li className="landing-scene">
+        <div className="scene-mini" aria-hidden="true">
+          <div className="scene-row"><i className="scene-dot expired" /><b>原味優格</b><span className="status expired">已過期</span></div>
+          <div className="scene-row"><i className="scene-dot soon" /><b>雞蛋</b><span className="status soon">3 天內到期</span></div>
+          <div className="scene-row"><i className="scene-dot" /><b>蘋果</b><span className="status">正常</span></div>
+        </div>
+        <div><h3>效期紅綠燈提醒</h3><p>已過期、快到期、還新鮮，用顏色排好先後。打開就知道今天先吃哪一樣，少一點遺忘和浪費。</p></div>
+      </li>
+      <li className="landing-scene">
+        <div className="scene-mini" aria-hidden="true">
+          <div className="scene-row is-done"><span className="scene-check">{icons.check}</span><b>鮮奶</b><small>已買到</small></div>
+          <div className="scene-row is-done"><span className="scene-check">{icons.check}</span><b>青江菜</b><small>已買到</small></div>
+          <div className="scene-cta">{icons.moveIn}<span>將已買項目轉入庫存（2 件）</span></div>
+        </div>
+        <div><h3>採買清單一鍵轉庫存</h3><p>在賣場勾選已買到，回家按一下轉入庫存。放哪裡、何時到期會先幫你帶好，確認後才入庫。</p></div>
+      </li>
+      <li className="landing-scene">
+        <div className="scene-mini" aria-hidden="true">
+          <span className="scene-chip">{icons.household}<span>我們家 · 3 位家人</span></span>
+          <div className="scene-family"><span>媽</span><span>爸</span><span>我</span></div>
+          <div className="scene-row">{icons.inventory}<b>冰箱庫存</b><small>12 項</small></div>
+          <div className="scene-row">{icons.shopping}<b>採買清單</b><small>3 項</small></div>
+        </div>
+        <div><h3>全家即時共用</h3><p>邀請家人加入同一個家庭，各自用手機看同一份庫存與採買清單，誰買了、誰用完都會同步更新。</p></div>
+      </li>
+    </ul>
+  </div></section>;
 }
 
 function GoogleButton({ clientId, onCredential }: { clientId: string; onCredential: (credential: string) => Promise<void> }) {
