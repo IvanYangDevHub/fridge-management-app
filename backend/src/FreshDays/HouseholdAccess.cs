@@ -7,7 +7,7 @@ namespace FreshDays;
 internal sealed record HouseholdActor(Guid HouseholdId, Guid UserId);
 
 /// <summary>A rule violation that callers outside the REST API (MCP tools, future LINE assistant) report to their user.</summary>
-internal sealed class HouseholdDataException(string message) : Exception(message);
+internal class HouseholdDataException(string message) : Exception(message);
 
 /// <summary>Shared entry point for household-scoped work used by the REST API, MCP tools and LINE.</summary>
 internal static class HouseholdAccess

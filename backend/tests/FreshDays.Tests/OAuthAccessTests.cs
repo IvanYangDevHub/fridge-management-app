@@ -55,7 +55,7 @@ public class OAuthAccessTests
         Assert.Empty(Names(await harness.Call(personalAgent, "list_inventory")));
         Assert.Equal(["Office coffee"], Names(await harness.Call(personalAgent, "list_shopping_items")));
         var tools = (await harness.Rpc(oauthAgent, "tools/list")).GetProperty("tools").GetArrayLength();
-        Assert.Equal(8, tools);
+        Assert.Equal(10, tools);
         Assert.Equal(harness.Clock.Now.UtcDateTime, await harness.Scalar<DateTime>(
             "SELECT last_used_at FROM oauth_access_tokens WHERE token_hash = sha256(convert_to(@token, 'UTF8'))",
             ("token", oauth.AccessToken)));
