@@ -76,6 +76,27 @@ public class InventorySuggestionApiTests
     }
 
     [Fact]
+    public async Task StoredAndRequestedNamesAreTrimmedOfTheSameUnicodeWhitespace()
+    {
+        await using var harness = await McpTestHarness.Create();
+        using var browser = await harness.Browser("owner");
+        var household = await McpTestHarness.CreateHousehold(browser, "Home");
+        // NBSP, ideographic space, em space, narrow NBSP, line separator, next line and vertical tab around stored names.
+        await Seed(harness, household, "a", "牛奶\u00a0", """{"location": "freezer", "category": "nbsp"}""", null);
+        await Seed(harness, household, "b", "\u3000\u2003Oat Milk\u202f", """{"location": "pantry", "category": "spaces"}""", null);
+        await Seed(harness, household, "c", "\u2028\u0085豆漿\v", """{"location": "pantry", "category": "separators"}""", null);
+        // Whitespace inside a name is kept, so it is a different food.
+        await Seed(harness, household, "d", "雞\u00a0蛋", """{"location": "pantry", "category": "inner"}""", null);
+
+        var suggestions = await Suggest(browser, household, ["牛奶", "oat milk\u00a0", "\u3000豆漿", "雞蛋"], "2026-12-26");
+
+        AssertSuggestion(suggestions[0], "牛奶", "freezer", "nbsp", null, null, "history");
+        AssertSuggestion(suggestions[1], "oat milk\u00a0", "pantry", "spaces", null, null, "history");
+        AssertSuggestion(suggestions[2], "\u3000豆漿", "pantry", "separators", null, null, "history");
+        AssertSuggestion(suggestions[3], "雞蛋", "fridge", "protein", 21, "2027-01-16", "preset");
+    }
+
+    [Fact]
     public async Task CreationTimesAreComparedAsInstantsAndInvalidOnesComeLast()
     {
         await using var harness = await McpTestHarness.Create();

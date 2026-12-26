@@ -143,6 +143,71 @@ public class InventorySuggestionTests
     }
 
     [Theory]
+    // English keywords match whole words, plural s or es included, and ignore case.
+    [InlineData("Free-range eggs", "fridge", "protein", 21)]
+    [InlineData("EGG", "fridge", "protein", 21)]
+    [InlineData("Brown rice", "pantry", "staple", 180)]
+    [InlineData("rice,egg", "fridge", "protein", 21)]
+    [InlineData("Eggplants", "fridge", "vegetable", 5)]
+    [InlineData("Cheddar cheeses", "fridge", "dairy", 30)]
+    [InlineData("Frozen fishes", "fridge", "protein", 2)]
+    [InlineData("Vanilla ice cream", "freezer", "dairy", 180)]
+    [InlineData("2L milk", "fridge", "dairy", 7)]
+    [InlineData("milk布丁", "fridge", "dairy", 7)]
+    // A later whole word still matches after an earlier embedded one.
+    [InlineData("veggies & eggs", "fridge", "protein", 21)]
+    [InlineData("licorice rice", "pantry", "staple", 180)]
+    // Chinese keywords still match inside longer names, including next to English words.
+    [InlineData("Organic雞蛋", "fridge", "protein", 21)]
+    [InlineData("有機A菜", "fridge", "vegetable", 3)]
+    public void EnglishKeywordsMatchWholeWordsOnly(string name, string location, string category, int days)
+    {
+        var preset = InventoryPresets.Match(name);
+
+        Assert.NotNull(preset);
+        Assert.Equal((location, category, days), (preset.Location, preset.Category, preset.Days));
+    }
+
+    [Theory]
+    [InlineData("veggies")]
+    [InlineData("Licorice")]
+    [InlineData("Eggnog")]
+    [InlineData("Buttermilks")]
+    [InlineData("Saltines")]
+    [InlineData("Fishy")]
+    [InlineData("eggsy")]
+    [InlineData("Eggesy")]
+    [InlineData("Applesauce")]
+    [InlineData("Pineapple")]
+    public void EnglishKeywordsInsideOtherWordsMatchNoPreset(string name) => Assert.Null(InventoryPresets.Match(name));
+
+    [Theory]
+    [InlineData("eggy", "egg", -1)]
+    [InlineData("egg eggy", "egg", 0)]
+    [InlineData("eggy egg", "egg", 5)]
+    [InlineData("veggies", "egg", -1)]
+    [InlineData("eggs", "egg", 0)]
+    [InlineData("egges", "egg", 0)]
+    [InlineData("eggses", "egg", -1)]
+    [InlineData("", "egg", -1)]
+    [InlineData("eg", "egg", -1)]
+    [InlineData("BA菜", "A菜", -1)]
+    [InlineData("雞蛋蛋", "蛋", 2)]
+    public void LastMatchFindsTheLastWholeWordOccurrence(string name, string keyword, int at) =>
+        Assert.Equal(at, InventoryPresets.LastMatch(name, keyword));
+
+    [Fact]
+    public void HistoryWhitespaceIsExactlyWhatTrimRemoves()
+    {
+        Assert.All(InventorySuggestions.Whitespace, character => Assert.True(char.IsWhiteSpace(character)));
+        Assert.Equal(string.Empty, InventorySuggestions.Whitespace.Trim());
+        foreach (var character in "\t\n\v\f\r \u0085\u00a0\u1680\u2000\u200a\u2028\u2029\u202f\u205f\u3000")
+            Assert.Contains(character, InventorySuggestions.Whitespace);
+        Assert.DoesNotContain('\0', InventorySuggestions.Whitespace);
+        Assert.DoesNotContain('\u200b', InventorySuggestions.Whitespace);
+    }
+
+    [Theory]
     [InlineData("神秘食物")]
     [InlineData("電池")]
     [InlineData("Widget")]

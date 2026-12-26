@@ -85,8 +85,15 @@ internal static class InventorySuggestions
             : null;
 
     /// <summary>
-    /// Finds, for each input position, the household's latest item (consumed ones included) with the same trimmed,
-    /// case-insensitive name. Latest means the newest <c>createdAt</c> instant as read by <see cref="CreatedAt"/>, so
+    /// Every character .NET's <see cref="string.Trim()"/> removes (<see cref="char.IsWhiteSpace(char)"/>, e.g. NBSP and
+    /// the ideographic space), so stored names are trimmed in SQL exactly like the input names are trimmed here.
+    /// </summary>
+    internal static readonly string Whitespace = new(Enumerable.Range(0, char.MaxValue + 1)
+        .Select(code => (char)code).Where(char.IsWhiteSpace).ToArray());
+
+    /// <summary>
+    /// Finds, for each input position, the household's latest item (consumed ones included) with the same trimmed
+    /// (see <see cref="Whitespace"/>) name, compared case-insensitively by PostgreSQL's <c>lower</c> on both sides. Latest means the newest <c>createdAt</c> instant as read by <see cref="CreatedAt"/>, so
     /// offsets are compared by the moment they name; items whose <c>createdAt</c> is missing or invalid come last, and
     /// ties keep the database's id order. Candidates are compared here rather than cast in SQL, where an invalid text
     /// would abort the query and PostgreSQL's looser timestamp input would disagree with <see cref="ShelfLife"/>.
@@ -103,10 +110,11 @@ internal static class InventorySuggestions
             FROM unnest(@names::text[]) WITH ORDINALITY AS input(name, position)
             JOIN inventory_items item
               ON item.household_id = @household
-             AND lower(btrim(item.name, E' \t\r\n　')) = lower(input.name)
+             AND lower(btrim(item.name, @whitespace)) = lower(input.name)
             ORDER BY input.position, item.id;
             """, transaction.Connection, transaction);
         command.Parameters.AddWithValue("household", householdId);
+        command.Parameters.AddWithValue("whitespace", Whitespace);
         command.Parameters.AddWithValue("names", names.Select(name => name.Trim()).ToArray());
         var latest = new Dictionary<long, (DateTimeOffset? Created, HistoryRecord Record)>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
@@ -231,12 +239,12 @@ internal static class InventoryPresets
     /// Returns the rule for the most specific keyword in the name, ignoring case. Chinese food names put the food
     /// itself last (高麗菜水餃 is a dumpling, 柳橙汁 a juice), so the keyword ending last wins, then the longest one
     /// (油菜 is a vegetable, not 油), then table order. A name saying 冷凍 (frozen) is always stored in the freezer
-    /// for at least <see cref="FrozenDays"/> days.
+    /// for at least <see cref="FrozenDays"/> days. English keywords match whole words only (see <see cref="LastMatch"/>).
     /// </summary>
     public static InventoryPreset? Match(string name)
     {
         var match = All
-            .Select(rule => (Rule: rule, At: name.LastIndexOf(rule.Keyword, StringComparison.OrdinalIgnoreCase)))
+            .Select(rule => (Rule: rule, At: LastMatch(name, rule.Keyword)))
             .Where(candidate => candidate.At >= 0)
             .OrderByDescending(candidate => candidate.At + candidate.Rule.Keyword.Length)
             .ThenByDescending(candidate => candidate.Rule.Keyword.Length)
@@ -246,6 +254,39 @@ internal static class InventoryPresets
             ? match with { Location = Freezer, Days = Math.Max(match.Days, FrozenDays) }
             : match;
     }
+
+    /// <summary>
+    /// The start of the last case-insensitive occurrence of <paramref name="keyword"/> in <paramref name="name"/>, or -1.
+    /// Where the keyword begins or ends with an ASCII letter, the name must not continue it with another ASCII letter
+    /// (veggies holds no egg, licorice no rice), except for a plural s or es after it (eggs, cheeses). Chinese keywords
+    /// match anywhere, since Chinese writes words without spaces.
+    /// </summary>
+    internal static int LastMatch(string name, string keyword)
+    {
+        var checkStart = char.IsAsciiLetter(keyword[0]);
+        var checkEnd = char.IsAsciiLetter(keyword[^1]);
+        for (var end = name.Length; end >= keyword.Length; end--)
+        {
+            var at = name.LastIndexOf(keyword, end - 1, end, StringComparison.OrdinalIgnoreCase);
+            if (at < 0) return -1;
+            if ((!checkStart || !LetterAt(name, at - 1)) && (!checkEnd || WordEndsAt(name, at + keyword.Length)))
+                return at;
+            end = at + keyword.Length;
+        }
+        return -1;
+    }
+
+    private static bool WordEndsAt(string name, int index)
+    {
+        if (!LetterAt(name, index)) return true;
+        var suffix = name.AsSpan(index);
+        var plural = suffix.StartsWith("es", StringComparison.OrdinalIgnoreCase) ? 2
+            : suffix.StartsWith("s", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+        return plural > 0 && !LetterAt(name, index + plural);
+    }
+
+    private static bool LetterAt(string name, int index) =>
+        index >= 0 && index < name.Length && char.IsAsciiLetter(name[index]);
 
     private static IEnumerable<InventoryPreset> Rules(string location, string category, int days, params string[] keywords) =>
         keywords.Select(keyword => new InventoryPreset(keyword, location, category, days));
