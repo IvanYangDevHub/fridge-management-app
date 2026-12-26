@@ -63,9 +63,13 @@ const fromItem = (item: Pick<FoodItem, 'name' | 'quantity' | 'unit' | 'location'
 
 const suggestible: Suggestible[] = ['location', 'category', 'expiresAt'];
 const fieldNames: Record<Suggestible, string> = { location: '儲存區', category: '分類', expiresAt: '到期日' };
-/** What "套用" wrote, so "復原" can put back exactly those fields the family has not changed since (§4.4). */
+/**
+ * What "套用" wrote, so "復原" can put back exactly those fields the family has not changed since (§4.4), and where
+ * the suggestion put the food and which date it gave it there (`wanted`).
+ */
 type Applied = {
   key: string; prev: Partial<Record<Suggestible, { value: string; source: Source; pick: QuickPick }>>; skipped: Suggestible[]; userAfter: boolean;
+  wanted: { location: Location; expiresAt: string };
 };
 const monthDay = (date: string) => `${Number(date.slice(5, 7))}月${Number(date.slice(8, 10))}日`;
 
@@ -150,6 +154,12 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
   }
 
   function edit(patch: Partial<Form>, field?: Suggestible) {
+    // The suggested date belongs to the suggested location: a date "套用" wrote and nobody changed since leaves when the
+    // food is put somewhere else, and comes back when it is put back. A date the family chose never moves.
+    if (field === 'location' && applied?.prev.expiresAt) {
+      const expiresAt = patch.location === applied.wanted.location ? applied.wanted.expiresAt : '';
+      patch = { ...patch, expiresAt, pick: pickFor(expiresAt || null, today) };
+    }
     setForm((current) => ({ ...current, ...patch, sources: field ? { ...current.sources, [field]: 'user' } : current.sources }));
     // A field changed by hand after "套用" is the family's now: "復原" leaves it alone.
     if (field && applied?.prev[field]) {
@@ -318,17 +328,20 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
       patch.pick = pickFor(wanted!.expiresAt || null, today);
     }
     setForm((current) => ({ ...current, ...patch, sources: { ...current.sources, ...sources } }));
-    setApplied({ key: key!, prev, skipped: kept, userAfter: false });
+    setApplied({ key: key!, prev, skipped: kept, userAfter: false, wanted: { location: wanted!.location, expiresAt: wanted!.expiresAt } });
     setLive(`已套用建議${kept.length ? `，${kept.map((field) => fieldNames[field]).join('、')}保留你的設定` : ''}`);
     smartFocus.current = 'undo';
   }
   function undoSuggestion() {
-    const { prev, userAfter } = shownApplied!;
+    const { prev, userAfter, wanted: was } = shownApplied!;
     setForm((current) => {
       const next = { ...current, sources: { ...current.sources } };
       for (const [field, before] of Object.entries(prev) as [Suggestible, NonNullable<Applied['prev'][Suggestible]>][]) {
         if (field === 'location') next.location = before.value as Location;
         else if (field === 'category') next.category = before.value;
+        // The food was moved away from the suggested location, which took the date along (see `edit`): the location is
+        // the family's now and keeps no date until one is chosen, rather than getting back one it was never given.
+        else if (current.location !== was.location) { next.expiresAt = ''; next.pick = 'none'; next.sources.expiresAt = 'default'; continue; }
         else { next.expiresAt = before.value; next.pick = before.pick; }
         next.sources[field] = before.source;
       }

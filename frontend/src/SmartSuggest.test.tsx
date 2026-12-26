@@ -255,6 +255,66 @@ test('"套用" writes the suggested date as usual when the location chosen by ha
   expect(screen.getByRole('radio', { name: '冷凍' })).toBeChecked();
 });
 
+test('a date "套用" wrote leaves when the food is moved elsewhere, comes back with it, and "復原" then leaves no date', async () => {
+  setup();
+  type('冷凍水餃');
+  await wait(350);
+  fireEvent.click(screen.getByRole('button', { name: '套用' }));
+  expect(screen.getByRole('radio', { name: '冷凍' })).toBeChecked();
+  expect(dateValue()).toBe(addDays(today, 60));
+  // Moved out of the freezer: the freezer's date goes with it.
+  fireEvent.click(screen.getByRole('radio', { name: '常溫' }));
+  expect(dateValue()).toBe('');
+  expect(screen.getByRole('button', { name: '不設定' })).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(screen.getByRole('radio', { name: '冷藏' }));
+  expect(dateValue()).toBe('');
+  // Back in the freezer, untouched meanwhile: the suggested date comes back.
+  fireEvent.click(screen.getByRole('radio', { name: '冷凍' }));
+  expect(dateValue()).toBe(addDays(today, 60));
+  expect(screen.getByRole('button', { name: '自訂' })).toHaveAttribute('aria-pressed', 'true');
+  // "復原" after moving away keeps the family's location and no date for it, and nothing marks the date as suggested.
+  fireEvent.click(screen.getByRole('radio', { name: '常溫' }));
+  expect(smart()).toHaveTextContent('已套用：主食・不設到期日，部分欄位已由你修改');
+  fireEvent.click(screen.getByRole('button', { name: '復原' }));
+  expect(screen.getByRole('radio', { name: '常溫' })).toBeChecked();
+  expect(screen.getByLabelText('分類')).toHaveValue('other');
+  expect(dateValue()).toBe('');
+  expect(screen.queryByText('建議')).not.toBeInTheDocument();
+  // Nothing follows the location once "套用" is undone.
+  fireEvent.click(screen.getByRole('radio', { name: '冷凍' }));
+  expect(dateValue()).toBe('');
+});
+
+test('a date chosen by hand never follows the location, even after "套用" cleared one', async () => {
+  setup();
+  type('冷凍水餃');
+  await wait(350);
+  fireEvent.click(screen.getByRole('button', { name: '套用' }));
+  fireEvent.click(screen.getByRole('radio', { name: '常溫' }));
+  expect(dateValue()).toBe('');
+  // Chosen after it was cleared: it stays, wherever the food goes.
+  fireEvent.click(screen.getByRole('button', { name: '3 天' }));
+  fireEvent.click(screen.getByRole('radio', { name: '冷凍' }));
+  expect(dateValue()).toBe(addDays(today, 3));
+  fireEvent.click(screen.getByRole('radio', { name: '冷藏' }));
+  expect(dateValue()).toBe(addDays(today, 3));
+  // "復原" leaves the chosen date alone.
+  fireEvent.click(screen.getByRole('button', { name: '復原' }));
+  expect(dateValue()).toBe(addDays(today, 3));
+});
+
+test('a date from the local rule or the default stays when the location changes', async () => {
+  setup();
+  // The household's suggestion equals the local rule: nothing to apply, the rule's date is not the suggestion's.
+  type('鮮奶');
+  await wait(350);
+  expect(smart()).toHaveTextContent('（已帶入）');
+  fireEvent.click(screen.getByRole('radio', { name: '冷凍' }));
+  expect(dateValue()).toBe(addDays(today, 7));
+  fireEvent.click(screen.getByRole('radio', { name: '冷藏' }));
+  expect(dateValue()).toBe(addDays(today, 7));
+});
+
 test('a plain apply and undo restores the earlier values and sources; renaming recomputes what came from the suggestion', async () => {
   setup();
   type('咖哩塊');

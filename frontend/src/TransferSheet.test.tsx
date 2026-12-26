@@ -1033,6 +1033,26 @@ test('rows without a version: a failed refresh says so and keeps them out', asyn
   expect(fireEvent.submit(document.querySelector('.transfer-sheet form')!)).toBe(false);
 });
 
+test('a row without a version and failing suggestions: both notices show, and asking again still works', async () => {
+  const { server } = serve([bought('dump', '冷凍水餃'), { id: 'nov', name: '無版本', completed: true }]);
+  server.suggest = () => new Response(null, { status: 500 });
+  open();
+  await openTransfer();
+  expect(screen.getByText('有項目暫時不能轉入')).toBeInTheDocument();
+  expect(screen.getByText('暫時拿不到建議')).toBeInTheDocument();
+  // Two separate status notices, neither borrowing the other's id.
+  const notices = screen.getAllByRole('status').filter((node) => node.classList.contains('transfer-notice'));
+  expect(notices).toHaveLength(2);
+  expect(document.querySelectorAll('#transfer-notice')).toHaveLength(1);
+  expect(within(card('冷凍水餃')).getByRole('radio', { name: '冷藏' })).toBeChecked();
+  server.suggest = null;
+  fireEvent.click(screen.getByRole('button', { name: '重新取得建議' }));
+  await waitFor(() => expect(screen.queryByText('暫時拿不到建議')).not.toBeInTheDocument());
+  expect(within(card('冷凍水餃')).getByRole('radio', { name: '冷凍' })).toBeChecked();
+  // The reconciliation notice is still there.
+  expect(screen.getByText('有項目暫時不能轉入')).toBeInTheDocument();
+});
+
 test('back while sending keeps the panel; once written, back and "✓ 關閉" close without asking', async () => {
   const { server, commit } = serve([bought('milk', '鮮奶'), bought('eggs', '土雞蛋'), bought('tofu', '豆腐')]);
   let answer!: () => void;

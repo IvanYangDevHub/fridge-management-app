@@ -488,7 +488,8 @@ export function TransferSheet({ request, host }: { request: TransferRequest; hos
             {conflictChecked > 0 && <button type="button" className="btn ghost" id="transfer-skip-conflict" disabled={frozen} onClick={skipConflicts}>略過這 {conflictChecked} 件，繼續確認</button>}
             {notice.failed && refreshFailed}</>}
         </div>}
-        {!notice && state.suggestFailed && <div className="transfer-notice" role="status">
+        {/* Shown beside any other notice, so asking again stays possible whatever else is being said (§3.9.1). */}
+        {state.suggestFailed && <div className="transfer-notice" role="status">
           <strong>{icons.alert}暫時拿不到建議</strong>
           <p>已先帶入「冷藏、不設到期日」，可以直接修改後入庫。</p>
           <button type="button" className="btn secondary" disabled={frozen} onClick={() => loadSuggestions(true)}>{icons.refresh}重新取得建議</button>
