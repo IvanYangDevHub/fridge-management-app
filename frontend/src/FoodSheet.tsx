@@ -160,7 +160,8 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
   function changeName(name: string) {
     setNameError(false);
     // Spaces around the name do not make it another food: what "套用" wrote, and its "復原", stay (§4.4).
-    if (editing || normalizeName(name) === normalizeName(form.name)) {
+    // A finished composition is measured against the name from before it began, not the text it showed meanwhile (§4.2).
+    if (editing || normalizeName(name) === normalizeName(committedName.current)) {
       setForm((current) => ({ ...current, name }));
       return;
     }

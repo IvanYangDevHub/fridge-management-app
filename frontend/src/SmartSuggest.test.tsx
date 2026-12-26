@@ -287,6 +287,30 @@ test('spaces around the name keep what "套用" wrote and its "復原"; only ano
   expect(screen.getByRole('radio', { name: '冷藏' })).toBeChecked();
 });
 
+test('a composition that ends on another name resets what "套用" wrote, even when its last change already showed that name', async () => {
+  setup();
+  type('咖哩塊');
+  await wait(350);
+  fireEvent.click(screen.getByRole('button', { name: '套用' }));
+  // Composing back to the same food, give or take spaces, keeps the applied values and "復原".
+  fireEvent.compositionStart(nameField());
+  fireEvent.change(nameField(), { target: { value: '咖哩塊ㄎ' } });
+  fireEvent.change(nameField(), { target: { value: '咖哩塊 ' } });
+  fireEvent.compositionEnd(nameField(), { target: { value: '咖哩塊 ' } });
+  expect(screen.getByLabelText('分類')).toHaveValue('seasoning');
+  expect(screen.getByRole('button', { name: '復原' })).toBeInTheDocument();
+  // Composing into another food: the field already shows it before the composition ends.
+  fireEvent.compositionStart(nameField());
+  fireEvent.change(nameField(), { target: { value: 'ㄎ' } });
+  fireEvent.change(nameField(), { target: { value: '咖哩' } });
+  expect(screen.getByLabelText('分類')).toHaveValue('seasoning');
+  fireEvent.compositionEnd(nameField(), { target: { value: '咖哩' } });
+  expect(nameField()).toHaveValue('咖哩');
+  expect(screen.queryByRole('button', { name: '復原' })).not.toBeInTheDocument();
+  expect(screen.getByLabelText('分類')).toHaveValue('other');
+  expect(screen.getByRole('radio', { name: '冷藏' })).toBeChecked();
+});
+
 test('while an input method composes, nothing is asked and nothing answered redraws; the finished text is asked once', async () => {
   setup();
   type('冷凍水餃');
