@@ -165,15 +165,26 @@ export function TransferSheet({ request, host }: { request: TransferRequest; hos
       .then((suggestions) => {
         clearTimeout(timer);
         if (!current()) return;
+        const hold = holdHalfTyped(stateRef.current.rows);
         // Sending and reading again cancel this request first (stopSuggestions), so an answer never edits or unlocks a
         // frozen panel; an answer for rows that changed meanwhile is matched by item, never by position.
         if (suggestions) {
           update((st) => {
-            const rows = buildDraft(st.rows, suggestions, baseDate, askedFor);
+            const rows = buildDraft(hold(st.rows), suggestions, baseDate, askedFor);
             return { rows, phase: 'ready', suggestFailed: false, ready: st.phase === 'loading' ? { note: readyNote(rows), rows } : st.ready };
           }, again ? retryFocus() : undefined);
-        } else if (!again) update((st) => ({ rows: buildDraft(st.rows, null, baseDate), phase: 'ready', suggestFailed: true }));
+        } else if (!again) update((st) => ({ rows: buildDraft(hold(st.rows), null, baseDate), phase: 'ready', suggestFailed: true }));
       });
+  }
+
+  /**
+   * A half-typed date keeps the input's value '' and fires no change event, so the row does not know it was typed in:
+   * ask the browser before suggestions fill the draft, and keep such an entry as the family's own, still invalid (§3.7).
+   */
+  function holdHalfTyped(rows: DraftRow[]) {
+    const half = new Set(rows.filter((_row, index) => (document.getElementById(`${ids}-${index}-date`) as HTMLInputElement | null)?.validity.badInput)
+      .map((row) => row.shoppingItemId));
+    return (current: DraftRow[]) => current.map((row) => half.has(row.shoppingItemId) ? { ...row, badDate: true, touched: { ...row.touched, expiresAt: true as const } } : row);
   }
 
   /**

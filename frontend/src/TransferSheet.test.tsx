@@ -1279,6 +1279,33 @@ test('"不設效期" clears a half-typed date the browser still holds, so sendin
   await waitFor(() => expect(server.convertCalls).toHaveLength(1));
 });
 
+test('a half-typed date entered while suggestions are retried is kept and still blocks sending', async () => {
+  const { server } = serve([bought('milk', '鮮奶'), bought('dump', '冷凍水餃')]);
+  server.suggest = () => new Response(null, { status: 500 });
+  open();
+  await openTransfer();
+  expect(screen.getByText('暫時拿不到建議')).toBeInTheDocument();
+  let answer!: () => void;
+  server.suggest = (body) => new Promise((resolve) => { answer = () => resolve(json(body.names!.map(suggestionFor))); });
+  fireEvent.click(screen.getByRole('button', { name: '重新取得建議' }));
+  await waitFor(() => expect(server.suggestCalls).toHaveLength(2));
+  // While the retry is on its way the family starts typing a date: the value stays '' and no change event fires.
+  const date = within(card('鮮奶')).getByLabelText(/^到期日/, { selector: 'input' }) as HTMLInputElement;
+  Object.defineProperty(date, 'validity', { configurable: true, get: () => ({ badInput: true }) });
+  await act(async () => { answer(); });
+  await settle();
+  // The other row takes its suggestion; the half-typed one is not replaced by the suggested date.
+  expect(within(card('冷凍水餃')).getByRole('radio', { name: '冷凍' })).toBeChecked();
+  expect(within(card('冷凍水餃')).getByLabelText(/^到期日/, { selector: 'input' })).toHaveValue(addDays(today, 60));
+  expect(within(card('鮮奶')).getByText('依上次紀錄')).toBeInTheDocument();
+  expect(date).toHaveValue('');
+  fireEvent.click(submitButton());
+  expect(date).toHaveFocus();
+  expect(date).toHaveAttribute('aria-invalid', 'true');
+  expect(date).toHaveAccessibleDescription(/日期無效，請重新選擇或按「不設效期」/);
+  expect(server.convertCalls).toHaveLength(0);
+});
+
 test('"留下" while the list is being read again goes to the title; "查看庫存" without changes leaves at once', async () => {
   const { server } = serve([bought('milk', '鮮奶'), bought('eggs', '土雞蛋')]);
   server.convert = () => new Response(null, { status: 409 });
