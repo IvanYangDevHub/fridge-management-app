@@ -86,59 +86,77 @@ internal static class InventorySuggestions
 
     /// <summary>
     /// Finds, for each input position, the household's latest item (consumed ones included) with the same trimmed,
-    /// case-insensitive name. Latest means the newest string <c>createdAt</c>; items without one come last, then by id.
+    /// case-insensitive name. Latest means the newest <c>createdAt</c> instant as read by <see cref="CreatedAt"/>, so
+    /// offsets are compared by the moment they name; items whose <c>createdAt</c> is missing or invalid come last, and
+    /// ties keep the database's id order. Candidates are compared here rather than cast in SQL, where an invalid text
+    /// would abort the query and PostgreSQL's looser timestamp input would disagree with <see cref="ShelfLife"/>.
     /// </summary>
     private static async Task<Dictionary<long, HistoryRecord>> History(NpgsqlTransaction transaction, Guid householdId,
         IReadOnlyList<string> names, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand("""
             SELECT input.position,
-                   CASE WHEN latest.extra->>'location' IN ('fridge', 'freezer', 'pantry') THEN latest.extra->>'location' END,
-                   CASE WHEN jsonb_typeof(latest.extra->'category') = 'string' THEN latest.extra->>'category' END,
-                   CASE WHEN jsonb_typeof(latest.expires_at) = 'string' THEN latest.expires_at #>> '{}' END,
-                   CASE WHEN jsonb_typeof(latest.extra->'createdAt') = 'string' THEN latest.extra->>'createdAt' END
+                   CASE WHEN item.extra->>'location' IN ('fridge', 'freezer', 'pantry') THEN item.extra->>'location' END,
+                   CASE WHEN jsonb_typeof(item.extra->'category') = 'string' THEN item.extra->>'category' END,
+                   CASE WHEN jsonb_typeof(item.expires_at) = 'string' THEN item.expires_at #>> '{}' END,
+                   CASE WHEN jsonb_typeof(item.extra->'createdAt') = 'string' THEN item.extra->>'createdAt' END
             FROM unnest(@names::text[]) WITH ORDINALITY AS input(name, position)
-            CROSS JOIN LATERAL (
-                SELECT item.extra, item.expires_at
-                FROM inventory_items item
-                WHERE item.household_id = @household
-                  AND lower(btrim(item.name, E' \t\r\n　')) = lower(input.name)
-                ORDER BY CASE WHEN jsonb_typeof(item.extra->'createdAt') = 'string' THEN item.extra->>'createdAt' END
-                         DESC NULLS LAST, item.id
-                LIMIT 1
-            ) latest;
+            JOIN inventory_items item
+              ON item.household_id = @household
+             AND lower(btrim(item.name, E' \t\r\n　')) = lower(input.name)
+            ORDER BY input.position, item.id;
             """, transaction.Connection, transaction);
         command.Parameters.AddWithValue("household", householdId);
         command.Parameters.AddWithValue("names", names.Select(name => name.Trim()).ToArray());
-        var records = new Dictionary<long, HistoryRecord>();
+        var latest = new Dictionary<long, (DateTimeOffset? Created, HistoryRecord Record)>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
+            var position = reader.GetInt64(0);
+            var createdAt = reader.IsDBNull(4) ? null : reader.GetString(4);
+            var created = CreatedAt(createdAt);
+            // Rows arrive in id order, so only a strictly newer instant replaces the current pick.
+            if (latest.TryGetValue(position, out var current) &&
+                (created is not { } instant || current.Created is { } best && instant <= best))
+                continue;
             var category = reader.IsDBNull(2) ? null : reader.GetString(2);
-            records[reader.GetInt64(0)] = new HistoryRecord(
+            latest[position] = (created, new HistoryRecord(
                 reader.IsDBNull(1) ? "fridge" : reader.GetString(1),
                 string.IsNullOrWhiteSpace(category) ? "other" : category,
-                ShelfLife(reader.IsDBNull(3) ? null : reader.GetString(3), reader.IsDBNull(4) ? null : reader.GetString(4)));
+                ShelfLife(reader.IsDBNull(3) ? null : reader.GetString(3), createdAt)));
         }
-        return records;
+        return latest.ToDictionary(pair => pair.Key, pair => pair.Value.Record);
     }
 
     /// <summary>
-    /// Days from the Taipei date an item was added to its expiry date, or null when either date is missing or invalid
-    /// or the span falls outside 1 to <see cref="MaxHistoryShelfLifeDays"/> days. The creation time must start with an
-    /// explicit yyyy-MM-dd date: a time-only text would otherwise be dated today and give a shelf life that changes daily.
+    /// The moment an item was added, or null when <paramref name="createdAt"/> is missing or invalid. It must start with
+    /// an explicit yyyy-MM-dd date: a time-only text would otherwise be dated today. Text without an offset is UTC, like
+    /// the frontend's ISO strings.
+    /// </summary>
+    internal static DateTimeOffset? CreatedAt(string? createdAt) =>
+        createdAt is { Length: >= 10 } &&
+        DateOnly.TryParseExact(createdAt.AsSpan(0, 10), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _) &&
+        DateTimeOffset.TryParse(createdAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var created)
+            ? created
+            : null;
+
+    /// <summary>
+    /// Days from the Taipei date an item was added (see <see cref="CreatedAt"/>) to its expiry date, or null when
+    /// either date is missing or invalid, the creation moment has no Taipei date before <see cref="DateTime.MaxValue"/>,
+    /// or the span falls outside 1 to <see cref="MaxHistoryShelfLifeDays"/> days.
     /// </summary>
     internal static int? ShelfLife(string? expiresAt, string? createdAt)
     {
         if (!DateOnly.TryParseExact(expiresAt, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var expiry) ||
-            createdAt is not { Length: >= 10 } ||
-            !DateOnly.TryParseExact(createdAt.AsSpan(0, 10), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _) ||
-            !DateTimeOffset.TryParse(createdAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var created))
+            CreatedAt(createdAt) is not { } created ||
+            created.UtcTicks > DateTime.MaxValue.Ticks - TaipeiOffset.Ticks)
             return null;
 
         var days = expiry.DayNumber - DateOnly.FromDateTime(LineService.Taipei(created).DateTime).DayNumber;
         return days is >= 1 and <= MaxHistoryShelfLifeDays ? days : null;
     }
+
+    private static readonly TimeSpan TaipeiOffset = TimeSpan.FromHours(8);
 
     private sealed record HistoryRecord(string Location, string Category, int? ShelfLifeDays);
 }

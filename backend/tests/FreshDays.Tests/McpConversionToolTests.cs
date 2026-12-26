@@ -92,6 +92,37 @@ public class McpConversionToolTests
     }
 
     [Fact]
+    public async Task ConvertingUsesTheChronologicallyLatestHistoryAndSurvivesFarFutureCreationTimes()
+    {
+        await using var harness = await McpTestHarness.Create();
+        using var browser = await harness.Browser("owner");
+        var household = await McpTestHarness.CreateHousehold(browser, "Home");
+        // Textually newer but three hours earlier than the UTC record.
+        await Seed(harness, household, "a-taipei", "泡菜", """
+            {"location": "pantry", "category": "taipei", "createdAt": "2026-12-02T01:00:00+08:00"}
+            """, "\"2026-12-30\"");
+        await Seed(harness, household, "b-utc", "泡菜", """
+            {"location": "freezer", "category": "utc", "createdAt": "2026-12-01T20:00:00Z"}
+            """, "\"2026-12-05\"");
+        await Seed(harness, household, "c-soon", "泡菜", """{"location": "fridge", "category": "soon", "createdAt": "soon"}""", null);
+        await Seed(harness, household, "far", "蜂蜜", """
+            {"location": "pantry", "category": "far", "createdAt": "9999-12-31T20:00:00Z"}
+            """, "\"9999-12-31\"");
+        using var agent = await harness.Agent(browser, household);
+        var kimchi = await AddShopping(browser, household, "泡菜");
+        var honey = await AddShopping(browser, household, "蜂蜜");
+
+        var result = await harness.Call(agent, "convert_shopping_to_inventory", new
+        {
+            items = new object[] { new { shoppingItemId = kimchi.Id }, new { shoppingItemId = honey.Id } },
+        });
+
+        var created = result.GetProperty("createdInventoryItems").EnumerateArray().ToArray();
+        AssertItem(created[0], "泡菜", "freezer", "utc", "2026-12-24", 1, "份");
+        AssertItem(created[1], "蜂蜜", "pantry", "far", null, 1, "份");
+    }
+
+    [Fact]
     public async Task ConvertingFillsOmittedFieldsFromSuggestionsAndKeepsExplicitValues()
     {
         await using var harness = await McpTestHarness.Create();

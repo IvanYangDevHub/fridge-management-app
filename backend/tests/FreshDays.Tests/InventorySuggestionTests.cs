@@ -32,10 +32,33 @@ public class InventorySuggestionTests
     [InlineData("2026-12-1T00:00:00Z", "2026-12-08", null)]
     [InlineData("2026-13-01T00:00:00Z", "2026-12-08", null)]
     [InlineData("", "2026-12-08", null)]
+    // A creation moment whose Taipei date would pass 9999-12-31 has no shelf life instead of throwing.
+    [InlineData("9999-12-31T20:00:00Z", "9999-12-31", null)]
+    [InlineData("9999-12-31T16:00:00Z", "9999-12-31", null)]
+    [InlineData("9999-12-31T15:59:59.9999999Z", "9999-12-31", null)]
+    [InlineData("9999-12-30T15:59:59Z", "9999-12-31", 1)]
+    [InlineData("9999-12-31T23:00:00+08:00", "9999-12-31", null)]
     public void HistoryShelfLifeIsTrustedOnlyFromOneTo730Days(string? createdAt, string? expiresAt, int? days)
     {
         Assert.Equal(730, InventorySuggestions.MaxHistoryShelfLifeDays);
         Assert.Equal(days, InventorySuggestions.ShelfLife(expiresAt, createdAt));
+    }
+
+    [Theory]
+    [InlineData("2026-12-01T20:00:00Z", "2026-12-01T20:00:00Z")]
+    [InlineData("2026-12-02T01:00:00+08:00", "2026-12-01T17:00:00Z")]
+    [InlineData("2026-12-01", "2026-12-01T00:00:00Z")]
+    [InlineData("9999-12-31T20:00:00Z", "9999-12-31T20:00:00Z")]
+    [InlineData("soon", null)]
+    [InlineData("12:00", null)]
+    [InlineData("2026-12-1T00:00:00Z", null)]
+    [InlineData("2026-12-01Tnoon", null)]
+    [InlineData("0001-01-01T00:00:00+08:00", null)]
+    [InlineData(null, null)]
+    public void CreationMomentsNeedALeadingDateAndAreReadAsInstants(string? createdAt, string? utc)
+    {
+        Assert.Equal(utc is null ? null : DateTimeOffset.Parse(utc, System.Globalization.CultureInfo.InvariantCulture),
+            InventorySuggestions.CreatedAt(createdAt));
     }
 
     [Theory]

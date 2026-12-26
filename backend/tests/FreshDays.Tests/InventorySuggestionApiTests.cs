@@ -76,6 +76,46 @@ public class InventorySuggestionApiTests
     }
 
     [Fact]
+    public async Task CreationTimesAreComparedAsInstantsAndInvalidOnesComeLast()
+    {
+        await using var harness = await McpTestHarness.Create();
+        using var browser = await harness.Browser("owner");
+        var household = await McpTestHarness.CreateHousehold(browser, "Home");
+        // 2026-12-02T01:00+08:00 is 2026-12-01T17:00Z: textually larger but three hours earlier than 20:00Z.
+        await Seed(harness, household, "a-taipei", "Kimchi", """
+            {"location": "pantry", "category": "taipei", "createdAt": "2026-12-02T01:00:00+08:00"}
+            """, null);
+        await Seed(harness, household, "b-utc", "Kimchi", """
+            {"location": "freezer", "category": "utc", "createdAt": "2026-12-01T20:00:00Z"}
+            """, "\"2026-12-05\"");
+        // Malformed creation times, however they sort as text, never beat a valid one, whatever the id order.
+        foreach (var (id, createdAt) in new[] { ("0-soon", "soon"), ("z-text", "zzzz"), ("0-time", "12:00"),
+                     ("0-bad-day", "2026-13-01T00:00:00Z"), ("0-bad-time", "2026-12-31Tnoon"), ("0-empty", "") })
+            await Seed(harness, household, id, "Kimchi", $$"""{"location": "fridge", "category": "{{id}}", "createdAt": "{{createdAt}}"}""", null);
+        // Same instant written with different offsets: the lower id wins.
+        await Seed(harness, household, "m-later-id", "Natto", """
+            {"location": "pantry", "category": "later", "createdAt": "2026-12-01T00:00:00Z"}
+            """, null);
+        await Seed(harness, household, "l-first-id", "Natto", """
+            {"location": "freezer", "category": "first", "createdAt": "2026-12-01T08:00:00+08:00"}
+            """, null);
+        // Only invalid creation times: the lowest id wins.
+        await Seed(harness, household, "q-2", "Miso", """{"location": "pantry", "category": "second", "createdAt": "soon"}""", null);
+        await Seed(harness, household, "q-1", "Miso", """{"location": "freezer", "category": "first", "createdAt": "later"}""", null);
+        // A creation moment past the last Taipei date still answers, with an unknown shelf life.
+        await Seed(harness, household, "far", "Honey", """
+            {"location": "pantry", "category": "far", "createdAt": "9999-12-31T20:00:00Z"}
+            """, "\"9999-12-31\"");
+
+        var suggestions = await Suggest(browser, household, ["Kimchi", "Natto", "Miso", "Honey"], "2026-12-26");
+
+        AssertSuggestion(suggestions[0], "Kimchi", "freezer", "utc", 3, "2026-12-29", "history");
+        AssertSuggestion(suggestions[1], "Natto", "freezer", "first", null, null, "history");
+        AssertSuggestion(suggestions[2], "Miso", "freezer", "first", null, null, "history");
+        AssertSuggestion(suggestions[3], "Honey", "pantry", "far", null, null, "history");
+    }
+
+    [Fact]
     public async Task HistoryFallsBackToAppDefaultsAndDropsUntrustworthyShelfLives()
     {
         await using var harness = await McpTestHarness.Create();
