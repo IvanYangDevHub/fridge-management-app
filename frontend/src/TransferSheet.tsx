@@ -375,25 +375,24 @@ export function TransferSheet({ request, host }: { request: TransferRequest; hos
   async function submit(event: SyntheticEvent) {
     if (submitting.current || lock.block(event)) return;
     // A half-typed date keeps the input's value '' and may never fire onChange, nor does clearing it again:
-    // ask the browser itself, both ways (§3.7). A row whose input is not on screen keeps what it knew, and so does one whose
-    // entry the browser dropped when the row was unchecked (the field shown again is empty, the entry still invalid).
+    // ask the browser itself, both ways (§3.7). Unchecked rows are not checked; their collapsed input keeps its entry.
+    // The rows asked here are the ones kept and sent, so a later refusal never brings back an error the browser cleared.
     const rows = stateRef.current.rows.map((row, index) => {
       const input = row.checked ? document.getElementById(`${ids}-${index}-date`) as HTMLInputElement | null : null;
-      return !input || row.heldDate || input.validity.badInput === row.badDate ? row : { ...row, badDate: input.validity.badInput };
+      return !input || input.validity.badInput === row.badDate ? row : { ...row, badDate: input.validity.badInput };
     });
     if (rows.some((row) => Object.keys(rowErrors(row)).length)) {
       patch({ showErrors: true, rows: rows.map((row) => rowErrors(row).quantity ? { ...row, more: true } : row) }, 'first-error');
       return;
     }
-    const st = stateRef.current;
-    const items = toConvertItems(st.rows);
+    const items = toConvertItems(rows);
     submitting.current = true;
     stopSuggestions();
     const s = session.current;
     const tokens = { shopping: lists.shopping.token(), inventory: lists.inventory.token() };
     const controller = new AbortController();
     convertAbort.current = controller;
-    patch({ phase: 'submitting', slow: false, error: null });
+    patch({ phase: 'submitting', rows, slow: false, error: null });
     const slowTimer = setTimeout(() => patch({ slow: true }), slowAfter);
     let result: ConvertResult | null = null;
     let failure: unknown = null;
@@ -481,20 +480,13 @@ export function TransferSheet({ request, host }: { request: TransferRequest; hos
   }
   /** Disabled while loading or frozen. */
   function toggleAll() {
-    const collapse = collapseHalfTyped(stateRef.current.rows);
     update((st) => {
       const all = st.rows.every((row) => row.checked);
-      return { rows: st.rows.map((row) => all ? collapse(row) : { ...row, checked: true }) };
+      return { rows: st.rows.map((row) => ({ ...row, checked: !all })) };
     });
   }
   function skipConflicts() {
-    const collapse = collapseHalfTyped(stateRef.current.rows);
-    update((st) => ({ rows: st.rows.map((row) => row.conflict ? collapse(row) : row) }));
-  }
-  /** Unchecking collapses a row's fields and the browser drops a half-typed date with them: ask it first (§3.4, §3.7). */
-  function collapseHalfTyped(rows: DraftRow[]) {
-    const half = new Set(rows.filter((row, index) => row.checked && halfTyped(index)).map((row) => row.shoppingItemId));
-    return (row: DraftRow) => half.has(row.shoppingItemId) ? uncheckHalfTyped(row) : { ...row, checked: false };
+    update((st) => ({ rows: st.rows.map((row) => row.conflict ? { ...row, checked: false } : row) }));
   }
 
   const { rows, phase, pending, notice, error, confirm } = state;
@@ -617,13 +609,6 @@ function readyNote(rows: DraftRow[]) {
 function keepHalfTyped(row: DraftRow): DraftRow {
   return { ...row, badDate: true, touched: { ...row.touched, expiresAt: true } };
 }
-/**
- * Unchecked with a half-typed date: the entry goes with the collapsed field (whose value was '' then, not the date it held
- * before), but stays the family's own, still invalid.
- */
-function uncheckHalfTyped(row: DraftRow): DraftRow {
-  return { ...keepHalfTyped(row), expiresAt: '', pick: null, heldDate: true, checked: false };
-}
 
 /** Enter in a name field never sends the batch, but while an input method composes it picks the candidate (§7). */
 function keepEnter(event: KeyboardEvent<HTMLInputElement>) {
@@ -643,6 +628,11 @@ function TransferRow({ row, id, baseDate, loading, showErrors, unconfirmed, edit
   const label = labelOf(row);
   const set = (change: Partial<DraftRow>, field?: RowField) => edit(row.shoppingItemId, change, field);
   const dateRef = useRef<HTMLInputElement>(null);
+  /** Clearing or finishing a half-typed date may leave the value '' and fire no change event: follow the browser (§3.7). */
+  const syncBadDate = () => {
+    const bad = dateRef.current!.validity.badInput;
+    if (bad !== row.badDate) edit(row.shoppingItemId, (current) => bad ? keepHalfTyped(current) : { ...current, badDate: false });
+  };
   if (loading) return <li className="transfer-item is-loading">
     <div className="transfer-head">
       <label className="transfer-check"><input type="checkbox" checked disabled aria-label={`轉入 ${label}`} /></label>
@@ -665,8 +655,7 @@ function TransferRow({ row, id, baseDate, loading, showErrors, unconfirmed, edit
   return <li className={className}>
     <div className="transfer-head">
       <label className="transfer-check"><input type="checkbox" checked={row.checked} aria-label={`轉入 ${label}`} aria-describedby={`${id}-src`}
-        onChange={() => row.checked && dateRef.current!.validity.badInput ? edit(row.shoppingItemId, uncheckHalfTyped)
-          : set({ checked: !row.checked })} /></label>
+        onChange={() => set({ checked: !row.checked })} /></label>
       <div className="transfer-title">
         <label className="sr-only" htmlFor={`${id}-name`}>品名</label>
         <input id={`${id}-name`} className="field" value={row.name} maxLength={60} autoComplete="off" enterKeyHint="next" hidden={!row.checked}
@@ -683,7 +672,8 @@ function TransferRow({ row, id, baseDate, loading, showErrors, unconfirmed, edit
         </div>
       </div>
     </div>
-    {row.checked && <div className="transfer-fields">
+    {/* Unchecked, the fields only collapse: the date input stays mounted so a half-typed entry survives (§3.4, §3.7). */}
+    <div className="transfer-fields" hidden={!row.checked}>
       {unknown && <p className="transfer-hint" id={`${id}-hint`}>{icons.alert}<span>點一個大概的天數，或按「不設效期」；不想現在入庫就取消勾選。</span></p>}
       <fieldset className="segmented">
         <legend>儲存區{named}</legend>
@@ -703,14 +693,15 @@ function TransferRow({ row, id, baseDate, loading, showErrors, unconfirmed, edit
             onClick={() => {
               // A half-typed date leaves the value '' with badInput set; React skips writing '' again, so clear the native entry itself.
               dateRef.current!.value = '';
-              set(pick === 'none' ? { pick, expiresAt: '', badDate: false, heldDate: false }
-                : { pick, expiresAt: addDays(baseDate, Number(pick)), badDate: false, heldDate: false }, 'expiresAt');
+              set(pick === 'none' ? { pick, expiresAt: '', badDate: false }
+                : { pick, expiresAt: addDays(baseDate, Number(pick)), badDate: false }, 'expiresAt');
             }}>{text}</button>)}
         </div>
         <div className="transfer-date">
           <input ref={dateRef} id={`${id}-date`} className="field" type="date" min="2000-01-01" max="2099-12-31" value={row.expiresAt}
             aria-invalid={errors.expiresAt ? true : undefined} aria-describedby={`${id}-date-text${errors.expiresAt ? ` ${id}-expiresAt-error` : ''}`}
-            onChange={(event) => set({ expiresAt: event.target.value, badDate: event.target.validity.badInput, heldDate: false, pick: expiryPickFor(event.target.value, baseDate) }, 'expiresAt')} />
+            onInput={syncBadDate} onBlur={syncBadDate}
+            onChange={(event) => set({ expiresAt: event.target.value, badDate: event.target.validity.badInput, pick: expiryPickFor(event.target.value, baseDate) }, 'expiresAt')} />
           <p className="date-text" id={`${id}-date-text`}>{dateText(row, baseDate)}</p>
         </div>
         {error('expiresAt')}
@@ -745,6 +736,6 @@ function TransferRow({ row, id, baseDate, loading, showErrors, unconfirmed, edit
           </select>
         </div>
       </div>
-    </div>}
+    </div>
   </li>;
 }

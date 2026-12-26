@@ -1260,6 +1260,65 @@ test('a half-typed date cleared by hand, without a change event, no longer block
   await waitFor(() => expect(server.convertCalls).toHaveLength(1));
 });
 
+test('clearing a half-typed date by hand clears its error at once, on input or on blur, and typing again marks it again', async () => {
+  const { server } = serve([bought('left', '蔥'), bought('milk', '鮮奶')]);
+  open();
+  await openTransfer();
+  await settle();
+  const date = within(card('蔥')).getByLabelText(/^到期日/, { selector: 'input' }) as HTMLInputElement;
+  let partial = true;
+  Object.defineProperty(date, 'validity', { configurable: true, get: () => ({ badInput: partial }) });
+  fireEvent.click(submitButton());
+  expect(date).toHaveAttribute('aria-invalid', 'true');
+  expect(within(card('蔥')).getByText('日期無效，請重新選擇或按「不設效期」')).toBeInTheDocument();
+  expect(screen.getByText('有 1 件需要修正，已標在清單上。')).toBeInTheDocument();
+  // The partial entry is deleted: the value was '' and stays '', so no change event, only input.
+  partial = false;
+  fireEvent.input(date);
+  expect(date).not.toHaveAttribute('aria-invalid');
+  expect(within(card('蔥')).queryByText('日期無效，請重新選擇或按「不設效期」')).not.toBeInTheDocument();
+  expect(screen.queryByText('有 1 件需要修正，已標在清單上。')).not.toBeInTheDocument();
+  expect(card('蔥')).not.toHaveClass('is-invalid');
+  // Typing half a date again marks it again; leaving the field after clearing it clears it.
+  partial = true;
+  fireEvent.input(date);
+  expect(date).toHaveAttribute('aria-invalid', 'true');
+  expect(screen.getByText('有 1 件需要修正，已標在清單上。')).toBeInTheDocument();
+  partial = false;
+  fireEvent.blur(date);
+  expect(date).not.toHaveAttribute('aria-invalid');
+  expect(screen.queryByText('有 1 件需要修正，已標在清單上。')).not.toBeInTheDocument();
+  // Nothing changed: leaving the field again keeps everything as it is.
+  fireEvent.blur(date);
+  expect(date).not.toHaveAttribute('aria-invalid');
+  expect(server.convertCalls).toHaveLength(0);
+});
+
+test.each([
+  ['400', () => new Response(null, { status: 400 })],
+  ['409', () => json({ shoppingItemIds: ['left'] }, 409)],
+] as const)('a half-typed date cleared without any event is sent as no date, and a %s does not bring its error back', async (_status, refuse) => {
+  const { server } = serve([bought('left', '蔥')]);
+  open();
+  await openTransfer();
+  await settle();
+  const date = within(card('蔥')).getByLabelText(/^到期日/, { selector: 'input' }) as HTMLInputElement;
+  let partial = true;
+  Object.defineProperty(date, 'validity', { configurable: true, get: () => ({ badInput: partial }) });
+  fireEvent.click(submitButton());
+  expect(date).toHaveAttribute('aria-invalid', 'true');
+  // Cleared with no event at all: sending asks the browser, sends no date, and keeps what it found.
+  partial = false;
+  server.convert = refuse;
+  fireEvent.click(submitButton());
+  await screen.findByRole('alert');
+  expect(server.convertCalls).toHaveLength(1);
+  expect(server.convertCalls[0][0]).toMatchObject({ shoppingItemId: 'left', expiresAt: null });
+  expect(date).not.toHaveAttribute('aria-invalid');
+  expect(within(card('蔥')).queryByText('日期無效，請重新選擇或按「不設效期」')).not.toBeInTheDocument();
+  expect(screen.queryByText(/件需要修正/)).not.toBeInTheDocument();
+});
+
 test('"不設效期" clears a half-typed date the browser still holds, so sending goes ahead', async () => {
   const { server } = serve([bought('left', '蔥')]);
   open();
@@ -1337,20 +1396,28 @@ test('a half-typed date survives unchecking and rechecking its row, and still bl
   const check = within(card('鮮奶')).getByRole('checkbox', { name: /轉入/ });
   const typed = within(card('鮮奶')).getByLabelText(/^到期日/, { selector: 'input' }) as HTMLInputElement;
   // The family starts typing a date: the value stays '' and no change event fires; then they uncheck the row.
-  Object.defineProperty(typed, 'validity', { configurable: true, get: () => ({ badInput: true }) });
+  let partial = true;
+  Object.defineProperty(typed, 'validity', { configurable: true, get: () => ({ badInput: partial }) });
   fireEvent.click(check);
-  expect(within(card('鮮奶')).queryByLabelText(/^到期日/, { selector: 'input' })).not.toBeInTheDocument();
+  // Unchecked, the fields collapse but stay mounted (hidden): only the checkbox, the name and the note show.
+  expect(typed).toBeInTheDocument();
+  expect(typed).not.toBeVisible();
+  expect(within(card('鮮奶')).queryByRole('textbox', { name: '品名' })).not.toBeInTheDocument();
+  expect(within(card('鮮奶')).getByText('不轉入，留在採買清單')).toBeVisible();
+  expect(within(card('鮮奶')).queryByRole('group', { name: /到期日/ })).not.toBeInTheDocument();
   fireEvent.click(check);
-  // The field shown again is empty (the browser dropped the entry), yet the entry is still the family's own, still invalid.
+  // The same input comes back, still holding the family's half-typed entry, still invalid.
   const date = within(card('鮮奶')).getByLabelText(/^到期日/, { selector: 'input' }) as HTMLInputElement;
-  expect(date).not.toBe(typed);
-  expect(date).toHaveValue('');
+  expect(date).toBe(typed);
+  expect(date).toBeVisible();
+  expect(date.validity.badInput).toBe(true);
   fireEvent.click(submitButton());
   expect(date).toHaveFocus();
   expect(date).toHaveAttribute('aria-invalid', 'true');
   expect(date).toHaveAccessibleDescription(/日期無效，請重新選擇或按「不設效期」/);
   expect(server.convertCalls).toHaveLength(0);
-  // Setting a date clears it.
+  // Finishing the date clears it.
+  partial = false;
   fireEvent.change(date, { target: { value: addDays(today, 5) } });
   expect(date).not.toHaveAttribute('aria-invalid');
   fireEvent.click(submitButton());
@@ -1365,10 +1432,11 @@ test('a half-typed date survives 全部取消勾選 then 全選, and still block
   const typed = within(card('蔥')).getByLabelText(/^到期日/, { selector: 'input' }) as HTMLInputElement;
   Object.defineProperty(typed, 'validity', { configurable: true, get: () => ({ badInput: true }) });
   fireEvent.click(screen.getByRole('button', { name: '全部取消勾選' }));
-  expect(within(card('蔥')).queryByLabelText(/^到期日/, { selector: 'input' })).not.toBeInTheDocument();
+  expect(typed).not.toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: '全選' }));
   const date = within(card('蔥')).getByLabelText(/^到期日/, { selector: 'input' }) as HTMLInputElement;
-  expect(date).toHaveValue('');
+  expect(date).toBe(typed);
+  expect(date).toBeVisible();
   expect(within(card('鮮奶')).getByLabelText(/^到期日/, { selector: 'input' })).not.toHaveAttribute('aria-invalid');
   fireEvent.click(submitButton());
   expect(date).toHaveFocus();
@@ -1376,6 +1444,39 @@ test('a half-typed date survives 全部取消勾選 then 全選, and still block
   expect(server.convertCalls).toHaveLength(0);
   fireEvent.click(screen.getByRole('button', { name: '取消' }));
   expect(screen.getByText('剛剛的修改還沒入庫，關閉就會放棄（採買清單不會變）。')).toBeInTheDocument();
+});
+
+test('a half-typed date survives 略過衝突列 and rechecking; unchecked again it is neither checked nor sent', async () => {
+  const { server } = serve([bought('milk', '鮮奶'), { id: 'new', name: '新的', completed: true }]);
+  open();
+  await openTransfer();
+  await settle();
+  fireEvent.click(screen.getByRole('checkbox', { name: '轉入 新的' }));
+  server.convert = () => new Response(null, { status: 409 });
+  fireEvent.click(submitButton());
+  await screen.findByText(/剛被家人改過/);
+  fireEvent.click(screen.getByRole('button', { name: '重新整理採買清單' }));
+  await screen.findByText('採買清單已更新，你的修改都保留了');
+  // The item without a version can be checked, but only skipped to send the rest.
+  fireEvent.click(screen.getByRole('checkbox', { name: '轉入 新的' }));
+  const typed = within(card('新的')).getByLabelText(/^到期日/, { selector: 'input' }) as HTMLInputElement;
+  Object.defineProperty(typed, 'validity', { configurable: true, get: () => ({ badInput: true }) });
+  fireEvent.click(screen.getByRole('button', { name: '略過這 1 件，繼續確認' }));
+  const check = within(card('新的')).getByRole('checkbox', { name: /轉入/ });
+  expect(check).not.toBeChecked();
+  expect(typed).toBeInTheDocument();
+  expect(typed).not.toBeVisible();
+  fireEvent.click(check);
+  // The same input comes back, still holding the half-typed entry.
+  expect(within(card('新的')).getByLabelText(/^到期日/, { selector: 'input' })).toBe(typed);
+  expect(typed).toBeVisible();
+  expect(typed.validity.badInput).toBe(true);
+  // Unchecked again, it is neither checked nor sent: the rest goes ahead.
+  fireEvent.click(check);
+  server.convert = null;
+  fireEvent.click(submitButton());
+  await waitFor(() => expect(server.convertCalls).toHaveLength(2));
+  expect(server.convertCalls[1].map((item) => item.shoppingItemId)).toEqual(['milk']);
 });
 
 test('a half-typed date as the only change still asks before closing, by button or by back', async () => {
