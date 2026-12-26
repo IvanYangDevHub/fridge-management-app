@@ -411,6 +411,26 @@ test('no answer means unknown: sending stays locked until both lists are read ag
   expect(commit).toBeTruthy();
 });
 
+test('retrying only part of an unanswered batch: the item that just moved is not counted as unsure', async () => {
+  const { server } = serve([bought('milk', '鮮奶'), bought('eggs', '土雞蛋'), bought('tofu', '豆腐')]);
+  server.convert = () => { throw new TypeError('offline'); };
+  open();
+  await openTransfer();
+  fireEvent.click(screen.getByRole('checkbox', { name: '轉入 豆腐' }));
+  fireEvent.click(submitButton());
+  expect(await screen.findByText(/連線中斷了。/)).toBeInTheDocument();
+  await act(async () => { window.dispatchEvent(new Event('online')); });
+  fireEvent.click(await screen.findByRole('button', { name: '重新確認' }));
+  expect(await screen.findByText('項目目前仍在採買清單')).toBeInTheDocument();
+  // Only 鮮奶 is sent again; 土雞蛋 of the same unanswered batch stays on the list, so the batch is still tracked.
+  server.convert = null;
+  fireEvent.click(screen.getByRole('checkbox', { name: '轉入 土雞蛋' }));
+  fireEvent.click(submitButton());
+  expect(await screen.findByText('已將 1 件食材加入庫存，還有 1 件已買項目留在採買清單。另有 1 件上次送出的結果還無法確認，請到「庫存」查看')).toBeInTheDocument();
+  expect(server.shopping.map((item) => item.id)).toEqual(['eggs', 'tofu']);
+  expect(screen.getByText('有 1 件上次轉入的結果還無法確認，轉入前請先到「庫存」查看是否已加入。')).toBeInTheDocument();
+});
+
 test('reopening after an unknown result keeps the lock; a success elsewhere does not count the unsure items as left', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const { server } = serve([bought('milk', '鮮奶'), bought('eggs', '土雞蛋'), bought('tofu', '豆腐')]);

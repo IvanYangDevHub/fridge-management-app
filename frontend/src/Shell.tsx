@@ -13,7 +13,7 @@ import { readShopping, saveShopping } from './shoppingApi';
 import ShoppingPage from './ShoppingPage';
 import TodayPage from './TodayPage';
 import { TransferSheet, type TransferHost, type TransferRequest, type TransferSyncing, type UnresolvedTransfer } from './TransferSheet';
-import { MAX_TRANSFER, type Attempt } from './transferDraft';
+import { MAX_TRANSFER, unsureIdsOf, type Attempt } from './transferDraft';
 import type { ShoppingItem } from './shoppingApi';
 import { Banner, icons, PageHeader } from './ui';
 import { UpdateContext, UpdatePrompt } from './UpdatePrompt';
@@ -517,7 +517,7 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
     hiddenDeleteIds: hiddenDeletes, unconfirmedDeleteIds: unconfirmedDeletes.map((entry) => entry.id),
     conflictFoodId, clearFoodConflict: () => { setConflictFoodId(null); lists.setConflict(null); }, setFoodMenuOpen,
     openTransfer, transferHiddenIds: transferHidden, transferSyncing,
-    unresolvedTransferIds: unresolvedTransfer && unresolvedTransfer.householdId === lists.scope.householdId ? Array.from(new Set(unresolvedTransfer.attempts.flatMap((attempt) => attempt.ids))) : [] };
+    unresolvedTransferIds: unresolvedTransfer && unresolvedTransfer.householdId === lists.scope.householdId ? Array.from(unsureIdsOf(unresolvedTransfer.attempts)) : [] };
   const transferHost: TransferHost = {
     lists, guard, closing, close: closeSheetEntry, unresolved: unresolvedTransfer, showInventory, resyncSoon,
     setAttempts: (attempts: Attempt[]) => setUnresolvedTransfer(attempts.length && transfer

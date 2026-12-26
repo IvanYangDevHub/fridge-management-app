@@ -8,7 +8,7 @@ import type { Lists } from './Shell';
 import { ConvertConflict, ConvertUnknown, convertToInventory, type ConvertItem, type ConvertResult, type ShoppingItem } from './shoppingApi';
 import {
   amountOf, blankRow, buildDraft, chipLabels, dateText, edited, expiryPickFor, inventoryChange, judgeRecheck, labelOf, moveRow, quoted, reconcile,
-  rowErrors, settlePending, shortList, summaryOf, toConvertItems, withoutDeleted, type Attempt, type DraftRow, type Removed, type RowField,
+  rowErrors, settlePending, shortList, summaryOf, toConvertItems, unsureIdsOf, withoutDeleted, type Attempt, type DraftRow, type Removed, type RowField,
 } from './transferDraft';
 import { icons, Sheet } from './ui';
 import type { ListToken } from './useListSync';
@@ -127,7 +127,8 @@ export function TransferSheet({ request, host }: { request: TransferRequest; hos
 
   function toastSuccess(late: boolean) {
     const s = session.current;
-    const unsure = pendingIdsOf(stateRef.current.pending);
+    // Items this batch (or an earlier one) was confirmed to move are not unsure, even while their batch is still tracked.
+    const unsure = new Set([...unsureIdsOf(stateRef.current.pending)].filter((id) => !s.deleted.has(id)));
     const left = lists.shopping.current().filter((item) => item.completed && !s.deleted.has(item.id) && !unsure.has(item.id)).length;
     lists.setToast({
       message: `已將 ${s.count} 件食材加入庫存${left ? `，還有 ${left} 件已買項目留在採買清單` : ''}`
@@ -367,7 +368,7 @@ export function TransferSheet({ request, host }: { request: TransferRequest; hos
       return;
     }
     const sent = st.rows.filter((row) => row.checked);
-    const attempt: Attempt = { attempt: st.pending.length + 1, householdId, ids: items.map((item) => item.shoppingItemId), names: sent.map((row) => row.name.trim()), rechecked: false };
+    const attempt: Attempt = { attempt: st.pending.length + 1, householdId, ids: items.map((item) => item.shoppingItemId), names: sent.map((row) => row.name.trim()), rechecked: false, confirmed: [] };
     patch({ phase: 'ready', pending: keepAttempts([...st.pending, attempt]), needsRecheck: true,
       error: { kind: 'unknown', network: error instanceof ConvertUnknown && error.network, reopened: false, failed: false } }, 'error');
   }

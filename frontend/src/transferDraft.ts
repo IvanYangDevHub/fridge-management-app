@@ -50,9 +50,10 @@ export type DraftRow = {
 
 /**
  * One batch sent without a clear answer (network, 5xx, "停止等待"): it may still be written. Its items are tracked
- * until none of them is on the shopping list any more. `rechecked`: the lists have been read again since.
+ * until none of them is on the shopping list any more. `rechecked`: the lists have been read again since. `confirmed`: its
+ * items a later 200 said were moved; the batch is still tracked, but those are no longer unsure.
  */
-export type Attempt = { attempt: number; householdId: string; ids: string[]; names: string[]; rechecked: boolean };
+export type Attempt = { attempt: number; householdId: string; ids: string[]; names: string[]; rechecked: boolean; confirmed: string[] };
 
 const picks = [['3', 3], ['7', 7], ['14', 14]] as const;
 export const chipLabels: [Exclude<ExpiryPick, 'custom' | null>, string][] = [['3', '+3天'], ['7', '+7天'], ['14', '+14天'], ['none', '不設效期']];
@@ -201,9 +202,18 @@ export function settlePending(pending: Attempt[], latest: ShoppingItem[]) {
   return pending.filter((attempt) => attempt.ids.some((id) => ids.has(id))).map((attempt) => ({ ...attempt, rechecked: true }));
 }
 
-/** Batches that a 200 answered for: every one of their items was deleted from the shopping list. */
+/**
+ * Batches that a 200 answered for (every one of their items was deleted from the shopping list) end; the others keep
+ * being tracked, with the items the 200 did delete marked as confirmed.
+ */
 export function withoutDeleted(pending: Attempt[], deleted: ReadonlySet<string>) {
-  return pending.filter((attempt) => !attempt.ids.every((id) => deleted.has(id)));
+  return pending.filter((attempt) => !attempt.ids.every((id) => deleted.has(id)))
+    .map((attempt) => ({ ...attempt, confirmed: [...new Set([...attempt.confirmed, ...attempt.ids.filter((id) => deleted.has(id))])] }));
+}
+
+/** The items whose transfer is still unsure: sent in a batch without an answer and not confirmed moved since. */
+export function unsureIdsOf(pending: Attempt[]) {
+  return new Set(pending.flatMap((attempt) => attempt.ids.filter((id) => !attempt.confirmed.includes(id))));
 }
 
 const versionOf = (item: FoodItem) => Number.isFinite(item.version) ? item.version! : -1;

@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import type { FoodItem, InventorySuggestion } from './inventoryApi';
 import {
   blankRow, buildDraft, dateText, edited, expiryPickFor, inventoryChange, judgeRecheck, moveRow, prefill, quoted, reconcile, rowErrors,
-  settlePending, shortList, summaryOf, toConvertItems, validDate, withoutDeleted, type Attempt, type DraftRow,
+  settlePending, shortList, summaryOf, toConvertItems, validDate, unsureIdsOf, withoutDeleted, type Attempt, type DraftRow,
 } from './transferDraft';
 
 const base = '2026-12-26';
@@ -112,8 +112,8 @@ test('reconcile keeps every change, takes new versions and family renames, and r
 });
 
 test('judgeRecheck and settlePending go by the unanswered batches, not by what is checked now', () => {
-  const a: Attempt = { attempt: 1, householdId: 'home', ids: ['milk', 'eggs'], names: ['鮮奶', '土雞蛋'], rechecked: false };
-  const b: Attempt = { attempt: 2, householdId: 'home', ids: ['tofu'], names: ['豆腐'], rechecked: false };
+  const a: Attempt = { attempt: 1, householdId: 'home', ids: ['milk', 'eggs'], names: ['鮮奶', '土雞蛋'], rechecked: false, confirmed: [] };
+  const b: Attempt = { attempt: 2, householdId: 'home', ids: ['tofu'], names: ['豆腐'], rechecked: false, confirmed: [] };
   expect(judgeRecheck([a, b], [])).toEqual({ kind: 'gone', gone: ['鮮奶', '土雞蛋', '豆腐'] });
   expect(judgeRecheck([a, b], [milk, eggs, { id: 'tofu', name: '豆腐', completed: true }])).toEqual({ kind: 'present', gone: [] });
   expect(judgeRecheck([a, b], [milk])).toEqual({ kind: 'partial', gone: ['土雞蛋', '豆腐'] });
@@ -126,7 +126,11 @@ test('judgeRecheck and settlePending go by the unanswered batches, not by what i
   expect(settlePending([a, b], [milk])).toEqual([{ ...a, rechecked: true }]);
   expect(settlePending([a, b], [])).toEqual([]);
   expect(withoutDeleted([a, b], new Set(['milk', 'eggs']))).toEqual([b]);
-  expect(withoutDeleted([a, b], new Set(['milk']))).toEqual([a, b]);
+  // A batch only partly moved by a 200 is still tracked, but the moved item is no longer unsure.
+  const partly = withoutDeleted([a, b], new Set(['milk']));
+  expect(partly).toEqual([{ ...a, confirmed: ['milk'] }, b]);
+  expect(withoutDeleted(partly, new Set(['milk']))).toEqual(partly);
+  expect([...unsureIdsOf(partly)]).toEqual(['eggs', 'tofu']);
 });
 
 test('inventoryChange adds created food once, keeps the newer version and never puts back food deleted after the 200', () => {
