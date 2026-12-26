@@ -784,3 +784,146 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; a
   .transfer-item.is-flash { animation: transfer-flash .9s ease-out; }
   @keyframes transfer-flash { from { box-shadow: 0 0 0 4px #35694a40; } }
 }
+
+/* #62 未登入首頁：冰箱門上的一張「今天」便條 */
+.landing {
+  --gutter: max(var(--s4), var(--sal), var(--sar));
+  --door: #dbe7d8; --door-line: #c3d3bf; --door-handle: #a9bea5;
+  display: flex; flex-direction: column; min-height: 100vh; min-height: 100svh;
+}
+.landing-head, .landing-hero, .landing-scenes-inner { width: min(100% - var(--gutter) * 2, 1120px); margin-inline: auto; }
+.landing-head { padding-top: calc(var(--sat) + var(--s5)); }
+.landing-brand { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s2); font-size: 2rem; line-height: 1.2; }
+.landing-brand-en { font-size: var(--fs-sm); font-weight: 600; letter-spacing: .02em; color: var(--primary); }
+.landing-main { flex: 1; }
+.landing p { text-wrap: pretty; }
+
+/* 首屏 */
+.landing-hero { display: grid; gap: var(--s6); padding-block: var(--s5) var(--s6); }
+.landing-intro { display: grid; align-content: start; gap: var(--s4); min-width: 0; }
+.landing-title { font-size: clamp(1.75rem, 1.2rem + 2.6vw, 2.75rem); line-height: 1.3; letter-spacing: .01em; text-wrap: balance; }
+.landing-title > span { display: inline-block; }
+.landing-lede { max-width: 32em; color: var(--text-muted); font-size: var(--fs-lg); line-height: 1.75; }
+
+/* 登入區（一般與邀請共用） */
+.landing-signin { position: relative; display: grid; justify-items: start; gap: var(--s3); min-width: 0; margin-top: var(--s2); }
+.landing-gis { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s3); max-width: 100%; min-height: var(--touch); transition: opacity .18s ease-out; }
+.landing-gis > div:first-child { display: flex; align-items: center; max-width: 100%; min-height: var(--touch); }
+/* GIS 載入失敗時（錯誤＋重試跟在佔位 div 後面）收起空佔位；本樣式表不用 has 偽類，以 :only-child 判斷同一狀態 */
+.landing-gis > div:first-child:not(:only-child) { display: none; }
+.landing-gis[inert] { opacity: .55; cursor: progress; }
+.landing-gis > [role="alert"] { color: var(--danger-text); font-weight: 600; }
+.landing-hint { color: var(--text-muted); font-size: var(--fs-sm); }
+.landing .notice { justify-self: stretch; max-width: 30rem; margin: 0; font-size: var(--fs-md); }
+.landing .notice[data-tone="progress"] { display: flex; align-items: center; gap: var(--s2); }
+.landing .notice[data-tone="progress"] .spinner { flex: none; width: 1em; height: 1em; }
+.landing .notice[data-tone="error"] { border: 1px solid #efcfc6; background: var(--danger-soft); color: var(--danger-text); }
+.landing .notice[data-tone="warn"] { background: var(--warn-bg); color: var(--warn-text); }
+.landing-offline { display: flex; align-items: flex-start; gap: var(--s2); justify-self: stretch; max-width: 30rem; padding: var(--s3) var(--s4); border-radius: var(--r-md); background: var(--surface-2); color: var(--text); }
+.landing-offline svg { flex: none; width: 1.25em; height: 1.25em; margin-top: .2em; color: var(--text-muted); }
+/* 播報節點空白時仍留在無障礙樹（同 .sr-only 手法，只限首頁；登入後 .notice:empty 仍為 display:none） */
+.landing .notice:empty, .landing-offline:empty { display: block; position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); border: 0; white-space: nowrap; }
+
+/* 冰箱門＋便條預覽（整塊 aria-hidden） */
+.landing-door { position: relative; display: grid; justify-items: center; gap: var(--s3); min-width: 0; padding: 40px var(--s4) var(--s3); border: 1px solid var(--door-line); border-radius: 28px; background: var(--door); }
+.landing-door::before { content: ''; position: absolute; top: 14px; right: 24px; width: 64px; height: 8px; border-radius: var(--r-pill); background: var(--door-handle); }
+.landing-memo { position: relative; width: min(100%, 22rem); padding: var(--s5) var(--s4) var(--s4); border-radius: var(--r-md); background: var(--surface); box-shadow: 0 12px 28px #20342a1f, 0 1px 2px #20342a14; transform: rotate(-1.2deg); }
+.landing-memo::before { content: ''; position: absolute; top: -9px; left: calc(50% - 9px); width: 18px; height: 18px; border-radius: 50%; background: var(--primary); box-shadow: 0 2px 4px #20342a40; }
+.landing-memo-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--s2); }
+.landing-memo-head strong { font-size: var(--fs-xl); }
+.landing-memo-head span, .landing-memo small { color: var(--text-muted); font-size: var(--fs-sm); }
+.landing-memo-label { margin-top: var(--s3); font-size: var(--fs-sm); font-weight: 700; }
+.landing-memo ul { margin: 0; padding: 0; list-style: none; }
+.landing-memo li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s1) var(--s2); padding: 10px 0; border-bottom: 1px solid var(--border); }
+.landing-memo li:last-child { border-bottom: 0; }
+.landing-memo li > span:first-child { display: grid; min-width: 0; }
+.landing-memo-recipe { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--s2); margin-top: var(--s2); padding: var(--s2) var(--s3); border-radius: var(--r-sm); background: var(--surface-2); font-size: var(--fs-sm); }
+.landing-door-note { color: var(--text); font-size: var(--fs-xs); }
+
+/* 第二段：三張日常情境卡 */
+.landing-scenes { padding-block: var(--s6) calc(var(--s6) + var(--s4)); border-top: 1px solid var(--border); background: var(--surface); }
+.landing-scenes-inner { display: grid; gap: var(--s5); }
+.landing-scenes h2 { font-size: var(--fs-xl); line-height: 1.4; text-wrap: balance; }
+.landing-scene-list { display: grid; gap: var(--s4); margin: 0; padding: 0; list-style: none; }
+.landing-scene { display: grid; align-content: start; gap: var(--s4); min-width: 0; padding: var(--s4); border-radius: var(--r-lg); background: var(--bg); }
+.landing-scene h3 { margin: 0 0 var(--s1); }
+.landing-scene p { color: var(--text-muted); }
+.scene-mini { display: grid; align-content: start; gap: var(--s2); min-width: 0; padding: var(--s3); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); font-size: var(--fs-sm); }
+.scene-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s2); min-height: 2em; }
+.scene-row > b { flex: 1; min-width: 0; font-weight: 600; }
+.scene-dot { flex: none; width: .625em; height: .625em; border-radius: 50%; background: var(--primary); }
+.scene-dot.expired { background: var(--expired-text); }
+.scene-dot.soon { background: #c98a1b; }
+.scene-check { display: grid; flex: none; place-items: center; width: 1.25em; height: 1.25em; border-radius: 5px; background: var(--primary); color: #fff; }
+.scene-check svg { width: .9em; height: .9em; }
+.scene-row.is-done > b { color: var(--text-muted); font-weight: 400; text-decoration: line-through; }
+.scene-cta { display: flex; align-items: center; justify-content: center; gap: 6px; padding: var(--s2) var(--s3); border-radius: var(--r-sm); background: var(--primary); color: #fff; font-weight: 700; text-align: center; }
+.scene-cta svg, .scene-chip svg, .scene-row > svg { flex: none; width: 1.15em; height: 1.15em; }
+.scene-chip { display: inline-flex; align-items: center; gap: 6px; justify-self: start; color: var(--text-muted); font-weight: 600; }
+.scene-family { display: flex; }
+.scene-family > span { display: grid; place-items: center; width: 2.25em; height: 2.25em; margin-right: -6px; border: 2px solid var(--surface); border-radius: 50%; background: var(--primary-soft); color: var(--primary); font-weight: 700; }
+.scene-family > span:nth-child(2) { background: var(--warn-bg); color: var(--warn-text); }
+.scene-family > span:nth-child(3) { background: var(--expired-bg); color: var(--expired-text); }
+.scene-row > svg { color: var(--primary); }
+
+/* 邀請模式：整頁收斂為一張邀請卡 */
+.landing-invite { display: grid; gap: var(--s4); width: min(100% - var(--gutter) * 2, 34rem); margin: var(--s5) auto var(--s6); padding: var(--s5) var(--s4); border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); }
+.landing-invite-mark { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; background: var(--door); color: var(--primary); }
+.landing-invite-mark svg { width: 28px; height: 28px; }
+.landing-invite h1 { font-size: clamp(1.5rem, 1.2rem + 1.4vw, 2rem); line-height: 1.35; text-wrap: balance; }
+.landing-invite-lede { font-size: var(--fs-lg); }
+.landing-steps { display: grid; gap: var(--s2); margin: 0; padding: 0; list-style: none; counter-reset: step; }
+.landing-steps li { display: flex; align-items: baseline; gap: var(--s3); counter-increment: step; }
+.landing-steps li::before { content: counter(step); display: inline-grid; flex: none; place-items: center; width: 1.75rem; height: 1.75rem; border-radius: 50%; background: var(--primary-soft); color: var(--primary); font-size: var(--fs-sm); font-weight: 700; }
+.landing-invite .landing-signin { margin-top: 0; padding-top: var(--s4); border-top: 1px solid var(--border); }
+.landing-invite-note { color: var(--text-muted); font-size: var(--fs-sm); }
+
+/* 頁尾：單一句，窄螢幕只在分隔處換行 */
+.landing-foot { padding: var(--s4) var(--gutter) calc(var(--s4) + var(--sab)); border-top: 1px solid var(--border); background: var(--surface); text-align: center; }
+.landing[data-mode="invite"] .landing-foot { background: transparent; }
+.landing-foot p { color: var(--text-muted); font-size: var(--fs-sm); }
+.landing-foot span { display: inline-block; }
+
+/* 啟動中／啟動失敗：沿用 .app-shell 卡片，垂直置中避免跳動 */
+.app-shell.startup { display: grid; align-content: center; min-height: 100vh; min-height: 100svh; padding-block: calc(var(--sat) + var(--s5)) calc(var(--sab) + var(--s5)); }
+.startup .card { justify-items: start; }
+.startup [role="alert"] { color: var(--danger-text); font-weight: 600; }
+
+@media (max-width: 599px) {
+  /* 手機邀請卡收緊上方留白與圖示，讓大字級時登入區更早出現（文字字級與行高不變） */
+  .landing-invite { gap: var(--s3); margin-top: var(--s4); padding-top: var(--s4); }
+  .landing-invite-mark { width: 44px; height: 44px; }
+  .landing-invite-mark svg { width: 24px; height: 24px; }
+}
+@media (max-width: 359px) {
+  .landing-invite { padding-inline: var(--s3); }
+  .landing-door { padding-inline: var(--s3); }
+}
+@media (min-width: 600px) {
+  .landing { --gutter: max(var(--s5), var(--sal), var(--sar)); }
+  .landing-head, .landing-hero { max-width: 36rem; }
+  .landing-door { padding: 48px var(--s6) var(--s4); }
+  .landing-scene { grid-template-columns: minmax(0, 1fr) minmax(0, 17rem); align-items: center; }
+  .landing-scene .scene-mini { order: 2; }
+  .landing-invite { margin-top: var(--s6); padding: var(--s6); }
+}
+@media (min-width: 840px) {
+  .landing-head { max-width: none; }
+  .landing-hero { grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); align-items: center; gap: 56px; max-width: none; padding-block: var(--s6) 56px; }
+  .landing-intro { gap: var(--s5); }
+}
+@media (min-width: 960px) {
+  .landing { --gutter: max(var(--s6), var(--sal), var(--sar)); }
+  .landing-scene-list { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s5); }
+  .landing-scene { grid-template-columns: none; align-items: start; padding: var(--s5); }
+  .landing-scene .scene-mini { order: 0; }
+}
+@media (max-height: 560px) and (orientation: landscape) {
+  .landing-head { padding-top: calc(var(--sat) + var(--s3)); }
+  .landing-hero { padding-block: var(--s3) var(--s5); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .landing-memo { animation: landing-memo-settle .6s cubic-bezier(.16, 1, .3, 1) both; }
+}
+@keyframes landing-memo-settle { from { transform: translateY(-12px) rotate(-4deg); } to { transform: rotate(-1.2deg); } }
+@media (prefers-reduced-motion: reduce) { .landing-gis { transition: none; } }
