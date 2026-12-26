@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Mvc;
@@ -52,7 +53,7 @@ internal static class McpServerSetup
 [McpServerToolType]
 internal sealed class FreshDaysMcpTools(IHttpContextAccessor http, NpgsqlDataSource source, TimeProvider clock)
 {
-    private const string Locations = "fridge（冷藏）、freezer（冷凍）或 pantry（常溫）";
+    internal const string Locations = "fridge（冷藏）、freezer（冷凍）或 pantry（常溫）";
 
     [McpServerTool(Name = "list_inventory", ReadOnly = true, Idempotent = true, OpenWorld = false)]
     [Description("查詢目前家庭的冰箱庫存。預設只列出尚未用完的食材，可依存放位置、分類或名稱關鍵字篩選。")]
@@ -145,6 +146,40 @@ internal sealed class FreshDaysMcpTools(IHttpContextAccessor http, NpgsqlDataSou
         Run(async (transaction, household, ct) => Item(await ShoppingStore.Toggle(transaction, household, id, completed,
             expectedVersion, ct)), cancellationToken);
 
+    [McpServerTool(Name = "suggest_inventory_defaults", ReadOnly = true, Idempotent = true, OpenWorld = false)]
+    [Description("依品名推測入庫預設值：存放位置（location）、分類（category）、建議保存天數（shelfLifeDays）與到期日（expiresAt）。" +
+        "依序採用：本家庭庫存中同名品項（含已用完，名稱去空白且不分大小寫）的最新一筆紀錄（source: history）、" +
+        "台灣常見食材內建預設表（source: preset）；都找不到時回傳 fridge、other 且不猜日期（source: none）。" +
+        "回傳 { count, suggestions }，suggestions 依輸入順序排列。")]
+    public Task<JsonNode> SuggestInventoryDefaults(
+        [Description("品名清單，1 到 50 個，每個都必須是非空白文字。")] string[] names,
+        [Description("計算到期日的基準日，格式 yyyy-MM-dd；省略則用台北時間今天。")] string? baseDate = null,
+        CancellationToken cancellationToken = default) =>
+        Run(async (transaction, household, ct) =>
+        {
+            if (InventorySuggestions.Problem(names) is { } problem)
+                throw new HouseholdDataException(problem);
+            if (!InventorySuggestions.TryBaseDate(baseDate, clock, out var date))
+                throw new HouseholdDataException("baseDate 必須是 yyyy-MM-dd 格式的有效日期。");
+
+            var suggestions = InventorySuggestions.ToJson(
+                await new InventoryStore(transaction, household, ct).Suggest(names, date));
+            return new JsonObject { ["count"] = suggestions.Count, ["suggestions"] = suggestions };
+        }, cancellationToken);
+
+    [McpServerTool(Name = "convert_shopping_to_inventory", Destructive = true, OpenWorld = false)]
+    [Description("把指定的採買項目（例如已買的項目）轉入庫存：每項一律新增為獨立的新庫存批次（不會合併既有同名食材），" +
+        "並刪除對應的採買項目。未提供 location、category 或 expiresAt 時，自動套用 suggest_inventory_defaults 的推測結果" +
+        "（以台北時間今天為基準）；未提供 name 時沿用採買項目名稱；數量預設 1、單位預設「份」。一次最多 50 項，全部成功才寫入；" +
+        "任一採買項目不存在或版本不符時整批不轉入，並在錯誤訊息列出衝突的 shoppingItemId，請重新查詢採買清單後再試。" +
+        "回傳 { createdInventoryItems, deletedShoppingItemIds }，皆依輸入順序。")]
+    public Task<JsonNode> ConvertShoppingToInventory(
+        [Description("要轉入庫存的採買項目，1 到 50 項，shoppingItemId 不可重複。")] McpConversionItem[] items,
+        CancellationToken cancellationToken = default) =>
+        Run(async (transaction, household, ct) => await ShoppingConversion.Convert(transaction, household,
+            items?.Select(item => item.ToConversion()).ToArray() ?? [], clock.GetUtcNow(), suggestMissing: true, ct),
+            cancellationToken);
+
     private async Task<JsonNode> Run(Func<NpgsqlTransaction, Guid, CancellationToken, Task<JsonNode>> work,
         CancellationToken cancellationToken)
     {
@@ -170,4 +205,42 @@ internal sealed class FreshDaysMcpTools(IHttpContextAccessor http, NpgsqlDataSou
         var items = JsonNode.Parse(json)!.AsArray();
         return new JsonObject { ["count"] = items.Count, ["items"] = items };
     }
+}
+
+/// <summary>One item of <c>convert_shopping_to_inventory</c>; omitted fields are filled in by the tool.</summary>
+internal sealed class McpConversionItem
+{
+    [Description("採買項目 id（從 list_shopping_items 取得）。")]
+    public required string ShoppingItemId { get; init; }
+
+    [Description("預期的採買項目版本（version）；省略則使用目前版本、不檢查。")]
+    public long? ShoppingItemVersion { get; init; }
+
+    [Description("庫存名稱（最多 100 字）；省略則沿用採買項目名稱。")]
+    public string? Name { get; init; }
+
+    [Description($"存放位置：{FreshDaysMcpTools.Locations}；省略則套用推測結果。")]
+    public string? Location { get; init; }
+
+    [Description("分類，例如 vegetable、fruit、protein、dairy、staple、seasoning、other；省略則套用推測結果。")]
+    public string? Category { get; init; }
+
+    /// <summary>Kept as raw JSON so an explicit null (no expiry date) differs from an omitted value.</summary>
+    [Description("到期日 yyyy-MM-dd（字串）；省略則套用推測結果，明確傳 null 表示不設到期日。")]
+    public JsonElement ExpiresAt { get; init; }
+
+    [Description("數量，必須大於 0；省略為 1。")]
+    public double? Quantity { get; init; }
+
+    [Description("單位，例如 份、顆、瓶、盒；省略為「份」。")]
+    public string? Unit { get; init; }
+
+    /// <summary>Maps the tool input; an <c>expiresAt</c> that is neither a string nor null is rejected.</summary>
+    public ShoppingConversionItem ToConversion() => new(ShoppingItemId, ShoppingItemVersion, Name, Quantity, Unit, Location,
+        Category, ExpiresAt.ValueKind switch
+        {
+            JsonValueKind.String => ExpiresAt.GetString(),
+            JsonValueKind.Null or JsonValueKind.Undefined => null,
+            _ => throw new HouseholdDataException(InventoryRules.Explain("expiresAt")),
+        }, ExpiresAtGiven: ExpiresAt.ValueKind != JsonValueKind.Undefined);
 }

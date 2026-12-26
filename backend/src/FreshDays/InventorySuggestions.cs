@@ -1,0 +1,225 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
+using Npgsql;
+
+namespace FreshDays;
+
+/// <summary>A guessed storage location, category and expiry date for a food name.</summary>
+/// <param name="Source">
+/// <c>history</c> when the household stored the same food before, <c>preset</c> when a built-in Taiwanese grocery
+/// rule matched, or <c>none</c> when nothing matched and no date is guessed.
+/// </param>
+internal sealed record InventorySuggestion(string Name, string Location, string Category, int? ShelfLifeDays,
+    string? ExpiresAt, string Source);
+
+/// <summary>
+/// Guesses inventory defaults from the household's own records first, then from the built-in preset table, without
+/// any external service. Shared by the REST API, MCP tools and the shopping-to-inventory conversion.
+/// </summary>
+internal static class InventorySuggestions
+{
+    public const int MaxNames = 50;
+
+    /// <summary>A history record's shelf life is trusted only inside this range of days.</summary>
+    public const int MaxHistoryShelfLifeDays = 730;
+
+    /// <summary>Today in Taipei, the date the household app and expiry reminders use.</summary>
+    public static DateOnly Today(TimeProvider clock) => DateOnly.FromDateTime(LineService.Taipei(clock.GetUtcNow()).DateTime);
+
+    /// <summary>
+    /// Reads an optional yyyy-MM-dd base date for expiry dates; an omitted one means today in Taipei.
+    /// Returns false when the text is not a valid date.
+    /// </summary>
+    public static bool TryBaseDate(string? text, TimeProvider clock, out DateOnly date)
+    {
+        date = Today(clock);
+        return text is null || DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out date);
+    }
+
+    /// <summary>Returns why a list of names cannot be looked up, or null when it is usable.</summary>
+    public static string? Problem(IReadOnlyList<string?>? names) =>
+        names is not { Count: > 0 and <= MaxNames } ? $"names 必須包含 1 到 {MaxNames} 個品名。"
+        : names.Any(name => string.IsNullOrWhiteSpace(name) || name.Contains('\0')) ? "names 的每個品名都必須是非空白文字。"
+        : null;
+
+    /// <summary>Suggests defaults for each name, in input order. Names must satisfy <see cref="Problem"/>.</summary>
+    public static async Task<IReadOnlyList<InventorySuggestion>> Suggest(NpgsqlTransaction transaction, Guid householdId,
+        IReadOnlyList<string> names, DateOnly baseDate, CancellationToken cancellationToken)
+    {
+        var history = await History(transaction, householdId, names, cancellationToken);
+        return names.Select((name, index) => history.TryGetValue(index + 1, out var record)
+            ? FromHistory(name, record, baseDate)
+            : FromPreset(name, baseDate)).ToArray();
+    }
+
+    /// <summary>The suggestions as the JSON the REST API and MCP tools return.</summary>
+    public static JsonArray ToJson(IEnumerable<InventorySuggestion> suggestions) => new(suggestions.Select(suggestion =>
+        (JsonNode)new JsonObject
+        {
+            ["name"] = suggestion.Name,
+            ["location"] = suggestion.Location,
+            ["category"] = suggestion.Category,
+            ["shelfLifeDays"] = suggestion.ShelfLifeDays,
+            ["expiresAt"] = suggestion.ExpiresAt,
+            ["source"] = suggestion.Source,
+        }).ToArray());
+
+    private static InventorySuggestion FromHistory(string name, HistoryRecord record, DateOnly baseDate)
+    {
+        var days = record.ShelfLifeDays;
+        return new InventorySuggestion(name, record.Location, record.Category, days, Date(baseDate, days), "history");
+    }
+
+    private static InventorySuggestion FromPreset(string name, DateOnly baseDate) =>
+        InventoryPresets.Match(name) is { } preset
+            ? new InventorySuggestion(name, preset.Location, preset.Category, preset.Days, Date(baseDate, preset.Days), "preset")
+            : new InventorySuggestion(name, "fridge", "other", null, null, "none");
+
+    private static string? Date(DateOnly baseDate, int? days) =>
+        days is { } value ? baseDate.AddDays(value).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : null;
+
+    /// <summary>
+    /// Finds, for each input position, the household's latest item (consumed ones included) with the same trimmed,
+    /// case-insensitive name. Latest means the newest string <c>createdAt</c>; items without one come last, then by id.
+    /// </summary>
+    private static async Task<Dictionary<long, HistoryRecord>> History(NpgsqlTransaction transaction, Guid householdId,
+        IReadOnlyList<string> names, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand("""
+            SELECT input.position,
+                   CASE WHEN latest.extra->>'location' IN ('fridge', 'freezer', 'pantry') THEN latest.extra->>'location' END,
+                   CASE WHEN jsonb_typeof(latest.extra->'category') = 'string' THEN latest.extra->>'category' END,
+                   CASE WHEN jsonb_typeof(latest.expires_at) = 'string' THEN latest.expires_at #>> '{}' END,
+                   CASE WHEN jsonb_typeof(latest.extra->'createdAt') = 'string' THEN latest.extra->>'createdAt' END
+            FROM unnest(@names::text[]) WITH ORDINALITY AS input(name, position)
+            CROSS JOIN LATERAL (
+                SELECT item.extra, item.expires_at
+                FROM inventory_items item
+                WHERE item.household_id = @household
+                  AND lower(btrim(item.name, E' \t\r\n　')) = lower(input.name)
+                ORDER BY CASE WHEN jsonb_typeof(item.extra->'createdAt') = 'string' THEN item.extra->>'createdAt' END
+                         DESC NULLS LAST, item.id
+                LIMIT 1
+            ) latest;
+            """, transaction.Connection, transaction);
+        command.Parameters.AddWithValue("household", householdId);
+        command.Parameters.AddWithValue("names", names.Select(name => name.Trim()).ToArray());
+        var records = new Dictionary<long, HistoryRecord>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            var category = reader.IsDBNull(2) ? null : reader.GetString(2);
+            records[reader.GetInt64(0)] = new HistoryRecord(
+                reader.IsDBNull(1) ? "fridge" : reader.GetString(1),
+                string.IsNullOrWhiteSpace(category) ? "other" : category,
+                ShelfLife(reader.IsDBNull(3) ? null : reader.GetString(3), reader.IsDBNull(4) ? null : reader.GetString(4)));
+        }
+        return records;
+    }
+
+    /// <summary>
+    /// Days from the Taipei date an item was added to its expiry date, or null when either date is missing or invalid
+    /// or the span falls outside 1 to <see cref="MaxHistoryShelfLifeDays"/> days.
+    /// </summary>
+    internal static int? ShelfLife(string? expiresAt, string? createdAt)
+    {
+        if (!DateOnly.TryParseExact(expiresAt, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var expiry) ||
+            !DateTimeOffset.TryParse(createdAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var created))
+            return null;
+
+        var days = expiry.DayNumber - DateOnly.FromDateTime(LineService.Taipei(created).DateTime).DayNumber;
+        return days is >= 1 and <= MaxHistoryShelfLifeDays ? days : null;
+    }
+
+    private sealed record HistoryRecord(string Location, string Category, int? ShelfLifeDays);
+}
+
+/// <summary>A built-in shelf-life hint for foods whose name contains <paramref name="Keyword"/>.</summary>
+internal sealed record InventoryPreset(string Keyword, string Location, string Category, int Days);
+
+/// <summary>
+/// Everyday Taiwanese groceries with typical home storage. Categories are the household app's own
+/// (vegetable, fruit, protein, dairy, staple, seasoning, other); drinks have no category of their own and use other.
+/// </summary>
+internal static class InventoryPresets
+{
+    private const string Fridge = "fridge", Freezer = "freezer", Pantry = "pantry", Frozen = "冷凍";
+    private const int FrozenDays = 90;
+
+    public static readonly IReadOnlyList<InventoryPreset> All =
+    [
+        // Frozen foods.
+        .. Rules(Freezer, "staple", 90, "冷凍水餃", "水餃", "餃子", "鍋貼", "湯圓", "烏龍麵"),
+        .. Rules(Freezer, "protein", 90, "火鍋料", "魚丸", "貢丸", "花枝丸", "蛋餃", "燕餃", "魚餃", "蝦餃", "甜不辣"),
+        .. Rules(Freezer, "dairy", 180, "冰淇淋", "冰棒", "雪糕", "ice cream"),
+        .. Rules(Freezer, "other", FrozenDays, Frozen),
+        // Dairy.
+        .. Rules(Fridge, "dairy", 7, "鮮奶", "牛奶", "鮮乳", "牛乳", "milk"),
+        .. Rules(Fridge, "dairy", 14, "優格", "優酪乳", "yogurt"),
+        .. Rules(Fridge, "dairy", 30, "起司", "起士", "乳酪", "奶油", "cheese", "butter"),
+        // Eggs, tofu and soy milk.
+        .. Rules(Fridge, "protein", 21, "雞蛋", "鴨蛋", "茶葉蛋", "蛋", "egg"),
+        .. Rules(Fridge, "protein", 3, "豆腐", "tofu"),
+        .. Rules(Fridge, "protein", 5, "豆漿", "豆干", "豆皮"),
+        // Leafy greens.
+        .. Rules(Fridge, "vegetable", 3, "青江菜", "菠菜", "空心菜", "地瓜葉", "油菜", "小白菜", "大陸妹", "A菜",
+            "萵苣", "生菜", "莧菜", "茼蒿", "芥藍", "青菜", "韭菜", "豆芽", "九層塔"),
+        .. Rules(Fridge, "vegetable", 7, "高麗菜", "大白菜", "花椰菜", "青花菜", "蔥", "青椒", "甜椒", "番茄", "蕃茄"),
+        // Roots, gourds and other vegetables.
+        .. Rules(Fridge, "vegetable", 5, "小黃瓜", "黃瓜", "絲瓜", "茄子", "玉米", "菇", "四季豆", "秋葵", "eggplant"),
+        .. Rules(Fridge, "vegetable", 14, "紅蘿蔔", "胡蘿蔔", "白蘿蔔", "蘿蔔", "苦瓜", "冬瓜", "山藥", "牛蒡", "薑"),
+        .. Rules(Pantry, "vegetable", 21, "地瓜", "芋頭"),
+        .. Rules(Pantry, "vegetable", 30, "馬鈴薯", "洋蔥", "南瓜", "蒜"),
+        // Fruit.
+        .. Rules(Fridge, "fruit", 3, "草莓", "櫻桃", "藍莓"),
+        .. Rules(Fridge, "fruit", 5, "葡萄", "西瓜", "鳳梨", "木瓜", "芒果", "荔枝", "龍眼", "桃子", "水蜜桃"),
+        .. Rules(Fridge, "fruit", 7, "芭樂", "蓮霧", "水梨", "梨", "水果"),
+        .. Rules(Fridge, "fruit", 14, "蘋果", "橘子", "柳丁", "柳橙", "橙", "奇異果", "檸檬", "apple"),
+        .. Rules(Pantry, "fruit", 5, "香蕉", "banana"),
+        // Fresh meat.
+        .. Rules(Fridge, "protein", 2, "豬肉", "牛肉", "雞肉", "羊肉", "鴨肉", "雞腿", "雞胸", "雞翅", "絞肉", "排骨",
+            "五花", "里肌", "梅花", "牛排", "chicken", "pork", "beef"),
+        .. Rules(Fridge, "protein", 7, "培根", "火腿", "香腸", "熱狗", "bacon"),
+        // Seafood.
+        .. Rules(Fridge, "protein", 1, "蛤蜊", "蚵仔", "牡蠣", "蝦", "花枝", "透抽", "魷魚", "小卷", "螃蟹", "蟹"),
+        .. Rules(Fridge, "protein", 2, "鮭魚", "鯛魚", "鱸魚", "虱目魚", "鯖魚", "魚", "fish", "salmon"),
+        // Bread.
+        .. Rules(Pantry, "staple", 3, "麵包", "饅頭", "包子", "bread"),
+        .. Rules(Pantry, "staple", 4, "吐司", "toast"),
+        // Rice, noodles and dry goods.
+        .. Rules(Pantry, "staple", 180, "白米", "糙米", "米", "麵條", "麵線", "泡麵", "麵粉", "麵", "燕麥", "rice"),
+        .. Rules(Pantry, "staple", 365, "義大利麵", "冬粉", "米粉", "乾香菇", "紅豆", "綠豆", "pasta"),
+        // Sauces, oils and seasoning.
+        .. Rules(Pantry, "seasoning", 365, "醬油", "沙拉油", "橄欖油", "麻油", "香油", "苦茶油", "油", "醋", "胡椒",
+            "沙茶醬", "豆瓣醬", "米酒", "醬"),
+        .. Rules(Pantry, "seasoning", 730, "鹽", "糖", "salt", "sugar"),
+        .. Rules(Fridge, "seasoning", 180, "味噌", "番茄醬", "美乃滋", "ketchup"),
+        // Drinks, tea and coffee.
+        .. Rules(Fridge, "other", 7, "果汁", "汁", "奶茶", "juice"),
+        .. Rules(Pantry, "other", 180, "飲料", "汽水", "可樂", "啤酒", "咖啡", "茶", "coffee"),
+        .. Rules(Pantry, "other", 365, "茶葉", "咖啡豆"),
+    ];
+
+    /// <summary>
+    /// Returns the rule for the most specific keyword in the name, ignoring case. Chinese food names put the food
+    /// itself last (高麗菜水餃 is a dumpling, 柳橙汁 a juice), so the keyword ending last wins, then the longest one
+    /// (油菜 is a vegetable, not 油), then table order. A name saying 冷凍 (frozen) is always stored in the freezer
+    /// for at least <see cref="FrozenDays"/> days.
+    /// </summary>
+    public static InventoryPreset? Match(string name)
+    {
+        var match = All
+            .Select(rule => (Rule: rule, At: name.LastIndexOf(rule.Keyword, StringComparison.OrdinalIgnoreCase)))
+            .Where(candidate => candidate.At >= 0)
+            .OrderByDescending(candidate => candidate.At + candidate.Rule.Keyword.Length)
+            .ThenByDescending(candidate => candidate.Rule.Keyword.Length)
+            .Select(candidate => candidate.Rule)
+            .FirstOrDefault();
+        return match is not null && name.Contains(Frozen, StringComparison.Ordinal)
+            ? match with { Location = Freezer, Days = Math.Max(match.Days, FrozenDays) }
+            : match;
+    }
+
+    private static IEnumerable<InventoryPreset> Rules(string location, string category, int days, params string[] keywords) =>
+        keywords.Select(keyword => new InventoryPreset(keyword, location, category, days));
+}

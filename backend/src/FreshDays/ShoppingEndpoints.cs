@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.WebUtilities;
 using Npgsql;
@@ -34,6 +35,8 @@ internal static class ShoppingEndpoints
                 return changed is null ? Results.Conflict() : Results.Text(changed, "application/json");
             }));
 
+        routes.MapPost("/convert-to-inventory", Convert);
+
         routes.MapDelete("/item", (Guid householdId, string id, long version, HttpContext context, NpgsqlDataSource source) =>
             WithMembership(householdId, context, source, async (transaction, cancellationToken) =>
             {
@@ -44,6 +47,62 @@ internal static class ShoppingEndpoints
                     ? Results.NoContent() : Results.Conflict();
             }));
     }
+
+    [RequestSizeLimit(1_048_576)]
+    private static async Task<IResult> Convert(Guid householdId, HttpContext context, NpgsqlDataSource source, TimeProvider clock)
+    {
+        // Errors are caught outside the household transaction so a failure never commits a partial conversion.
+        try
+        {
+            return await WithMembership(householdId, context, source, async (transaction, cancellationToken) =>
+                await ReadConversion(context) is { } items
+                    ? Results.Text((await ShoppingConversion.Convert(transaction, householdId, items, clock.GetUtcNow(),
+                        suggestMissing: false, cancellationToken)).ToJsonString(), "application/json")
+                    : Results.BadRequest());
+        }
+        catch (ShoppingConversionConflict conflict)
+        {
+            return Results.Json(new { shoppingItemIds = conflict.ShoppingItemIds }, statusCode: StatusCodes.Status409Conflict);
+        }
+        catch (HouseholdDataException)
+        {
+            return Results.BadRequest();
+        }
+    }
+
+    /// <summary>Reads <c>{ "items": [...] }</c> with correctly typed fields, or null when it is malformed.</summary>
+    private static async Task<ShoppingConversionItem[]?> ReadConversion(HttpContext context)
+    {
+        try
+        {
+            using var document = await JsonDocument.ParseAsync(context.Request.Body, cancellationToken: context.RequestAborted);
+            var body = document.RootElement;
+            if (body.ValueKind != JsonValueKind.Object || !body.TryGetProperty("items", out var items) ||
+                items.ValueKind != JsonValueKind.Array)
+                return null;
+
+            return items.EnumerateArray().Select(item => new ShoppingConversionItem(
+                Text(item, "shoppingItemId"),
+                item.GetProperty("shoppingItemVersion").TryGetInt64(out var version) ? version : 0,
+                Text(item, "name"),
+                item.TryGetProperty("quantity", out var quantity) ? quantity.GetDouble() : null,
+                Text(item, "unit"),
+                Text(item, "location"),
+                Text(item, "category"),
+                item.TryGetProperty("expiresAt", out var expiresAt) ? expiresAt.GetString() : null,
+                ExpiresAtGiven: true)).ToArray();
+        }
+        catch (Exception error) when (error is JsonException or InvalidOperationException or KeyNotFoundException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>An optional string field; a present non-string value (null included) is malformed.</summary>
+    private static string? Text(JsonElement item, string field) =>
+        !item.TryGetProperty(field, out var value) ? null
+        : value.ValueKind == JsonValueKind.String ? value.GetString()
+        : throw new InvalidOperationException($"{field} must be a string.");
 
     private static Task<IResult> Read(Guid householdId, HttpContext context, NpgsqlDataSource source) =>
         WithMembership(householdId, context, source, async (transaction, cancellationToken) =>

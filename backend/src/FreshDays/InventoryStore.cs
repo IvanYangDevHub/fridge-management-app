@@ -120,6 +120,10 @@ internal sealed class InventoryStore(NpgsqlTransaction transaction, Guid househo
         }).ToArray()).ToJsonString();
     }
 
+    /// <summary>Suggests storage defaults for each name, in input order; see <see cref="InventorySuggestions"/>.</summary>
+    public Task<IReadOnlyList<InventorySuggestion>> Suggest(IReadOnlyList<string> names, DateOnly baseDate) =>
+        InventorySuggestions.Suggest(transaction, householdId, names, baseDate, cancellationToken);
+
     /// <summary>Adds an item, applying the same defaults as the household app.</summary>
     public async Task<string> Add(InventoryDraft draft, DateTimeOffset now)
     {

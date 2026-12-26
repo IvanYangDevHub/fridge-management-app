@@ -18,7 +18,7 @@ namespace FreshDays.Tests;
 public class McpServerTests
 {
     [Fact]
-    public async Task AgentsInitializeAndSeeExactlyTheEightDailyTools()
+    public async Task AgentsInitializeAndSeeExactlyTheTenDailyTools()
     {
         await using var harness = await McpTestHarness.Create();
         using var browser = await harness.Browser("owner");
@@ -35,8 +35,9 @@ public class McpServerTests
 
         var tools = (await harness.Rpc(agent, "tools/list")).GetProperty("tools").EnumerateArray().ToArray();
         Assert.Equal(
-            ["add_inventory_item", "add_shopping_item", "consume_inventory_item", "list_expiring_items", "list_inventory",
-             "list_shopping_items", "toggle_shopping_item", "update_inventory_item"],
+            ["add_inventory_item", "add_shopping_item", "consume_inventory_item", "convert_shopping_to_inventory",
+             "list_expiring_items", "list_inventory", "list_shopping_items", "suggest_inventory_defaults",
+             "toggle_shopping_item", "update_inventory_item"],
             tools.Select(tool => tool.GetProperty("name").GetString()).Order());
         foreach (var tool in tools)
         {
