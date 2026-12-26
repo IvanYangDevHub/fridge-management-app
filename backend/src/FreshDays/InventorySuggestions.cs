@@ -193,7 +193,22 @@ internal sealed record InventoryPreset(string Keyword, string Location, string C
 internal static class InventoryPresets
 {
     private const string Fridge = "fridge", Freezer = "freezer", Pantry = "pantry", Frozen = "冷凍", Egg = "蛋";
-    private const int FrozenDays = 90;
+    private const int FrozenDays = 90, FreshNoodleDays = 3;
+
+    /// <summary>
+    /// The generic rule for a name saying only 冷凍 (frozen). It describes storage rather than a food, so it is used
+    /// only when no food rule matches (see <see cref="Match"/>).
+    /// </summary>
+    private static readonly InventoryPreset FrozenFood = new(Frozen, Freezer, "other", FrozenDays);
+
+    /// <summary>Shelf-stable noodle keywords that a fresh or chilled label (see <see cref="FreshLabels"/>) overrides.</summary>
+    private static readonly string[] DryNoodles = ["麵條", "麵線", "乾麵", "泡麵", "義大利麵", "pasta"];
+
+    /// <summary>
+    /// Labels marking noodles as fresh or chilled, so 生麵條 or 冷藏麵條 keep only <see cref="FreshNoodleDays"/> days
+    /// in the fridge instead of the dry noodles' months in the pantry.
+    /// </summary>
+    private static readonly string[] FreshLabels = ["生鮮", "新鮮", "冷藏", "鮮麵", "生麵", "濕麵", "fresh"];
 
     public static readonly IReadOnlyList<InventoryPreset> All =
     [
@@ -201,7 +216,7 @@ internal static class InventoryPresets
         .. Rules(Freezer, "staple", 90, "冷凍水餃", "水餃", "餃子", "鍋貼", "湯圓", "烏龍麵", "蔥油餅", "蔥抓餅", "蛋餅皮"),
         .. Rules(Freezer, "protein", 90, "火鍋料", "魚丸", "貢丸", "花枝丸", "蛋餃", "燕餃", "魚餃", "蝦餃", "甜不辣"),
         .. Rules(Freezer, "dairy", 180, "冰淇淋", "冰棒", "雪糕", "ice cream"),
-        .. Rules(Freezer, "other", FrozenDays, Frozen),
+        FrozenFood,
         // Dairy.
         .. Rules(Fridge, "dairy", 7, "鮮奶", "牛奶", "鮮乳", "牛乳", "milk"),
         .. Rules(Fridge, "dairy", 14, "優格", "優酪乳", "yogurt"),
@@ -254,10 +269,14 @@ internal static class InventoryPresets
         .. Rules(Fridge, "staple", 2, "涼麵"),
         .. Rules(Fridge, "staple", 3, "油飯", "米糕", "米苔目"),
         .. Rules(Fridge, "staple", 5, "油麵"),
+        .. Rules(Fridge, "staple", FreshNoodleDays, "鮮麵", "生麵", "濕麵"),
+        // Any other noodle name, such as the noodle soups 牛肉麵 or 陽春麵, may be a cooked or fresh perishable, so it
+        // only gets a short fridge default; shelf-stable noodles are named by the dry-goods keywords below.
+        .. Rules(Fridge, "staple", 2, "麵"),
         .. Rules(Fridge, "other", 3, "米漿"),
         .. Rules(Fridge, "other", 5, "米血"),
         // Rice, noodles and dry goods.
-        .. Rules(Pantry, "staple", 180, "白米", "糙米", "米", "麵條", "麵線", "泡麵", "麵粉", "麵", "燕麥", "麵包粉", "蛋糕粉", "鬆餅粉", "rice"),
+        .. Rules(Pantry, "staple", 180, "白米", "糙米", "米", "麵條", "麵線", "乾麵", "泡麵", "麵粉", "燕麥", "麵包粉", "蛋糕粉", "鬆餅粉", "rice"),
         .. Rules(Pantry, "staple", 365, "義大利麵", "冬粉", "米粉", "乾香菇", "紅豆", "綠豆", "pasta"),
         // Sauces, oils and seasoning.
         .. Rules(Pantry, "seasoning", 365, "醬油", "沙拉油", "橄欖油", "麻油", "香油", "苦茶油", "油", "醋", "胡椒",
@@ -276,23 +295,30 @@ internal static class InventoryPresets
     /// <summary>
     /// Returns the rule for the most specific keyword in the name, ignoring case. Chinese food names put the food
     /// itself last (高麗菜水餃 is a dumpling, 柳橙汁 a juice), so the keyword ending last wins, then the longest one
-    /// (油菜 is a vegetable, not 油), then table order. A name saying 冷凍 (frozen) is always stored in the freezer
-    /// for at least <see cref="FrozenDays"/> days. Dietary labels such as 無糖 never match (see
+    /// (油菜 is a vegetable, not 油), then table order. Dietary labels such as 無糖 never match (see
     /// <see cref="DietaryLabels"/>). English keywords match whole words only (see <see cref="LastMatch"/>).
+    /// Dry noodles labelled fresh or chilled (see <see cref="FreshLabels"/>) are kept in the fridge for
+    /// <see cref="FreshNoodleDays"/> days. A name saying 冷凍 (frozen) keeps its food's category and is stored in the
+    /// freezer for at least <see cref="FrozenDays"/> days wherever 冷凍 appears, as in 冰淇淋（冷凍）; only a name
+    /// matching no food rule gets the generic <see cref="FrozenFood"/> rule.
     /// </summary>
     public static InventoryPreset? Match(string name)
     {
         var food = WithoutDietaryLabels(name);
         var match = All
+            .Where(rule => rule != FrozenFood)
             .Select(rule => (Rule: rule, At: LastMatch(food, rule.Keyword, rule.EndsWord)))
             .Where(candidate => candidate.At >= 0)
             .OrderByDescending(candidate => candidate.At + candidate.Rule.Keyword.Length)
             .ThenByDescending(candidate => candidate.Rule.Keyword.Length)
             .Select(candidate => candidate.Rule)
             .FirstOrDefault();
-        return match is not null && name.Contains(Frozen, StringComparison.Ordinal)
-            ? match with { Location = Freezer, Days = Math.Max(match.Days, FrozenDays) }
-            : match;
+        if (match is not null && DryNoodles.Contains(match.Keyword) &&
+            FreshLabels.Any(label => name.Contains(label, StringComparison.OrdinalIgnoreCase)))
+            match = match with { Location = Fridge, Days = FreshNoodleDays };
+        if (!name.Contains(Frozen, StringComparison.Ordinal))
+            return match;
+        return match is null ? FrozenFood : match with { Location = Freezer, Days = Math.Max(match.Days, FrozenDays) };
     }
 
     /// <summary>
