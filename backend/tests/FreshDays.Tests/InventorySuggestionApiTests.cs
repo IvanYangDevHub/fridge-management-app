@@ -97,6 +97,31 @@ public class InventorySuggestionApiTests
     }
 
     [Fact]
+    public async Task RepeatedNamesShareOneHistoryPickAndKeepTheirPositions()
+    {
+        await using var harness = await McpTestHarness.Create();
+        using var browser = await harness.Browser("owner");
+        var household = await McpTestHarness.CreateHousehold(browser, "Home");
+        await Seed(harness, household, "a-old", "Kimchi", """
+            {"location": "pantry", "category": "old", "createdAt": "2026-12-01T00:00:00Z"}
+            """, "\"2026-12-05\"");
+        await Seed(harness, household, "b-new", " kimchi", """
+            {"location": "freezer", "category": "new", "createdAt": "2026-12-02T00:00:00Z"}
+            """, "\"2026-12-12\"");
+        await Seed(harness, household, "c-new", "納豆", """{"location": "pantry", "category": "natto"}""", null);
+        string[] names = ["Kimchi", "高麗菜", "KIMCHI ", "納豆", .. Enumerable.Repeat("kimchi", 45), "納豆"];
+
+        var suggestions = await Suggest(browser, household, names, "2026-12-26");
+
+        Assert.Equal(50, suggestions.Length);
+        foreach (var index in new[] { 0, 2 }.Concat(Enumerable.Range(4, 45)))
+            AssertSuggestion(suggestions[index], names[index], "freezer", "new", 10, "2027-01-05", "history");
+        AssertSuggestion(suggestions[1], "高麗菜", "fridge", "vegetable", 7, "2027-01-02", "preset");
+        AssertSuggestion(suggestions[3], "納豆", "pantry", "natto", null, null, "history");
+        AssertSuggestion(suggestions[49], "納豆", "pantry", "natto", null, null, "history");
+    }
+
+    [Fact]
     public async Task CreationTimesAreComparedAsInstantsAndInvalidOnesComeLast()
     {
         await using var harness = await McpTestHarness.Create();

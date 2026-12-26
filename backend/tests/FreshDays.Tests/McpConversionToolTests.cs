@@ -170,6 +170,46 @@ public class McpConversionToolTests
     }
 
     [Fact]
+    public async Task ConvertingIntoAnotherLocationThanSuggestedGuessesNoExpiry()
+    {
+        await using var harness = await McpTestHarness.Create();
+        using var browser = await harness.Browser("owner");
+        var household = await McpTestHarness.CreateHousehold(browser, "Home");
+        // The household froze chicken for 90 days; a chilled batch must not inherit that.
+        await Seed(harness, household, "frozen-chicken", "雞肉", """
+            {"location": "freezer", "category": "protein", "status": "consumed", "createdAt": "2026-09-01T00:00:00Z"}
+            """, "\"2026-11-30\"");
+        using var agent = await harness.Agent(browser, household);
+        var chilled = await AddShopping(browser, household, "雞肉");
+        var frozen = await AddShopping(browser, household, "雞肉");
+        var dumplings = await AddShopping(browser, household, "冷凍水餃");
+        var pantryDumplings = await AddShopping(browser, household, "冷凍水餃");
+        var dated = await AddShopping(browser, household, "雞肉");
+        var undated = await AddShopping(browser, household, "雞肉");
+
+        var result = await harness.Call(agent, "convert_shopping_to_inventory", new
+        {
+            items = new object[]
+            {
+                new { shoppingItemId = chilled.Id, location = "fridge" },
+                new { shoppingItemId = frozen.Id, location = "freezer" },
+                new { shoppingItemId = dumplings.Id },
+                new { shoppingItemId = pantryDumplings.Id, location = "pantry" },
+                new { shoppingItemId = dated.Id, location = "fridge", expiresAt = "2026-12-28" },
+                new { shoppingItemId = undated.Id, expiresAt = (string?)null },
+            },
+        });
+
+        var created = result.GetProperty("createdInventoryItems").EnumerateArray().ToArray();
+        AssertItem(created[0], "雞肉", "fridge", "protein", null, 1, "份");
+        AssertItem(created[1], "雞肉", "freezer", "protein", "2027-03-21", 1, "份");
+        AssertItem(created[2], "冷凍水餃", "freezer", "staple", "2027-03-21", 1, "份");
+        AssertItem(created[3], "冷凍水餃", "pantry", "staple", null, 1, "份");
+        AssertItem(created[4], "雞肉", "fridge", "protein", "2026-12-28", 1, "份");
+        AssertItem(created[5], "雞肉", "freezer", "protein", null, 1, "份");
+    }
+
+    [Fact]
     public async Task OAuthAgentsConvertAndSeeConflictsWithTheirIds()
     {
         await using var harness = await McpTestHarness.Create();

@@ -93,47 +93,57 @@ internal static class InventorySuggestions
 
     /// <summary>
     /// Finds, for each input position, the household's latest item (consumed ones included) with the same trimmed
-    /// (see <see cref="Whitespace"/>) name, compared case-insensitively by PostgreSQL's <c>lower</c> on both sides. Latest means the newest <c>createdAt</c> instant as read by <see cref="CreatedAt"/>, so
-    /// offsets are compared by the moment they name; items whose <c>createdAt</c> is missing or invalid come last, and
-    /// ties keep the database's id order. Candidates are compared here rather than cast in SQL, where an invalid text
-    /// would abort the query and PostgreSQL's looser timestamp input would disagree with <see cref="ShelfLife"/>.
+    /// (see <see cref="Whitespace"/>) name, compared case-insensitively by PostgreSQL's <c>lower</c> on both sides. Each
+    /// distinct lowered name is looked up once and its pick shared by every position holding it, so repeated names do
+    /// not repeat the scan of the household's history. Latest means the newest <c>createdAt</c> instant as read by
+    /// <see cref="CreatedAt"/>, so offsets are compared by the moment they name; items whose <c>createdAt</c> is missing
+    /// or invalid come last, and ties keep the database's id order. Candidates are compared here rather than cast in
+    /// SQL, where an invalid text would abort the query and PostgreSQL's looser timestamp input would disagree with
+    /// <see cref="ShelfLife"/>.
     /// </summary>
     private static async Task<Dictionary<long, HistoryRecord>> History(NpgsqlTransaction transaction, Guid householdId,
         IReadOnlyList<string> names, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand("""
-            SELECT input.position,
+            SELECT position, lower(name) FROM unnest(@names::text[]) WITH ORDINALITY AS input(name, position);
+            SELECT input.key,
                    CASE WHEN item.extra->>'location' IN ('fridge', 'freezer', 'pantry') THEN item.extra->>'location' END,
                    CASE WHEN jsonb_typeof(item.extra->'category') = 'string' THEN item.extra->>'category' END,
                    CASE WHEN jsonb_typeof(item.expires_at) = 'string' THEN item.expires_at #>> '{}' END,
                    CASE WHEN jsonb_typeof(item.extra->'createdAt') = 'string' THEN item.extra->>'createdAt' END
-            FROM unnest(@names::text[]) WITH ORDINALITY AS input(name, position)
+            FROM (SELECT DISTINCT lower(name) AS key FROM unnest(@names::text[]) AS input(name)) AS input
             JOIN inventory_items item
               ON item.household_id = @household
-             AND lower(btrim(item.name, @whitespace)) = lower(input.name)
-            ORDER BY input.position, item.id;
+             AND lower(btrim(item.name, @whitespace)) = input.key
+            ORDER BY item.id;
             """, transaction.Connection, transaction);
         command.Parameters.AddWithValue("household", householdId);
         command.Parameters.AddWithValue("whitespace", Whitespace);
         command.Parameters.AddWithValue("names", names.Select(name => name.Trim()).ToArray());
-        var latest = new Dictionary<long, (DateTimeOffset? Created, HistoryRecord Record)>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var keys = new Dictionary<long, string>();
+        while (await reader.ReadAsync(cancellationToken))
+            keys[reader.GetInt64(0)] = reader.GetString(1);
+
+        await reader.NextResultAsync(cancellationToken);
+        var latest = new Dictionary<string, (DateTimeOffset? Created, HistoryRecord Record)>(StringComparer.Ordinal);
         while (await reader.ReadAsync(cancellationToken))
         {
-            var position = reader.GetInt64(0);
+            var key = reader.GetString(0);
             var createdAt = reader.IsDBNull(4) ? null : reader.GetString(4);
             var created = CreatedAt(createdAt);
             // Rows arrive in id order, so only a strictly newer instant replaces the current pick.
-            if (latest.TryGetValue(position, out var current) &&
+            if (latest.TryGetValue(key, out var current) &&
                 (created is not { } instant || current.Created is { } best && instant <= best))
                 continue;
             var category = reader.IsDBNull(2) ? null : reader.GetString(2);
-            latest[position] = (created, new HistoryRecord(
+            latest[key] = (created, new HistoryRecord(
                 reader.IsDBNull(1) ? "fridge" : reader.GetString(1),
                 string.IsNullOrWhiteSpace(category) ? "other" : category,
                 ShelfLife(reader.IsDBNull(3) ? null : reader.GetString(3), createdAt)));
         }
-        return latest.ToDictionary(pair => pair.Key, pair => pair.Value.Record);
+        return keys.Where(pair => latest.ContainsKey(pair.Value))
+            .ToDictionary(pair => pair.Key, pair => latest[pair.Value].Record);
     }
 
     /// <summary>

@@ -58,7 +58,8 @@ internal static class ShoppingConversion
     /// any shopping item is missing (other households' items count as missing) or its version differs, and
     /// <see cref="HouseholdDataException"/> for invalid input; callers must then let the transaction roll back.
     /// Without <paramref name="suggestMissing"/>, omitted fields get the usual inventory defaults; with it, omitted
-    /// location, category and expiry date come from <see cref="InventorySuggestions"/>.
+    /// location, category and expiry date come from <see cref="InventorySuggestions"/>, the expiry date only when the
+    /// item ends up in the suggested location.
     /// </summary>
     public static async Task<JsonObject> Convert(NpgsqlTransaction transaction, Guid householdId,
         IReadOnlyList<ShoppingConversionItem> items, DateTimeOffset now, bool suggestMissing,
@@ -86,9 +87,14 @@ internal static class ShoppingConversion
         {
             var item = items[index];
             var suggestion = suggestions?[index];
-            var expiresAt = item.ExpiresAtGiven || suggestion is null ? item.ExpiresAt : suggestion.ExpiresAt;
+            var location = item.Location ?? suggestion?.Location;
+            // A suggested shelf life belongs to the suggested location (frozen chicken keeps far longer than chilled),
+            // so a caller who stores the item elsewhere without giving a date gets none rather than a wrong one.
+            var expiresAt = item.ExpiresAtGiven || suggestion is null || location != suggestion.Location
+                ? item.ExpiresAt
+                : suggestion.ExpiresAt;
             created.Add(JsonNode.Parse(await store.Add(new InventoryDraft(names[index], item.Quantity, item.Unit,
-                item.Location ?? suggestion?.Location, item.Category ?? suggestion?.Category, expiresAt), now)));
+                location, item.Category ?? suggestion?.Category, expiresAt), now)));
         }
 
         await using var delete = Command(transaction, householdId, """
