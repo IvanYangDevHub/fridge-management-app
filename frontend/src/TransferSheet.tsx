@@ -182,9 +182,15 @@ export function TransferSheet({ request, host }: { request: TransferRequest; hos
    * ask the browser before suggestions fill the draft, and keep such an entry as the family's own, still invalid (§3.7).
    */
   function holdHalfTyped(rows: DraftRow[]) {
-    const half = new Set(rows.filter((_row, index) => (document.getElementById(`${ids}-${index}-date`) as HTMLInputElement | null)?.validity.badInput)
-      .map((row) => row.shoppingItemId));
-    return (current: DraftRow[]) => current.map((row) => half.has(row.shoppingItemId) ? { ...row, badDate: true, touched: { ...row.touched, expiresAt: true as const } } : row);
+    const half = new Set(rows.filter((_row, index) => halfTyped(index)).map((row) => row.shoppingItemId));
+    return (current: DraftRow[]) => current.map((row) => half.has(row.shoppingItemId) ? keepHalfTyped(row) : row);
+  }
+  function halfTyped(index: number) {
+    return Boolean((document.getElementById(`${ids}-${index}-date`) as HTMLInputElement | null)?.validity.badInput);
+  }
+  /** Closing asks first after any change, a half-typed date (which fires no change event) included. */
+  function draftEdited(rows: DraftRow[]) {
+    return rows.some((row, index) => edited(row) || halfTyped(index));
   }
 
   /**
@@ -251,7 +257,7 @@ export function TransferSheet({ request, host }: { request: TransferRequest; hos
     if (phase === 'submitting' || phase === 'refreshing') return true;
     if (phase === 'committed') return false;
     if (confirm) { focusTo('stay'); return true; }
-    if (!rows.some(edited)) return false;
+    if (!draftEdited(rows)) return false;
     patch({ confirm: { to: null } }, 'stay');
     return true;
   }
@@ -287,7 +293,7 @@ export function TransferSheet({ request, host }: { request: TransferRequest; hos
     if (phase === 'submitting' || phase === 'refreshing') return;
     if (phase === 'committed') { host.close(); return; }
     if (confirm) { focusTo('stay'); return; }
-    if (rows.some(edited)) { patch({ confirm: { to } }, 'stay'); return; }
+    if (draftEdited(rows)) { patch({ confirm: { to } }, 'stay'); return; }
     host.close(to ? host.showInventory : undefined);
   }
 
@@ -599,6 +605,11 @@ function readyNote(rows: DraftRow[]) {
   return `已帶入 ${rows.length} 件的建議，${undated} 件還沒設到期日`;
 }
 
+/** A date the browser holds half-typed is the family's own entry, still invalid (§3.7). */
+function keepHalfTyped(row: DraftRow): DraftRow {
+  return { ...row, badDate: true, touched: { ...row.touched, expiresAt: true } };
+}
+
 /** Enter in a name field never sends the batch, but while an input method composes it picks the candidate (§7). */
 function keepEnter(event: KeyboardEvent<HTMLInputElement>) {
   if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229) event.preventDefault();
@@ -661,7 +672,11 @@ function TransferRow({ row, id, baseDate, loading, showErrors, unconfirmed, edit
       <fieldset className="segmented">
         <legend>儲存區{named}</legend>
         {(Object.keys(locationNames) as Location[]).map((value) => <label key={value} className={row.location === value ? 'selected' : undefined}>
-          <input type="radio" name={`${id}-location`} value={value} checked={row.location === value} onChange={() => edit(row.shoppingItemId, (current) => moveRow(current, value, baseDate))} />
+          <input type="radio" name={`${id}-location`} value={value} checked={row.location === value} onChange={() => {
+            // A half-typed date fires no change event: it is still the family's own entry, so moving keeps it (and it stays invalid).
+            const half = dateRef.current!.validity.badInput;
+            edit(row.shoppingItemId, (current) => moveRow(half ? keepHalfTyped(current) : current, value, baseDate));
+          }} />
           <span>{locationNames[value]}</span>
         </label>)}
       </fieldset>

@@ -1306,6 +1306,48 @@ test('a half-typed date entered while suggestions are retried is kept and still 
   expect(server.convertCalls).toHaveLength(0);
 });
 
+test('a half-typed date survives moving the food away and back, and still blocks sending', async () => {
+  const { server } = serve([bought('milk', '鮮奶')]);
+  open();
+  await openTransfer();
+  await settle();
+  const row = card('鮮奶');
+  const date = within(row).getByLabelText(/^到期日/, { selector: 'input' }) as HTMLInputElement;
+  expect(date).toHaveValue(addDays(today, 7));
+  fireEvent.click(within(row).getByRole('radio', { name: '冷凍' }));
+  expect(date).toHaveValue('');
+  // The family starts typing a date of their own: the value stays '' and no change event fires.
+  Object.defineProperty(date, 'validity', { configurable: true, get: () => ({ badInput: true }) });
+  fireEvent.click(within(row).getByRole('radio', { name: '冷藏' }));
+  expect(within(row).getByRole('radio', { name: '冷藏' })).toBeChecked();
+  // The suggested date does not come back over the entry.
+  expect(date).toHaveValue('');
+  fireEvent.click(submitButton());
+  expect(date).toHaveFocus();
+  expect(date).toHaveAttribute('aria-invalid', 'true');
+  expect(date).toHaveAccessibleDescription(/日期無效，請重新選擇或按「不設效期」/);
+  expect(server.convertCalls).toHaveLength(0);
+});
+
+test('a half-typed date as the only change still asks before closing, by button or by back', async () => {
+  serve([bought('left', '蔥')]);
+  const router = open();
+  await openTransfer();
+  await settle();
+  const date = within(card('蔥')).getByLabelText(/^到期日/, { selector: 'input' }) as HTMLInputElement;
+  Object.defineProperty(date, 'validity', { configurable: true, get: () => ({ badInput: true }) });
+  fireEvent.click(screen.getByRole('button', { name: '取消' }));
+  expect(screen.getByText('剛剛的修改還沒入庫，關閉就會放棄（採買清單不會變）。')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '留下' })).toHaveFocus();
+  fireEvent.click(screen.getByRole('button', { name: '留下' }));
+  expect(screen.queryByRole('button', { name: '放棄並關閉' })).not.toBeInTheDocument();
+  // The phone's back button asks too, and the panel stays.
+  await act(async () => { await router.navigate(-1); });
+  expect(screen.getByRole('button', { name: '放棄並關閉' })).toBeInTheDocument();
+  expect(router.state.location.state).toEqual({ sheet: 'transfer' });
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
+});
+
 test('"留下" while the list is being read again goes to the title; "查看庫存" without changes leaves at once', async () => {
   const { server } = serve([bought('milk', '鮮奶'), bought('eggs', '土雞蛋')]);
   server.convert = () => new Response(null, { status: 409 });
