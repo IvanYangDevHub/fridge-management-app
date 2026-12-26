@@ -1193,6 +1193,25 @@ test('a half-typed date in an empty input blocks sending even without a change e
   expect(server.convertCalls).toHaveLength(0);
 });
 
+test('"不設效期" clears a half-typed date the browser still holds, so sending goes ahead', async () => {
+  const { server } = serve([bought('left', '蔥')]);
+  open();
+  await openTransfer();
+  const date = within(card('蔥')).getByLabelText(/^到期日/, { selector: 'input' }) as HTMLInputElement;
+  // Like a browser: a partial entry shows as '' with badInput, and writing the value discards the entry.
+  let partial = true;
+  const { set } = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!;
+  Object.defineProperty(date, 'validity', { configurable: true, get: () => ({ badInput: partial }) });
+  Object.defineProperty(date, 'value', { configurable: true, get: () => '', set(value: string) { partial = false; set!.call(this, value); } });
+  fireEvent.click(submitButton());
+  expect(date).toHaveAttribute('aria-invalid', 'true');
+  expect(server.convertCalls).toHaveLength(0);
+  fireEvent.click(within(card('蔥')).getByRole('button', { name: '不設效期' }));
+  expect(partial).toBe(false);
+  fireEvent.click(submitButton());
+  await waitFor(() => expect(server.convertCalls).toHaveLength(1));
+});
+
 test('"留下" while the list is being read again goes to the title; "查看庫存" without changes leaves at once', async () => {
   const { server } = serve([bought('milk', '鮮奶'), bought('eggs', '土雞蛋')]);
   server.convert = () => new Response(null, { status: 409 });

@@ -596,6 +596,7 @@ function TransferRow({ row, id, baseDate, loading, showErrors, unconfirmed, edit
 }) {
   const label = labelOf(row);
   const set = (change: Partial<DraftRow>, field?: RowField) => edit(row.shoppingItemId, change, field);
+  const dateRef = useRef<HTMLInputElement>(null);
   if (loading) return <li className="transfer-item is-loading">
     <div className="transfer-head">
       <label className="transfer-check"><input type="checkbox" checked disabled aria-label={`轉入 ${label}`} /></label>
@@ -648,10 +649,14 @@ function TransferRow({ row, id, baseDate, loading, showErrors, unconfirmed, edit
         <div className="field-head"><label id={`${id}-expiry`} htmlFor={`${id}-date`}>到期日{named}</label></div>
         <div className="expiry-chips" role="group" aria-labelledby={`${id}-expiry`} aria-describedby={unknown ? `${id}-hint` : undefined}>
           {chipLabels.map(([pick, text]) => <button type="button" key={pick} className="quick" aria-pressed={row.pick === pick}
-            onClick={() => set(pick === 'none' ? { pick, expiresAt: '', badDate: false } : { pick, expiresAt: addDays(baseDate, Number(pick)), badDate: false }, 'expiresAt')}>{text}</button>)}
+            onClick={() => {
+              // A half-typed date leaves the value '' with badInput set; React skips writing '' again, so clear the native entry itself.
+              dateRef.current!.value = '';
+              set(pick === 'none' ? { pick, expiresAt: '', badDate: false } : { pick, expiresAt: addDays(baseDate, Number(pick)), badDate: false }, 'expiresAt');
+            }}>{text}</button>)}
         </div>
         <div className="transfer-date">
-          <input id={`${id}-date`} className="field" type="date" min="2000-01-01" max="2099-12-31" value={row.expiresAt}
+          <input ref={dateRef} id={`${id}-date`} className="field" type="date" min="2000-01-01" max="2099-12-31" value={row.expiresAt}
             aria-invalid={errors.expiresAt ? true : undefined} aria-describedby={`${id}-date-text${errors.expiresAt ? ` ${id}-expiresAt-error` : ''}`}
             onChange={(event) => set({ expiresAt: event.target.value, badDate: event.target.validity.badInput, pick: expiryPickFor(event.target.value, baseDate) }, 'expiresAt')} />
           <p className="date-text" id={`${id}-date-text`}>{dateText(row, baseDate)}</p>
