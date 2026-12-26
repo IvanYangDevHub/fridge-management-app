@@ -277,12 +277,14 @@ internal static class InventoryPresets
     /// Returns the rule for the most specific keyword in the name, ignoring case. Chinese food names put the food
     /// itself last (高麗菜水餃 is a dumpling, 柳橙汁 a juice), so the keyword ending last wins, then the longest one
     /// (油菜 is a vegetable, not 油), then table order. A name saying 冷凍 (frozen) is always stored in the freezer
-    /// for at least <see cref="FrozenDays"/> days. English keywords match whole words only (see <see cref="LastMatch"/>).
+    /// for at least <see cref="FrozenDays"/> days. Dietary labels such as 無糖 never match (see
+    /// <see cref="DietaryLabels"/>). English keywords match whole words only (see <see cref="LastMatch"/>).
     /// </summary>
     public static InventoryPreset? Match(string name)
     {
+        var food = WithoutDietaryLabels(name);
         var match = All
-            .Select(rule => (Rule: rule, At: LastMatch(name, rule.Keyword, rule.EndsWord)))
+            .Select(rule => (Rule: rule, At: LastMatch(food, rule.Keyword, rule.EndsWord)))
             .Where(candidate => candidate.At >= 0)
             .OrderByDescending(candidate => candidate.At + candidate.Rule.Keyword.Length)
             .ThenByDescending(candidate => candidate.Rule.Keyword.Length)
@@ -291,6 +293,31 @@ internal static class InventoryPresets
         return match is not null && name.Contains(Frozen, StringComparison.Ordinal)
             ? match with { Location = Freezer, Days = Math.Max(match.Days, FrozenDays) }
             : match;
+    }
+
+    /// <summary>
+    /// Labels describing how much sugar, salt, oil or fat a food has. They name no food of their own, so 牛奶（無糖）
+    /// is still milk, not the 糖 (sugar) that ends last.
+    /// </summary>
+    internal static readonly string[] DietaryLabels =
+    [
+        "無糖", "低糖", "微糖", "半糖", "少糖", "減糖", "零糖", "無加糖", "無鹽", "低鹽", "少鹽", "減鹽", "低鈉",
+        "無油", "低油", "少油", "減油", "低脂", "脫脂", "無脂", "零脂", "全脂",
+        "sugar-free", "sugar free", "no sugar", "low sugar", "salt-free", "salt free", "no salt", "low salt",
+    ];
+
+    /// <summary>
+    /// The name with every <see cref="DietaryLabels"/> label, in any case, blanked out with spaces, so no keyword
+    /// matches inside a label while every other character keeps its place.
+    /// </summary>
+    internal static string WithoutDietaryLabels(string name)
+    {
+        var chars = name.ToCharArray();
+        foreach (var label in DietaryLabels)
+            for (var at = name.IndexOf(label, StringComparison.OrdinalIgnoreCase); at >= 0;
+                 at = name.IndexOf(label, at + label.Length, StringComparison.OrdinalIgnoreCase))
+                Array.Fill(chars, ' ', at, label.Length);
+        return new string(chars);
     }
 
     /// <summary>

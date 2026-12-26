@@ -170,6 +170,36 @@ public class McpConversionToolTests
     }
 
     [Fact]
+    public async Task ConvertingLabelledGroceriesStoresTheFoodsDefaultsNotTheLabels()
+    {
+        await using var harness = await McpTestHarness.Create();
+        using var browser = await harness.Browser("owner");
+        var household = await McpTestHarness.CreateHousehold(browser, "Home");
+        using var agent = await harness.Agent(browser, household);
+        var milk = await AddShopping(browser, household, "牛奶（無糖）");
+        var soy = await AddShopping(browser, household, "豆漿無糖");
+        var yogurt = await AddShopping(browser, household, "優格(低糖)");
+        var sugar = await AddShopping(browser, household, "冰糖");
+
+        var result = await harness.Call(agent, "convert_shopping_to_inventory", new
+        {
+            items = new object[]
+            {
+                new { shoppingItemId = milk.Id },
+                new { shoppingItemId = soy.Id },
+                new { shoppingItemId = yogurt.Id },
+                new { shoppingItemId = sugar.Id },
+            },
+        });
+
+        var created = result.GetProperty("createdInventoryItems").EnumerateArray().ToArray();
+        AssertItem(created[0], "牛奶（無糖）", "fridge", "dairy", "2026-12-28", 1, "份");
+        AssertItem(created[1], "豆漿無糖", "fridge", "protein", "2026-12-26", 1, "份");
+        AssertItem(created[2], "優格(低糖)", "fridge", "dairy", "2027-01-04", 1, "份");
+        AssertItem(created[3], "冰糖", "pantry", "seasoning", "2028-12-20", 1, "份");
+    }
+
+    [Fact]
     public async Task ConvertingIntoAnotherLocationThanSuggestedGuessesNoExpiry()
     {
         await using var harness = await McpTestHarness.Create();

@@ -288,6 +288,57 @@ public class InventorySuggestionTests
     }
 
     [Theory]
+    // Dietary labels after the food, in or out of brackets, do not turn it into sugar, salt or oil.
+    [InlineData("牛奶（無糖）", "fridge", "dairy", 7)]
+    [InlineData("牛奶無糖", "fridge", "dairy", 7)]
+    [InlineData("牛奶(低脂)", "fridge", "dairy", 7)]
+    [InlineData("脫脂牛奶", "fridge", "dairy", 7)]
+    [InlineData("豆漿（無糖）", "fridge", "protein", 5)]
+    [InlineData("豆漿 微糖", "fridge", "protein", 5)]
+    [InlineData("豆漿(半糖)", "fridge", "protein", 5)]
+    [InlineData("優格（低糖）", "fridge", "dairy", 14)]
+    [InlineData("優格少糖", "fridge", "dairy", 14)]
+    [InlineData("優格減糖減糖", "fridge", "dairy", 14)]
+    [InlineData("吐司（無鹽）", "pantry", "staple", 4)]
+    [InlineData("雞胸肉低鹽", "fridge", "protein", 2)]
+    [InlineData("鮪魚罐頭(少鹽)", "pantry", "other", 365)]
+    [InlineData("豆腐減鹽", "fridge", "protein", 3)]
+    [InlineData("雞蛋（無油）", "fridge", "protein", 21)]
+    [InlineData("Milk (sugar-free)", "fridge", "dairy", 7)]
+    [InlineData("Yogurt LOW SUGAR", "fridge", "dairy", 14)]
+    // Labels leave the seasoning they describe, and real sugar, salt and oil, alone.
+    [InlineData("無鹽奶油", "fridge", "dairy", 30)]
+    [InlineData("減鹽醬油", "pantry", "seasoning", 365)]
+    [InlineData("糖", "pantry", "seasoning", 730)]
+    [InlineData("鹽", "pantry", "seasoning", 730)]
+    [InlineData("砂糖", "pantry", "seasoning", 730)]
+    [InlineData("冰糖", "pantry", "seasoning", 730)]
+    [InlineData("海鹽", "pantry", "seasoning", 730)]
+    [InlineData("沙拉油", "pantry", "seasoning", 365)]
+    [InlineData("sugar", "pantry", "seasoning", 730)]
+    public void DietaryLabelsDoNotOverrideTheFood(string name, string location, string category, int days)
+    {
+        var preset = InventoryPresets.Match(name);
+
+        Assert.NotNull(preset);
+        Assert.Equal((location, category, days), (preset.Location, preset.Category, preset.Days));
+    }
+
+    [Theory]
+    [InlineData("無糖")]
+    [InlineData("（低鹽）")]
+    [InlineData("No Sugar")]
+    public void DietaryLabelsAloneMatchNoPreset(string name) => Assert.Null(InventoryPresets.Match(name));
+
+    [Theory]
+    [InlineData("牛奶（無糖）", "牛奶（  ）")]
+    [InlineData("低脂無糖豆漿", "    豆漿")]
+    [InlineData("Milk SUGAR FREE", "Milk           ")]
+    [InlineData("砂糖", "砂糖")]
+    public void WithoutDietaryLabelsBlanksOnlyTheLabels(string name, string expected) =>
+        Assert.Equal(expected, InventoryPresets.WithoutDietaryLabels(name));
+
+    [Theory]
     [InlineData("蛋包飯")]
     [InlineData("蛋白粉")]
     [InlineData("蛋花湯")]
