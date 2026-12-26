@@ -94,11 +94,15 @@ export function prefill(row: DraftRow, suggestion: InventorySuggestion | undefin
 }
 
 /**
- * The draft for these shopping items. `suggestions` follows the items' order; a shorter answer leaves the rest as
- * `none`. `null`: suggestions could not be read.
+ * The draft for these shopping items. `suggestions` follows the order of `askedFor` (the shopping item IDs the
+ * suggestions were asked for, by default the rows' own order), so an answer for a list that changed meanwhile is
+ * matched by item and never shifts onto the next one. A shorter answer, or a row not asked for, gets `none`.
+ * `null`: suggestions could not be read.
  */
-export function buildDraft(rows: DraftRow[], suggestions: InventorySuggestion[] | null, baseDate: string) {
-  return rows.map((row, index) => prefill(row, suggestions ? suggestions[index] ?? noneFor(row.name) : undefined, baseDate));
+export function buildDraft(rows: DraftRow[], suggestions: InventorySuggestion[] | null, baseDate: string,
+  askedFor: string[] = rows.map((row) => row.shoppingItemId)) {
+  const byId = new Map(askedFor.map((id, index) => [id, suggestions?.[index]]));
+  return rows.map((row) => prefill(row, suggestions ? byId.get(row.shoppingItemId) ?? noneFor(row.name) : undefined, baseDate));
 }
 
 const noneFor = (name: string): InventorySuggestion =>

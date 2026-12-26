@@ -7,7 +7,7 @@ import type { FoodItem, Location } from './inventoryApi';
 import { suggestFor } from './shelfLifeRules';
 import { lockProps, useSheetLock } from './offline';
 import type { Lists } from './Shell';
-import { useRemoteSuggestion } from './smartSuggest';
+import { normalizeName, useRemoteSuggestion } from './smartSuggest';
 import { icons, Sheet } from './ui';
 
 export type SheetRequest =
@@ -159,8 +159,13 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
   }
   function changeName(name: string) {
     setNameError(false);
+    // Spaces around the name do not make it another food: what "套用" wrote, and its "復原", stay (§4.4).
+    if (editing || normalizeName(name) === normalizeName(form.name)) {
+      setForm((current) => ({ ...current, name }));
+      return;
+    }
     setApplied(null);
-    setForm((current) => editing ? { ...current, name } : rename(current, name, today));
+    setForm((current) => rename(current, name, today));
   }
   function choosePick(pick: QuickPick) {
     if (pick === 'custom') {

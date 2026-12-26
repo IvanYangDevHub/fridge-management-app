@@ -142,15 +142,18 @@ export function TransferSheet({ request, host }: { request: TransferRequest; hos
     const controller = new AbortController();
     suggestAbort.current = controller;
     const timer = setTimeout(() => controller.abort(), suggestTimeout);
-    const names = stateRef.current.rows.map((row) => row.originalName.trim());
+    const asked = stateRef.current.rows;
+    const names = asked.map((row) => row.originalName.trim());
+    const askedFor = asked.map((row) => row.shoppingItemId);
     const current = () => !s.closed && suggestAbort.current === controller;
     void suggestInventory(householdId, names, baseDate, controller.signal).then((suggestions: InventorySuggestion[] | null) => suggestions, () => null)
       .then((suggestions) => {
         clearTimeout(timer);
         if (!current()) return;
-        // A retry answering while the panel is frozen (sending, reading again, committed) never edits it or unlocks it.
+        // Sending and reading again cancel this request first (stopSuggestions), so an answer never edits or unlocks a
+        // frozen panel; an answer for rows that changed meanwhile is matched by item, never by position.
         if (suggestions) {
-          update((st) => isFrozen(st.phase) ? {} : { rows: buildDraft(st.rows, suggestions, baseDate), phase: 'ready', suggestFailed: false }, again ? 'all' : undefined);
+          update((st) => ({ rows: buildDraft(st.rows, suggestions, baseDate, askedFor), phase: 'ready', suggestFailed: false }), again ? 'all' : undefined);
         } else if (!again) update((st) => ({ rows: buildDraft(st.rows, null, baseDate), phase: 'ready', suggestFailed: true }));
       });
   }
@@ -246,6 +249,12 @@ export function TransferSheet({ request, host }: { request: TransferRequest; hos
     host.close(to ? host.showInventory : undefined);
   }
 
+  /** A suggestion retry still on its way must never land on a draft that is being sent or whose rows may change. */
+  function stopSuggestions() {
+    suggestAbort.current?.abort();
+    suggestAbort.current = null;
+  }
+
   /** Reads the newest shopping list (and the inventory) for this household; null unless both are up to date in time. */
   async function refreshLatest(withInventory: boolean) {
     const s = session.current;
@@ -268,6 +277,7 @@ export function TransferSheet({ request, host }: { request: TransferRequest; hos
   async function refreshList(event: SyntheticEvent) {
     if (lock.block(event) || stateRef.current.phase !== 'ready') return;
     const before = stateRef.current;
+    stopSuggestions();
     patch({ phase: 'refreshing' });
     const latest = await refreshLatest(before.pending.length > 0);
     if (session.current.closed) return;
@@ -284,6 +294,7 @@ export function TransferSheet({ request, host }: { request: TransferRequest; hos
   async function recheck(event: SyntheticEvent) {
     if (lock.block(event) || stateRef.current.phase !== 'ready') return;
     const before = stateRef.current;
+    stopSuggestions();
     patch({ phase: 'refreshing' });
     const latest = await refreshLatest(true);
     if (session.current.closed) return;
@@ -316,9 +327,7 @@ export function TransferSheet({ request, host }: { request: TransferRequest; hos
     }
     const items = toConvertItems(st.rows);
     submitting.current = true;
-    // A suggestion retry still on its way must not change the draft being sent.
-    suggestAbort.current?.abort();
-    suggestAbort.current = null;
+    stopSuggestions();
     const s = session.current;
     const tokens = { shopping: lists.shopping.token(), inventory: lists.inventory.token() };
     const controller = new AbortController();

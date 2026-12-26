@@ -1187,3 +1187,55 @@ test('asking for suggestions again never unlocks the panel once sending or readi
   expect(await screen.findByText('項目目前仍在採買清單')).toBeInTheDocument();
   unchanged();
 });
+
+test('a suggestion retry on its way when the list is read again never lands on the item that is left', async () => {
+  const { server } = serve([bought('dump', '冷凍水餃'), bought('tofu', '豆腐')]);
+  server.suggest = () => new Response(null, { status: 500 });
+  server.convert = () => new Response(null, { status: 502 });
+  open();
+  await openTransfer();
+  fireEvent.click(submitButton());
+  expect(await screen.findByRole('alert')).toHaveTextContent('無法確認是否已入庫');
+  const untouched = () => {
+    expect(within(card('豆腐')).getByRole('radio', { name: '冷藏' })).toBeChecked();
+    expect(within(card('豆腐')).queryByText('系統建議')).not.toBeInTheDocument();
+    expect(within(card('豆腐')).getByLabelText(/^到期日/, { selector: 'input' })).toHaveValue('');
+  };
+
+  // A retry asks for both items; before it answers, reading again finds the first one gone.
+  let answer!: () => void;
+  let retrySignal: AbortSignal | null | undefined;
+  server.suggest = (body, signal) => { retrySignal = signal; return new Promise((resolve) => { answer = () => resolve(json(body.names!.map(suggestionFor))); }); };
+  fireEvent.click(screen.getByRole('button', { name: '重新取得建議' }));
+  await waitFor(() => expect(server.suggestCalls.at(-1)!.names).toEqual(['冷凍水餃', '豆腐']));
+  server.shopping = server.shopping.filter((item) => item.id !== 'dump');
+  fireEvent.click(screen.getByRole('button', { name: '重新確認' }));
+  expect(retrySignal!.aborted).toBe(true);
+  expect(await screen.findByText('部分項目已不在已買清單')).toBeInTheDocument();
+  expect(screen.queryByRole('checkbox', { name: '轉入 冷凍水餃' })).not.toBeInTheDocument();
+  // The late answer for the removed item (the freezer, 60 days) is ignored.
+  await act(async () => { answer(); });
+  await settle();
+  untouched();
+});
+
+test('a suggestion answer for a list that changed meanwhile is matched by item, not by position', async () => {
+  const { server } = serve([bought('dump', '冷凍水餃'), bought('tofu', '豆腐')]);
+  server.suggest = () => new Response(null, { status: 500 });
+  open();
+  await openTransfer();
+  // A retry asks for both items; meanwhile a quiet read (back from the cache) drops the first one.
+  let answer!: () => void;
+  server.suggest = (body) => new Promise((resolve) => { answer = () => resolve(json(body.names!.map(suggestionFor))); });
+  fireEvent.click(screen.getByRole('button', { name: '重新取得建議' }));
+  await waitFor(() => expect(server.suggestCalls).toHaveLength(2));
+  server.shopping = server.shopping.filter((item) => item.id !== 'dump');
+  await act(async () => { window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true })); });
+  expect(await screen.findByText('採買清單已重新確認，你的修改都保留了')).toBeInTheDocument();
+  expect(screen.queryByRole('checkbox', { name: '轉入 冷凍水餃' })).not.toBeInTheDocument();
+  await act(async () => { answer(); });
+  await waitFor(() => expect(screen.queryByText('暫時拿不到建議')).not.toBeInTheDocument());
+  // 豆腐 gets its own answer (none), never 冷凍水餃's freezer and 60 days.
+  expect(within(card('豆腐')).getByRole('radio', { name: '冷藏' })).toBeChecked();
+  expect(within(card('豆腐')).getByLabelText(/^到期日/, { selector: 'input' })).toHaveValue('');
+});

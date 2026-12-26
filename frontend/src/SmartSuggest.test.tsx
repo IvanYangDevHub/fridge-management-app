@@ -204,8 +204,13 @@ test('"套用" writes only fields not chosen by hand, says so first, and "復原
   fireEvent.click(screen.getByLabelText('冷藏'));
   expect(screen.queryByRole('button', { name: '復原' })).not.toBeInTheDocument();
   expect(smart()).toHaveTextContent('已套用建議，部分欄位已由你修改');
-  // Every differing field chosen by hand: no "套用" to offer.
+  // A trailing space is still the same food: the applied state stays.
   type('冷凍水餃 ');
+  expect(smart()).toHaveTextContent('已套用建議，部分欄位已由你修改');
+  // Another name and back: every differing field chosen by hand, so no "套用" to offer.
+  type('冷凍水');
+  type('冷凍水餃');
+  await wait(350);
   expect(smart()).toHaveTextContent('你已自己設定這些欄位，不會覆蓋。');
   expect(screen.queryByRole('button', { name: '套用' })).not.toBeInTheDocument();
 });
@@ -248,6 +253,38 @@ test('a plain apply and undo restores the earlier values and sources; renaming r
   // Adding clears the form and the suggestion.
   fireEvent.submit(document.querySelector('form')!);
   expect(smart()).toBeNull();
+});
+
+test('spaces around the name keep what "套用" wrote and its "復原"; only another name resets them', async () => {
+  setup();
+  type('咖哩塊');
+  await wait(350);
+  fireEvent.click(screen.getByRole('button', { name: '套用' }));
+  const kept = () => {
+    expect(screen.getByLabelText('分類')).toHaveValue('seasoning');
+    expect(screen.getByRole('radio', { name: '常溫' })).toBeChecked();
+    expect(smart()).toHaveTextContent('已套用：常溫・調味料。仍可直接修改。');
+    expect(screen.getByRole('button', { name: '復原' })).toBeInTheDocument();
+  };
+  type('咖哩塊 ');
+  kept();
+  type(' 咖哩塊');
+  await wait(350);
+  kept();
+  expect(nameField()).toHaveValue(' 咖哩塊');
+  // "復原" still puts back what was there before "套用".
+  fireEvent.click(screen.getByRole('button', { name: '復原' }));
+  expect(screen.getByLabelText('分類')).toHaveValue('other');
+  expect(screen.getByRole('radio', { name: '冷藏' })).toBeChecked();
+
+  fireEvent.click(screen.getByRole('button', { name: '套用' }));
+  type('咖哩塊  ');
+  kept();
+  // Another name: the applied values and "復原" go.
+  type('咖哩');
+  expect(screen.queryByRole('button', { name: '復原' })).not.toBeInTheDocument();
+  expect(screen.getByLabelText('分類')).toHaveValue('other');
+  expect(screen.getByRole('radio', { name: '冷藏' })).toBeChecked();
 });
 
 test('while an input method composes, nothing is asked and nothing answered redraws; the finished text is asked once', async () => {
