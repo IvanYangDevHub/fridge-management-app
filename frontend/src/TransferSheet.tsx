@@ -317,8 +317,14 @@ export function TransferSheet({ request, host }: { request: TransferRequest; hos
       return;
     }
     const merged = reconcile(before.rows, latest, pendingIdsOf(before.pending));
-    const pending = before.pending.length ? keepAttempts(settlePending(before.pending, latest)) : before.pending;
-    patch({ phase: 'ready', rows: merged.rows, pending, notice: mergedNotice('採買清單已更新，你的修改都保留了', merged.removed) }, 'notice');
+    const notice = mergedNotice('採買清單已更新，你的修改都保留了', merged.removed);
+    if (!before.pending.length) { patch({ phase: 'ready', rows: merged.rows, notice }, 'notice'); return; }
+    // Both lists were read, so every batch still tracked has been checked again: the lock and the unknown result end
+    // like after "重新確認", without saying anything about how the earlier batch ended (§3.9.5).
+    const pending = keepAttempts(settlePending(before.pending, latest));
+    const needsRecheck = pending.some((attempt) => !attempt.rechecked);
+    update((st) => ({ phase: 'ready', rows: merged.rows, pending, needsRecheck, notice,
+      error: st.error?.kind === 'unknown' && !needsRecheck ? null : st.error }), 'notice');
   }
 
   /** "重新確認" after a batch got no clear answer: describe what the lists hold now (§3.9.5). */

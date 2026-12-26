@@ -111,6 +111,17 @@ test('reconcile keeps every change, takes new versions and family renames, and r
   expect(reconcile([ready()], [milk], new Set()).changed).toBe(false);
 });
 
+test('judgeRecheck leaves out items a later 200 already confirmed moved, while their batch keeps being tracked', () => {
+  const a: Attempt = { attempt: 1, householdId: 'home', ids: ['milk', 'eggs'], names: ['鮮奶', '土雞蛋'], rechecked: true, confirmed: ['milk'] };
+  const b: Attempt = { attempt: 2, householdId: 'home', ids: ['tofu'], names: ['豆腐'], rechecked: false, confirmed: [] };
+  const tofu = { id: 'tofu', name: '豆腐', completed: true };
+  expect(judgeRecheck([a, b], [eggs, tofu])).toEqual({ kind: 'present', gone: [] });
+  expect(judgeRecheck([a, b], [eggs])).toEqual({ kind: 'partial', gone: ['豆腐'] });
+  expect(judgeRecheck([a, b], [])).toEqual({ kind: 'gone', gone: ['土雞蛋', '豆腐'] });
+  // The end rule is unchanged: the batch still ends only once all its items have left the list.
+  expect(settlePending([a, b], [milk])).toEqual([{ ...a, rechecked: true }]);
+});
+
 test('judgeRecheck and settlePending go by the unanswered batches, not by what is checked now', () => {
   const a: Attempt = { attempt: 1, householdId: 'home', ids: ['milk', 'eggs'], names: ['鮮奶', '土雞蛋'], rechecked: false, confirmed: [] };
   const b: Attempt = { attempt: 2, householdId: 'home', ids: ['tofu'], names: ['豆腐'], rechecked: false, confirmed: [] };

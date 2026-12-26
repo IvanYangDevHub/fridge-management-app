@@ -1038,6 +1038,57 @@ test('offline, "重新整理" and "重新確認" only say why; another household
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 });
 
+test('no answer next to a row without a version: refreshing reads both lists and ends the lock and the unknown result', async () => {
+  const { server, fetcher } = serve([bought('milk', '鮮奶'), bought('eggs', '土雞蛋'), { id: 'nov', name: '無版本', completed: true }]);
+  server.convert = () => new Response(null, { status: 502 });
+  open();
+  await openTransfer();
+  fireEvent.click(screen.getByRole('checkbox', { name: '轉入 無版本' }));
+  fireEvent.click(submitButton());
+  expect(await screen.findByRole('alert')).toHaveTextContent('無法確認是否已入庫');
+  fireEvent.click(screen.getByRole('checkbox', { name: '轉入 無版本' }));
+  expect(submitButton()).toBeDisabled();
+  // The family gives the row a version; refreshing reads the inventory too, as "重新確認" would.
+  server.convert = null;
+  server.shopping = server.shopping.map((item) => item.id === 'nov' ? bought('nov', '無版本', 3) : item);
+  const inventoryBefore = inventoryReads(fetcher);
+  fireEvent.click(screen.getByRole('button', { name: '重新整理採買清單' }));
+  expect(await screen.findByText('採買清單已更新，你的修改都保留了')).toBeInTheDocument();
+  expect(inventoryReads(fetcher)).toBeGreaterThan(inventoryBefore);
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(screen.queryByText('請先重新確認目前的清單，避免重複加入。')).not.toBeInTheDocument();
+  expect(screen.queryByText(/沒有入庫/)).not.toBeInTheDocument();
+  expect(submitButton()).not.toBeDisabled();
+  // The batch is still tracked (its items are still bought), so its items stay marked as unsure.
+  expect(within(card('鮮奶')).getByText('上次送出的結果未確認')).toBeInTheDocument();
+});
+
+test('an item a retry confirmed moved is not reported missing when a later batch is checked again', async () => {
+  const { server } = serve([bought('milk', '鮮奶'), bought('eggs', '土雞蛋'), bought('tofu', '豆腐')]);
+  server.convert = () => new Response(null, { status: 502 });
+  open();
+  await openTransfer();
+  fireEvent.click(screen.getByRole('checkbox', { name: '轉入 豆腐' }));
+  fireEvent.click(submitButton());
+  expect(await screen.findByRole('alert')).toHaveTextContent('無法確認是否已入庫');
+  fireEvent.click(screen.getByRole('button', { name: '重新確認' }));
+  expect(await screen.findByText('項目目前仍在採買清單')).toBeInTheDocument();
+  // 鮮奶 alone is sent again and moves; the first batch stays tracked for 土雞蛋.
+  server.convert = null;
+  fireEvent.click(screen.getByRole('checkbox', { name: '轉入 土雞蛋' }));
+  fireEvent.click(submitButton());
+  expect(await screen.findByText(/已將 1 件食材加入庫存/)).toBeInTheDocument();
+  expect(server.shopping.map((item) => item.id)).toEqual(['eggs', 'tofu']);
+  // Another batch gets no answer and is checked again: 鮮奶 is not described as gone.
+  await openTransfer();
+  server.convert = () => new Response(null, { status: 502 });
+  fireEvent.click(submitButton());
+  expect(await screen.findByRole('alert')).toHaveTextContent('無法確認是否已入庫');
+  fireEvent.click(screen.getByRole('button', { name: '重新確認' }));
+  expect(await screen.findByText('項目目前仍在採買清單')).toBeInTheDocument();
+  expect(screen.queryByText(/鮮奶/)).not.toBeInTheDocument();
+});
+
 test('rows without a version: a failed refresh says so and keeps them out', async () => {
   const { server } = serve([bought('milk', '鮮奶'), { id: 'nov', name: '無版本', completed: true }]);
   open();

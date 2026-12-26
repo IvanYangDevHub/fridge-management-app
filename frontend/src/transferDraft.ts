@@ -189,7 +189,9 @@ const present = (latest: ShoppingItem[]) => new Set(latest.map((item) => item.id
  */
 export function judgeRecheck(pending: Attempt[], latest: ShoppingItem[]) {
   const byId = new Map(latest.map((item) => [item.id, item]));
-  const names = new Map(pending.flatMap((attempt) => attempt.ids.map((id, index) => [id, attempt.names[index]] as const)));
+  // An item a later 200 already confirmed moved is not unsure any more, so it is neither missing nor still there.
+  const names = new Map(pending.flatMap((attempt) => attempt.ids.map((id, index) => [id, attempt.names[index]] as const)
+    .filter(([id]) => !attempt.confirmed.includes(id))));
   const ids = [...names.keys()];
   const gone = [...names].filter(([id]) => !byId.get(id)?.completed).map(([, name]) => name);
   const kind = ids.every((id) => !byId.has(id)) ? 'gone' as const : gone.length ? 'partial' as const : 'present' as const;
