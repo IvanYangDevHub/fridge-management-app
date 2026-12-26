@@ -51,9 +51,16 @@ type Requests<T> = {
   sync: () => Promise<boolean>;
   saving: boolean;
   idle: Promise<void>;
-  /** Every read gets the next number when it is sent; `appliedSeq` is the newest one shown. */
+  /** Every read gets the next number when it is sent; `appliedSeq` is the newest one shown (or denied, see `denied`). */
   readSeq: number;
   appliedSeq: number;
+  /** The newest answer recorded was a 401/403: older answers, even successful ones, must not undo it. */
+  denied: boolean;
+  /**
+   * When this household's list shown now was read from the server (from its cache or not); null until a read or the
+   * cached copy has shown it. Without that snapshot there is nothing of this household's to merge a change into.
+   */
+  fetchedAt: number | null;
   list: ListName;
   cacheOwner?: CacheOwner;
   fetchList: () => Promise<ReadResult>;
@@ -80,8 +87,6 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
   const [unreachable, setUnreachable] = useState(false);
   /** When the shown entries were last read from the server (ms), cached or not. */
   const [fetchedAt, setFetchedAt] = useState<number | null>(null);
-  const fetchedAtRef = useRef(fetchedAt);
-  fetchedAtRef.current = fetchedAt;
   const requests = useRef<Requests<T>>(null);
   const latest = useRef(entries);
   latest.current = entries;
@@ -99,9 +104,11 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
     const controller = new AbortController();
     const { list, owner: cacheOwner } = offlineNow.current;
     const state: Requests<T> = { controller, revision: 0, reading: null, saving: false, refreshDue: true, refresh, sync, idle: Promise.resolve(),
-      readSeq: 0, appliedSeq: 0, list, cacheOwner, fetchList, deferred: [] };
+      readSeq: 0, appliedSeq: 0, denied: false, fetchedAt: null, list, cacheOwner, fetchList, deferred: [] };
     requests.current = state;
     let loaded = false;
+    // Nothing of the household (or cache owner) open before stays: its list is not this one's (§3.3).
+    show([]);
     setReady(false);
     setLoadError('');
     setPending(false);
@@ -117,10 +124,12 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
         if (controller.signal.aborted) return 'closed';
         // A save changed the list meanwhile; the read after that save brings it up to date.
         if (revision !== state.revision) return 'stale';
-        // A read sent later has already been shown; this older answer must not replace it.
-        if (seq < state.appliedSeq) return 'superseded';
+        // A read sent later has already been shown (or denied); this older answer must not replace it.
+        if (seq < state.appliedSeq) return superseded();
         state.appliedSeq = seq;
+        state.denied = false;
         const now = Date.now();
+        state.fetchedAt = now;
         show(result);
         setReady(true);
         setLoadError('');
@@ -133,17 +142,23 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
       } catch (error) {
         if (controller.signal.aborted) return 'closed';
         if (revision !== state.revision) return 'failed';
-        // A read sent later has already been shown; this older failure must not replace it.
-        if (seq < state.appliedSeq) return 'superseded';
+        // A read sent later has already been shown (or denied); this older failure must not replace it.
+        if (seq < state.appliedSeq) return superseded();
         if (!loaded && isNetworkError(error)) {
           const cached = cacheOwner && readCachedList<T>(cacheOwner, list);
           if (cached) {
             show(cached.entries);
+            state.fetchedAt = cached.fetchedAt;
             setFetchedAt(cached.fetchedAt);
             setReady(true);
             loaded = true;
           } else setUnreachable(true);
         } else if (!loaded || readDenied(error)) {
+          // Access was taken away: an older read answering later must not show the list again.
+          if (readDenied(error)) {
+            state.appliedSeq = seq;
+            state.denied = true;
+          }
           loaded = false;
           setReady(false);
           setUnreachable(false);
@@ -151,6 +166,11 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
         }
         return 'failed';
       }
+    }
+
+    /** An older answer dropped: the list shown is the newest one, unless the newest answer was a denial. */
+    function superseded(): ReadResult {
+      return state.denied ? 'failed' : 'superseded';
     }
 
     async function refresh() {
@@ -244,13 +264,18 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
     }
   }
 
-  /** Shows a change that the server has already made (no request), cached for the same owner as the list. */
+  /**
+   * Shows a change that the server has already made (no request), cached for the same owner as the list. Before this
+   * household's list was shown at all (from the server or its cache) there is nothing to merge into: the change is
+   * neither shown nor cached, and the next read brings it.
+   */
   function applyNow(state: Requests<T>, change: (current: T[]) => T[]) {
     // A read sent before this change does not have it.
     state.revision += 1;
+    if (state.fetchedAt === null) return;
     const next = change(latest.current);
     show(next);
-    if (state.cacheOwner) writeCachedList(state.cacheOwner, state.list, next, fetchedAtRef.current ?? Date.now());
+    if (state.cacheOwner) writeCachedList(state.cacheOwner, state.list, next, state.fetchedAt);
   }
 
   /** Resolves to true once the running save ends, or to false when `deadline` comes first. */

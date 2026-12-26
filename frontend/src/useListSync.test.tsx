@@ -266,13 +266,100 @@ test('a save whose reread is cut off by another household is skipped; a conflict
   await act(async () => { expect(await saved).toBe('skipped'); });
 });
 
-test('a change applied before the first read answers is cached as fetched now', async () => {
+test('a change applied before the list was ever shown is neither shown nor cached; the next read brings it', async () => {
   writeOfflineHint('u', { id: 'home', name: '家' });
-  const { reads, result } = setup({ householdId: 'home', code: '' }, { userId: 'u', householdId: 'home' });
+  const { reads, read, result } = setup({ householdId: 'home', code: '' }, { userId: 'u', householdId: 'home' });
   await act(async () => { expect(await result.current.apply((rows) => [...rows, { id: 'b', v: 1 }], result.current.token())).toBe('applied'); });
-  expect(readCachedList<Row>({ userId: 'u', householdId: 'home' }, 'inventory')).toEqual({ entries: [{ id: 'b', v: 1 }], fetchedAt: expect.any(Number) });
-  for (const read of reads) read.resolve([{ id: 'b', v: 1 }]);
+  expect(result.current.entries).toEqual([]);
+  expect(readCachedList<Row>({ userId: 'u', householdId: 'home' }, 'inventory')).toBeNull();
+  // The first read was sent before the change: it is dropped and the list is read again.
+  reads[0].resolve([]);
   await flush();
-  for (const read of reads) read.resolve([{ id: 'b', v: 1 }]);
+  expect(result.current.entries).toEqual([]);
+  expect(read).toHaveBeenCalledTimes(2);
+  reads[1].resolve([{ id: 'b', v: 1 }]);
   await flush();
+  expect(result.current.entries).toEqual([{ id: 'b', v: 1 }]);
+});
+
+type Owner = { userId: string; householdId: string };
+function switching() {
+  const reads: ReturnType<typeof deferred<Row[]>>[] = [];
+  const read = vi.fn(() => { const next = deferred<Row[]>(); reads.push(next); return next.promise; });
+  const hook = renderHook(({ scope, owner }: { scope: ListScope; owner: Owner }) =>
+    useListSync<Row>(scope, read, vi.fn(), 'saved', vi.fn(), { list: 'inventory', owner }),
+  { initialProps: { scope: { householdId: 'home', code: '' }, owner: { userId: 'u', householdId: 'home' } } });
+  const open = (householdId: string) => hook.rerender({ scope: { householdId, code: '' }, owner: { userId: 'u', householdId } });
+  return { reads, hook, open, result: hook.result };
+}
+
+test('another household keeps nothing of the previous list, and a change cannot merge into or cache it (§3.3)', async () => {
+  writeOfflineHint('u', { id: 'home', name: '家' });
+  writeOfflineHint('u', { id: 'other', name: '別家' });
+  const { reads, open, result } = switching();
+  reads[0].resolve([{ id: 'mine', v: 1 }]);
+  await flush();
+  expect(result.current.entries).toEqual([{ id: 'mine', v: 1 }]);
+
+  open('other');
+  expect(result.current.entries).toEqual([]);
+  expect(result.current.current()).toEqual([]);
+  // The new household cannot be reached and has no cached copy.
+  reads[1].reject(new TypeError('Failed to fetch'));
+  await flush();
+  expect(result.current.unreachable).toBe(true);
+  await act(async () => { expect(await result.current.apply((rows) => [...rows, { id: 'moved', v: 1 }], result.current.token())).toBe('applied'); });
+  expect(result.current.entries).toEqual([]);
+  expect(readCachedList<Row>({ userId: 'u', householdId: 'other' }, 'inventory')).toBeNull();
+  // The read after the change brings the household's own list.
+  reads[2].resolve([{ id: 'moved', v: 1 }]);
+  await flush();
+  expect(result.current.entries).toEqual([{ id: 'moved', v: 1 }]);
+});
+
+test('a change merges into a list shown from its own cache and keeps the cached time', async () => {
+  writeOfflineHint('u', { id: 'home', name: '家' });
+  const { reads, open, result } = switching();
+  reads[0].resolve([{ id: 'mine', v: 1 }]);
+  await flush();
+  open('other');
+  reads[1].resolve([{ id: 'theirs', v: 1 }]);
+  await flush();
+  open('home');
+  // Back home offline: the list comes from home's own cache.
+  reads[2].reject(new TypeError('Failed to fetch'));
+  await flush();
+  expect(result.current.entries).toEqual([{ id: 'mine', v: 1 }]);
+  const cachedAt = readCachedList<Row>({ userId: 'u', householdId: 'home' }, 'inventory')!.fetchedAt;
+  await act(async () => { expect(await result.current.apply((rows) => [...rows, { id: 'moved', v: 1 }], result.current.token())).toBe('applied'); });
+  expect(result.current.entries).toEqual([{ id: 'mine', v: 1 }, { id: 'moved', v: 1 }]);
+  expect(readCachedList<Row>({ userId: 'u', householdId: 'home' }, 'inventory')).toEqual({ entries: [{ id: 'mine', v: 1 }, { id: 'moved', v: 1 }], fetchedAt: cachedAt });
+  expect(readCachedList<Row>({ userId: 'u', householdId: 'other' }, 'inventory')).toBeNull();
+  reads[3].resolve([{ id: 'mine', v: 1 }, { id: 'moved', v: 1 }]);
+  await flush();
+});
+
+test.each([401, 403])('an older read answering after a newer one was denied with %i cannot undo the denial', async (status) => {
+  const { reads, result } = setup();
+  reads[0].resolve([{ id: 'a', v: 1 }]);
+  await flush();
+  let older!: Promise<string>, newer!: Promise<string>, oldest!: Promise<string>;
+  act(() => { oldest = result.current.syncLatest(result.current.token()); });
+  await flush();
+  act(() => { older = result.current.syncLatest(result.current.token()); });
+  await flush();
+  act(() => { newer = result.current.syncLatest(result.current.token()); });
+  await flush();
+  reads[3].reject(new ListRequestError(status, 'denied'));
+  await act(async () => { expect(await newer).toBe('failed'); });
+  expect(result.current.ready).toBe(false);
+  expect(result.current.loadError).toBe('denied');
+  // An older success, and an older failure, both arrive after the denial.
+  reads[2].resolve([{ id: 'a', v: 2 }]);
+  await act(async () => { expect(await older).toBe('failed'); });
+  reads[1].reject(new Error('500'));
+  await act(async () => { expect(await oldest).toBe('failed'); });
+  expect(result.current.ready).toBe(false);
+  expect(result.current.loadError).toBe('denied');
+  expect(result.current.entries).toEqual([{ id: 'a', v: 1 }]);
 });
