@@ -1,21 +1,24 @@
 import { flushSync } from 'react-dom';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import type { AddQueue, QueuedFood } from './addQueue';
-import { addDays, describeDate, pickFor, quickDate, type QuickPick } from './expiryDates';
+import { addDays, daysBetween, describeDate, pickFor, quickDate, type QuickPick } from './expiryDates';
 import { categoryNames, localDate, locationNames, units } from './food';
 import type { FoodItem, Location } from './inventoryApi';
 import { suggestFor } from './shelfLifeRules';
 import { lockProps, useSheetLock } from './offline';
 import type { Lists } from './Shell';
-import { useFallbackEscape, useKeyboardInset } from './sheetDialog';
-import { icons, SheetBackdrop } from './ui';
+import { useRemoteSuggestion } from './smartSuggest';
+import { icons, Sheet } from './ui';
 
 export type SheetRequest =
   | { mode: 'add'; name?: string; location: Location; trigger: HTMLElement | null }
   | { mode: 'edit'; item: FoodItem; trigger: HTMLElement | null };
 
-/** Where a field's value came from; only values the family did not choose follow the name. */
-type Source = 'default' | 'suggested' | 'user';
+/**
+ * Where a field's value came from; only values the family did not choose follow the name. `remote`: written by
+ * "套用" from the household's history or the preset table (§4.4).
+ */
+type Source = 'default' | 'suggested' | 'remote' | 'user';
 type Suggestible = 'location' | 'category' | 'expiresAt';
 type Form = {
   name: string; quantity: string; unit: string; location: Location; category: string; expiresAt: string; pick: QuickPick;
@@ -58,44 +61,22 @@ const fromItem = (item: Pick<FoodItem, 'name' | 'quantity' | 'unit' | 'location'
   expiresAt: item.expiresAt ?? '', pick: pickFor(item.expiresAt, today), sources: chosen, home,
 });
 
+const suggestible: Suggestible[] = ['location', 'category', 'expiresAt'];
+const fieldNames: Record<Suggestible, string> = { location: '儲存區', category: '分類', expiresAt: '到期日' };
+/** What "套用" wrote, so "復原" can put back exactly those fields the family has not changed since (§4.4). */
+type Applied = {
+  key: string; prev: Partial<Record<Suggestible, { value: string; source: Source; pick: QuickPick }>>; skipped: Suggestible[]; userAfter: boolean;
+};
+const monthDay = (date: string) => `${Number(date.slice(5, 7))}月${Number(date.slice(8, 10))}日`;
+
 const amountOf = (quantity: string) => quantity.trim() === '' ? NaN : Number(quantity);
 const describeFood = ({ name, quantity, unit, location }: FoodItem) => `${name} ${quantity} ${unit} · ${locationNames[location]}`;
 const quickPicks: [QuickPick, string][] = [['3d', '3 天'], ['1w', '1 週'], ['1m', '1 個月'], ['custom', '自訂'], ['none', '不設定']];
 const shownPills = 6;
 
 const Tag = () => <span className="tag">建議</span>;
+const suggested = (source: Source) => source === 'suggested' || source === 'remote';
 const Spinner = () => <span className="spinner" aria-hidden="true" />;
-
-/** The bottom (phone) or side (desktop) panel: a modal `<dialog>` closed by ✕, Esc and the backdrop. */
-function Sheet({ title, className, onClose, children }: { title: string; className: string; onClose: () => void; children: ReactNode }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const titleId = useId();
-  const [modal, setModal] = useState(true);
-  useLayoutEffect(() => {
-    const element = dialog.current!;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    if (typeof element.showModal === 'function') element.showModal();
-    else { element.setAttribute('open', ''); setModal(false); }
-    return () => {
-      if (typeof element.close === 'function' && element.open) element.close();
-      document.body.style.overflow = previousOverflow;
-    };
-  }, []);
-  useFallbackEscape(!modal, onClose);
-  useKeyboardInset(dialog);
-  return <>{!modal && <SheetBackdrop onClose={onClose} />}<dialog ref={dialog} className={`sheet ${className}`} aria-labelledby={titleId}
-    onCancel={(event) => { event.preventDefault(); onClose(); }}
-    onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-    <div className="sheet-frame">
-      <div className="sheet-head">
-        <h2 id={titleId}>{title}</h2>
-        <button type="button" className="icon-btn" aria-label="關閉" onClick={onClose}>{icons.x}</button>
-      </div>
-      {children}
-    </div>
-  </dialog></>;
-}
 
 /**
  * Adds food (one queued POST per item, the panel stays open) or edits one item.
@@ -125,6 +106,16 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
   const ids = useId();
   // Offline the panel stays open with everything typed; only sending is locked (§2.3).
   const lock = useSheetLock();
+  // While an input method composes, the name the suggestion follows stays what it was before (§4.2).
+  const [composing, setComposing] = useState(false);
+  const committedName = useRef(form.name);
+  if (!composing) committedName.current = form.name;
+  const { remote, key } = useRemoteSuggestion(lists.scope?.householdId, committedName.current, !editing && !lock.readOnly, composing);
+  const [applied, setApplied] = useState<Applied | null>(null);
+  const shownApplied = applied?.key === key ? applied : null;
+  const [live, setLive] = useState('');
+  const announced = useRef(new Set<string>());
+  const smartFocus = useRef<'undo' | 'apply' | null>(null);
 
   useEffect(() => {
     // StrictMode mounts, cleans up and mounts again, so a remount must undo the cleanup.
@@ -158,10 +149,17 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
     if (!holdOpen()) close();
   }
 
-  const edit = (patch: Partial<Form>, field?: Suggestible) =>
+  function edit(patch: Partial<Form>, field?: Suggestible) {
     setForm((current) => ({ ...current, ...patch, sources: field ? { ...current.sources, [field]: 'user' } : current.sources }));
+    // A field changed by hand after "套用" is the family's now: "復原" leaves it alone.
+    if (field && applied?.prev[field]) {
+      const { [field]: _changed, ...prev } = applied.prev;
+      setApplied({ ...applied, prev, userAfter: true });
+    }
+  }
   function changeName(name: string) {
     setNameError(false);
+    setApplied(null);
     setForm((current) => editing ? { ...current, name } : rename(current, name, today));
   }
   function choosePick(pick: QuickPick) {
@@ -201,6 +199,7 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
     if (!editing) {
       queue.add({ id: crypto.randomUUID(), createdAt: new Date().toISOString(), status: 'active', ...fields });
       setForm(blank(form.location));
+      setApplied(null);
       setConfirming(null);
       nameField.current!.focus();
       return;
@@ -268,13 +267,90 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
     nameField.current!.focus();
   }
 
+  // §4.3–§4.5: the household's suggestion only ever offers itself; it never writes a field by itself.
+  const offered = remote?.suggestion;
+  const wanted = offered && { location: offered.location, category: knownCategory(offered.category), expiresAt: offered.expiresAt ?? '' };
+  const differing = wanted ? suggestible.filter((field) => form[field] !== wanted[field]) : [];
+  const applicable = differing.filter((field) => form.sources[field] !== 'user');
+  const kept = differing.filter((field) => form.sources[field] === 'user');
+  useEffect(() => {
+    if (!remote || announced.current.has(remote.key)) return;
+    announced.current.add(remote.key);
+    setLive(`${remote.suggestion.source === 'history' ? '找到上次紀錄的建議' : '有系統建議'}${applicable.length ? '，可按套用' : differing.length ? '，你設定的欄位不會被覆蓋' : '，已帶入'}`);
+  }, [remote?.key]);
+  useEffect(() => {
+    const target = smartFocus.current;
+    smartFocus.current = null;
+    // After "套用" there is always a "復原" (it wrote at least one field), and after "復原" a "套用" again.
+    if (target) document.getElementById(`${ids}-smart-${target}`)!.focus();
+  });
+
+  function applySuggestion() {
+    // `remote` is only ever the suggestion for this render's household, day and name.
+    const prev: Applied['prev'] = {};
+    const patch: Partial<Form> = {};
+    const sources = { ...form.sources };
+    for (const field of applicable) {
+      prev[field] = { value: form[field], source: form.sources[field], pick: form.pick };
+      sources[field] = 'remote';
+    }
+    if (prev.location) patch.location = wanted!.location;
+    if (prev.category) patch.category = wanted!.category;
+    if (prev.expiresAt) {
+      patch.expiresAt = wanted!.expiresAt;
+      patch.pick = pickFor(wanted!.expiresAt || null, today);
+    }
+    setForm((current) => ({ ...current, ...patch, sources: { ...current.sources, ...sources } }));
+    setApplied({ key: key!, prev, skipped: kept, userAfter: false });
+    setLive(`已套用建議${kept.length ? `，${kept.map((field) => fieldNames[field]).join('、')}保留你的設定` : ''}`);
+    smartFocus.current = 'undo';
+  }
+  function undoSuggestion() {
+    const { prev, userAfter } = shownApplied!;
+    setForm((current) => {
+      const next = { ...current, sources: { ...current.sources } };
+      for (const [field, before] of Object.entries(prev) as [Suggestible, NonNullable<Applied['prev'][Suggestible]>][]) {
+        if (field === 'location') next.location = before.value as Location;
+        else if (field === 'category') next.category = before.value;
+        else { next.expiresAt = before.value; next.pick = before.pick; }
+        next.sources[field] = before.source;
+      }
+      return next;
+    });
+    setApplied(null);
+    setLive(userAfter ? '已復原建議，你後來修改的欄位已保留' : '已復原建議');
+    smartFocus.current = 'apply';
+  }
+  const describeRemote = (date: string) => date ? `${daysBetween(today, date)} 天後到期（${monthDay(date)}）` : '不設到期日';
+  const appliedText = (field: Suggestible) => field === 'location' ? locationNames[form.location]
+    : field === 'category' ? categoryNames[form.category] : form.expiresAt ? `${monthDay(form.expiresAt)}到期` : '不設到期日';
+  const smartNote = !shownApplied && differing.length > 0 && (!applicable.length ? '你已自己設定這些欄位，不會覆蓋。'
+    : kept.length ? `${kept.map((field) => fieldNames[field]).join('、')}是你改過的，套用時會保留。` : '');
+  const smart = remote && <div className={`smart-suggest${shownApplied ? ' is-applied' : ''}`} id={`${ids}-smart`}>
+    {shownApplied ? <>
+      <span className="smart-suggest-text">{icons.check}<span>
+        {Object.keys(shownApplied.prev).length ? `已套用：${(Object.keys(shownApplied.prev) as Suggestible[]).map(appliedText).join('・')}` : '已套用建議'}
+        {shownApplied.userAfter ? '，部分欄位已由你修改' : ''}
+        {shownApplied.skipped.length ? `。你改過的${shownApplied.skipped.map((field) => fieldNames[field]).join('、')}沒有變` : ''}。仍可直接修改。
+      </span></span>
+      {Object.keys(shownApplied.prev).length > 0 && <button type="button" className="btn" id={`${ids}-smart-undo`} onClick={undoSuggestion}>{icons.undo}復原</button>}
+    </> : <>
+      <span className="smart-suggest-text">{offered!.source === 'history' ? icons.history : icons.preset}
+        <span id={`${ids}-smart-text`}><strong>{offered!.source === 'history' ? '依上次紀錄' : '系統建議'}</strong>
+          ：{locationNames[wanted!.location]}・{categoryNames[wanted!.category]}・{describeRemote(wanted!.expiresAt)}{differing.length ? '' : '（已帶入）'}</span></span>
+      {applicable.length > 0 && <button type="button" className="btn" id={`${ids}-smart-apply`}
+        aria-describedby={`${ids}-smart-text${smartNote ? ` ${ids}-smart-note` : ''}`} onClick={applySuggestion}>套用</button>}
+      {smartNote && <span className="smart-suggest-note" id={`${ids}-smart-note`}>{smartNote}</span>}
+    </>}
+  </div>;
+
   const latest = [...queue.entries].reverse().find((entry) => entry.status === 'added');
   const pills = queue.entries.slice(-shownPills);
   const hidden = queue.entries.length - pills.length;
   const amountChanged = form.quantity !== '1' || form.unit !== '份';
   const summary = [(editing || amountChanged) && amountValid && `${amount} ${form.unit}`, locationNames[form.location], categoryNames[form.category]]
     .filter(Boolean).join(' · ');
-  const hint = suggestion && [
+  const hint = remote ? null : suggestion && [
     form.sources.location === 'suggested' && locationNames[form.location],
     form.sources.category === 'suggested' && categoryNames[form.category],
     form.sources.expiresAt === 'suggested' && `${suggestion.days} 天後到期`,
@@ -320,8 +396,15 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
           <div className="name-row">
             <input id={`${ids}-name`} ref={nameField} className="field" value={form.name} maxLength={60} placeholder="例如：鮮奶"
               enterKeyHint="done" autoComplete="off" required aria-invalid={nameError || undefined}
-              aria-describedby={nameError ? `${ids}-name-error` : hint?.length ? `${ids}-hint` : undefined}
-              onChange={(event) => changeName(event.target.value)} />
+              aria-describedby={nameError ? `${ids}-name-error` : remote ? `${ids}-smart` : hint?.length ? `${ids}-hint` : undefined}
+              onCompositionStart={() => setComposing(true)}
+              onCompositionEnd={(event) => { setComposing(false); changeName(event.currentTarget.value); }}
+              onChange={(event) => {
+                const name = event.target.value;
+                // Mid-composition only the field keeps up; the suggestions follow the finished text.
+                if (composing) setForm((current) => ({ ...current, name }));
+                else changeName(name);
+              }} />
             {/* The amount sits beside the name; its unit is only shown here and is chosen under "more fields". */}
             <div className={`mini-quantity${amountChanged ? ' changed' : ''}`}>
               <button type="button" className="step" aria-label="減少數量" disabled={!amountValid || amount - 1 <= 0}
@@ -339,12 +422,14 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
           </div>
           {nameError && <p className="field-error" id={`${ids}-name-error`}>請輸入食材名稱</p>}
           {!amountValid && <p className="field-error" id={`${ids}-quantity-error`}>數量要大於 0</p>}
+          {smart}
           {hint && hint.length > 0 && <p className="suggest-hint" id={`${ids}-hint`}>{icons.bulb}
             <span>已依「{suggestion!.word}」帶入建議：{hint.join(' · ')}。可以直接改。</span></p>}
+          <p className="sr-only" id="smart-live" aria-live="polite">{live}</p>
         </div>
 
         <div className="field-block">
-          <div className="field-head"><label id={`${ids}-expiry`} htmlFor={`${ids}-date`}>到期日</label>{form.sources.expiresAt === 'suggested' && <Tag />}</div>
+          <div className="field-head"><label id={`${ids}-expiry`} htmlFor={`${ids}-date`}>到期日</label>{suggested(form.sources.expiresAt) && <Tag />}</div>
           <div className="quick-picks" role="group" aria-labelledby={`${ids}-expiry`}>
             {quickPicks.map(([pick, label]) => <button type="button" key={pick} className="quick" aria-pressed={form.pick === pick}
               onClick={() => choosePick(pick)}>{label}</button>)}
@@ -369,14 +454,14 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
               </select>
             </div>
             <div className="field-block">
-              <div className="field-head"><label htmlFor={`${ids}-category`}>分類</label>{!editing && form.sources.category === 'suggested' && <Tag />}</div>
+              <div className="field-head"><label htmlFor={`${ids}-category`}>分類</label>{!editing && suggested(form.sources.category) && <Tag />}</div>
               <select id={`${ids}-category`} className="field" value={form.category} onChange={(event) => edit({ category: event.target.value }, 'category')}>
                 {Object.entries(categoryNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
             </div>
           </div>
           <fieldset className="segmented">
-            <legend>保存位置{!editing && form.sources.location === 'suggested' && <Tag />}</legend>
+            <legend>保存位置{!editing && suggested(form.sources.location) && <Tag />}</legend>
             {(Object.keys(locationNames) as Location[]).map((value) => <label key={value} className={form.location === value ? 'selected' : undefined}>
               <input type="radio" name={`${ids}-location`} value={value} checked={form.location === value}
                 onChange={() => edit({ location: value }, 'location')} />

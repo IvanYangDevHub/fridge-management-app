@@ -104,6 +104,10 @@ function Inventory({ app, active }: { app: ShellApp; active: FoodItem[] }) {
   const visible = searched.filter(matches(filter));
 
   return <>
+    {app.transferSyncing && app.transferSyncing.householdId === lists.scope.householdId && <div className="narrow"><div className="transfer-notice is-done" role="status" id="inv-syncing">
+      <strong>{icons.refresh}剛轉入的 {app.transferSyncing.count} 件還在同步</strong>
+      <p>已成功加入庫存，稍後會自動出現在這裡，不需要再送一次。</p>
+    </div></div>}
     {active.length === 0 && !query
       ? <Empty icon={icons.inventory} title="冰箱還是空的" text="按右下角的「＋」加入第一項食材。">
         <button type="button" className="btn primary" {...lockProps(lock)} onClick={(event) => {

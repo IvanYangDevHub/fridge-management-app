@@ -2,6 +2,7 @@ import { useRef, useState, type FormEvent } from 'react';
 import { lockProps, useWriteLock } from './offline';
 import type { ShellApp } from './Shell';
 import type { ShoppingItem } from './shoppingApi';
+import { MAX_TRANSFER } from './transferDraft';
 import { Empty, Gate, icons, PageHeader } from './ui';
 
 export default function ShoppingPage({ app }: { app: ShellApp }) {
@@ -20,7 +21,9 @@ function Shopping({ app, todo }: { app: ShellApp; todo: ShoppingItem[] }) {
   const field = useRef<HTMLInputElement>(null);
   const name = text.trim();
   const duplicate = todo.some((item) => item.name === name);
-  const done = entries.filter((item) => item.completed);
+  // Items already moved into the inventory leave "已買到" at once, even while the list catches up (§3.10).
+  const hidden = new Set(app.transferHiddenIds);
+  const done = entries.filter((item) => item.completed && !hidden.has(item.id));
 
   async function add(event: FormEvent) {
     event.preventDefault();
@@ -60,6 +63,27 @@ function Shopping({ app, todo }: { app: ShellApp; todo: ShoppingItem[] }) {
     {duplicate && <p className="field-error" id="shopping-duplicate">清單裡已經有「{name}」</p>}
     {entries.length === 0 && <Empty icon={icons.shopping} title="採買清單是空的" text="在上方輸入想買的東西，或從「今天」的料理建議加入缺少的材料。" />}
     {todo.length > 0 && rows(todo)}
+    {app.lists.scope.householdId && done.length > 0 && <TransferDock app={app} done={done} />}
     {done.length > 0 && <><p className="group-label">已買到 {done.length}</p>{rows(done)}</>}
+  </div>;
+}
+
+/** §2: the way from "已買到" into the inventory; checking an item off never opens anything by itself. */
+function TransferDock({ app, done }: { app: ShellApp; done: ShoppingItem[] }) {
+  const lock = useWriteLock();
+  const ids = new Set(done.map((item) => item.id));
+  const unsure = app.unresolvedTransferIds.filter((id) => ids.has(id)).length;
+  const over = done.length > MAX_TRANSFER;
+  const [kind, icon, note] = lock.readOnly ? [' is-offline', icons.wifiOff, '目前離線，連線後才能轉入庫存。勾選的已買項目都會留著。']
+    : unsure ? [' is-limit', icons.alert, `有 ${unsure} 件上次轉入的結果還無法確認，轉入前請先到「庫存」查看是否已加入。`]
+    : over ? [' is-limit', icons.alert, `已買 ${done.length} 件，一次最多轉 ${MAX_TRANSFER} 件。先轉前 ${MAX_TRANSFER} 件，剩下 ${done.length - MAX_TRANSFER} 件下一批再轉。`]
+    : ['', icons.check, '會先帶入放哪裡、何時到期，確認後才入庫。'];
+  return <div className="transfer-dock" id="transfer-dock">
+    <button type="button" className="btn primary transfer-go" id="transfer-open" {...lockProps(lock, app.lists.shopping.pending, false, 'transfer-note')}
+      onClick={(event) => {
+        if (lock.block(event)) return;
+        app.openTransfer(done.slice(0, MAX_TRANSFER), event.currentTarget);
+      }}>{icons.moveIn}<span>{over ? `轉入前 ${MAX_TRANSFER} 件已買項目` : `將已買項目轉入庫存（${done.length} 件）`}</span></button>
+    <p className={`transfer-dock-note${kind}`} id="transfer-note">{icon}<span>{note}</span></p>
   </div>;
 }

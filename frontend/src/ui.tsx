@@ -1,7 +1,8 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useLocation } from 'react-router';
 import { PAIRING_CODE_REJECTED } from './listRequest';
 import { lockProps, OfflineRetry, useWriteLock } from './offline';
+import { useFallbackEscape, useKeyboardInset } from './sheetDialog';
 import type { ShellApp } from './Shell';
 
 const svg = (strokeWidth: number, children: ReactNode) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -25,6 +26,11 @@ export const icons = {
   partial: svg(1.75, <><circle cx="12" cy="12" r="9" /><path d="M12 3v9h9" /></>),
   wifiOff: svg(1.75, <><path d="M2 8.8a15 15 0 0 1 20 0" /><path d="M5 12.4a10.5 10.5 0 0 1 14 0" /><path d="M8.5 16a5.5 5.5 0 0 1 7 0" /><path d="M12 19.5v.01" /><path d="m3 3 18 18" /></>),
   bulb: svg(1.75, <><path d="M9 18h6M10 21h4M8 14a6 6 0 1 1 8 0c-.8.7-1 1.5-1 2H9c0-.5-.2-1.3-1-2Z" /></>),
+  history: svg(1.75, <><path d="M3.5 12a8.5 8.5 0 1 0 2.5-6" /><path d="M3.5 4.5V9H8" /><path d="M12 7.5V12l3 2" /></>),
+  preset: svg(1.75, <><path d="M3.5 12.6V4.5a1 1 0 0 1 1-1h8.1l8 8-9.1 9.1-8-8Z" /><circle cx="8.5" cy="8.5" r="1.3" /></>),
+  refresh: svg(1.75, <><path d="M19.5 10A8 8 0 0 0 5 6.5M4.5 3.5v3.5H8" /><path d="M4.5 14A8 8 0 0 0 19 17.5M19.5 20.5V17H16" /></>),
+  undo: svg(1.75, <><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></>),
+  moveIn: svg(1.75, <><rect x="5.5" y="2.5" width="13" height="19" rx="2.5" /><path d="M5.5 10h13" /><path d="M12 13v5M9.5 15.5 12 18l2.5-2.5" /></>),
 };
 
 /**
@@ -32,6 +38,56 @@ export const icons = {
  * it dims and blocks the page, and a click on it closes the panel as a click on the native backdrop would.
  */
 export const SheetBackdrop = ({ onClose }: { onClose: () => void }) => <div className="sheet-backdrop" aria-hidden="true" onClick={onClose} />;
+
+/**
+ * The bottom (phone) or side (desktop) panel: a modal `<dialog>` closed by ✕, Esc and the backdrop.
+ * A dialog the browser closes by itself (Chrome's CloseWatcher on a quick second Esc) is opened again and asked to
+ * close the usual way, so a panel that holds unsaved work can still ask first.
+ */
+export function Sheet({ title, subtitle, className, onClose, children, titleRef, closeDisabled = false }: {
+  title: string; subtitle?: string; className: string; onClose: () => void; children: ReactNode;
+  /** The heading takes focus when the panel opens (it gets `tabIndex=-1`). */
+  titleRef?: RefObject<HTMLHeadingElement | null>;
+  closeDisabled?: boolean;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const [modal, setModal] = useState(true);
+  const latestClose = useRef(onClose);
+  latestClose.current = onClose;
+  useLayoutEffect(() => {
+    const element = dialog.current!;
+    const previousOverflow = document.body.style.overflow;
+    const reopen = () => { element.showModal(); latestClose.current(); };
+    document.body.style.overflow = 'hidden';
+    if (typeof element.showModal === 'function') {
+      element.showModal();
+      element.addEventListener('close', reopen);
+    } else { element.setAttribute('open', ''); setModal(false); }
+    titleRef?.current!.focus();
+    return () => {
+      // The panel closing itself is not the browser closing it.
+      element.removeEventListener('close', reopen);
+      if (typeof element.close === 'function' && element.open) element.close();
+      document.body.style.overflow = previousOverflow;
+    };
+  }, []);
+  useFallbackEscape(!modal, onClose);
+  useKeyboardInset(dialog);
+  return <>{!modal && <SheetBackdrop onClose={onClose} />}<dialog ref={dialog} className={`sheet ${className}`} aria-labelledby={titleId}
+    aria-describedby={subtitle ? `${titleId}-sub` : undefined}
+    onCancel={(event) => { event.preventDefault(); onClose(); }}
+    onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <div className="sheet-frame">
+      <div className="sheet-head">
+        {subtitle === undefined ? <h2 id={titleId}>{title}</h2>
+          : <div><h2 id={titleId} ref={titleRef} tabIndex={-1}>{title}</h2><p id={`${titleId}-sub`}>{subtitle}</p></div>}
+        <button type="button" className="icon-btn" aria-label="關閉" disabled={closeDisabled} onClick={onClose}>{icons.x}</button>
+      </div>
+      {children}
+    </div>
+  </dialog></>;
+}
 
 export function Banner({ className, title, text, detail, children }: {
   className: string; title: string; text: string; detail?: string; children: ReactNode;
