@@ -212,6 +212,40 @@ test('a save stuck past the deadline queues the change; it shows when the save e
   await act(async () => { expect(await stranded.settled).toBe(false); });
 });
 
+test('a queued change shown at the end of a save reads the list again; a household no longer open does not', async () => {
+  vi.useFakeTimers();
+  const { reads, saves, read, result, hook } = setup();
+  reads[0].resolve([]);
+  await flush();
+  act(() => { void result.current.update([{ id: 'a', v: 1 }]); });
+  let applied!: Promise<unknown>;
+  act(() => { applied = result.current.apply((rows) => [...rows, { id: 'b', v: 1 }], result.current.token(), Date.now() + 8000); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(8000); });
+  const queued = await applied as { settled: Promise<unknown> };
+  // The save succeeds (no reread of its own); the queued change goes on top, then the list is read again.
+  saves[0].resolve([{ id: 'a', v: 2 }]);
+  await act(async () => { expect(await queued.settled).toBe('applied'); });
+  await flush();
+  expect(result.current.entries).toEqual([{ id: 'a', v: 2 }, { id: 'b', v: 1 }]);
+  expect(read).toHaveBeenCalledTimes(2);
+  reads[1].resolve([{ id: 'a', v: 2 }, { id: 'b', v: 1 }, { id: 'c', v: 1 }]);
+  await flush();
+  expect(result.current.entries).toEqual([{ id: 'a', v: 2 }, { id: 'b', v: 1 }, { id: 'c', v: 1 }]);
+
+  // Queued in a household that is closed before the save ends: nothing is read for it.
+  act(() => { void result.current.update([]); });
+  act(() => { applied = result.current.apply((rows) => rows, result.current.token(), Date.now() + 10); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+  const stranded = await applied as { settled: Promise<unknown> };
+  hook.rerender({ scope: { householdId: 'other', code: '' } });
+  await flush();
+  const calls = read.mock.calls.length;
+  saves[1].reject(new DOMException('aborted', 'AbortError'));
+  await act(async () => { expect(await stranded.settled).toBe(false); });
+  await flush();
+  expect(read).toHaveBeenCalledTimes(calls);
+});
+
 test('a save whose reread is cut off by another household is skipped; a conflict reread failing says so', async () => {
   const { reads, saves, result, hook, report } = setup();
   reads[0].resolve([]);

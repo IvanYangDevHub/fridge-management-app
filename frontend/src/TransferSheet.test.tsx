@@ -719,7 +719,9 @@ test('a batch written while a save is stuck: the panel can close at once, nothin
   fetcher.mockImplementation(async (path: string, options: RequestInit = {}) => {
     if (path.includes('/inventory/item') && options.method === 'PUT') {
       await new Promise<void>((resolve) => { release = resolve; });
-      return json({ ...tea, status: 'consumed', version: 2 });
+      const consumed = { ...tea, status: 'consumed', version: 2 } as FoodItem;
+      server.inventory = server.inventory.map((item) => item.id === tea.id ? consumed : item);
+      return json(consumed);
     }
     return realFetch(path, options);
   });

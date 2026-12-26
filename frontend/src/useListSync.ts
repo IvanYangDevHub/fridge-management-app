@@ -230,7 +230,12 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
       // Changes that gave up waiting for this save go on top of whatever the list holds now.
       for (const { change, settle } of state.deferred.splice(0)) {
         if (state !== requests.current || signal.aborted) settle(false);
-        else { applyNow(state, change); settle('applied'); }
+        else {
+          applyNow(state, change);
+          // Like an immediate apply, read the server's list again so the merged list and its cache are reconciled.
+          state.refreshDue = true;
+          settle('applied');
+        }
       }
       state.saving = false;
       finish();
