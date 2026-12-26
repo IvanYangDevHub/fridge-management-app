@@ -180,7 +180,11 @@ internal static class InventorySuggestions
 }
 
 /// <summary>A built-in shelf-life hint for foods whose name contains <paramref name="Keyword"/>.</summary>
-internal sealed record InventoryPreset(string Keyword, string Location, string Category, int Days);
+/// <param name="EndsWord">
+/// The keyword only matches where no other Chinese character follows it, so the bare 蛋 (egg) matches 洗選蛋 or
+/// 蛋 10入 but not 蛋黃酥 or 蛋包飯, whose food word comes after it.
+/// </param>
+internal sealed record InventoryPreset(string Keyword, string Location, string Category, int Days, bool EndsWord = false);
 
 /// <summary>
 /// Everyday Taiwanese groceries with typical home storage. Categories are the household app's own
@@ -188,13 +192,13 @@ internal sealed record InventoryPreset(string Keyword, string Location, string C
 /// </summary>
 internal static class InventoryPresets
 {
-    private const string Fridge = "fridge", Freezer = "freezer", Pantry = "pantry", Frozen = "冷凍";
+    private const string Fridge = "fridge", Freezer = "freezer", Pantry = "pantry", Frozen = "冷凍", Egg = "蛋";
     private const int FrozenDays = 90;
 
     public static readonly IReadOnlyList<InventoryPreset> All =
     [
         // Frozen foods.
-        .. Rules(Freezer, "staple", 90, "冷凍水餃", "水餃", "餃子", "鍋貼", "湯圓", "烏龍麵"),
+        .. Rules(Freezer, "staple", 90, "冷凍水餃", "水餃", "餃子", "鍋貼", "湯圓", "烏龍麵", "蔥油餅", "蔥抓餅", "蛋餅皮"),
         .. Rules(Freezer, "protein", 90, "火鍋料", "魚丸", "貢丸", "花枝丸", "蛋餃", "燕餃", "魚餃", "蝦餃", "甜不辣"),
         .. Rules(Freezer, "dairy", 180, "冰淇淋", "冰棒", "雪糕", "ice cream"),
         .. Rules(Freezer, "other", FrozenDays, Frozen),
@@ -203,41 +207,65 @@ internal static class InventoryPresets
         .. Rules(Fridge, "dairy", 14, "優格", "優酪乳", "yogurt"),
         .. Rules(Fridge, "dairy", 30, "起司", "起士", "乳酪", "奶油", "cheese", "butter"),
         // Eggs, tofu and soy milk.
-        .. Rules(Fridge, "protein", 21, "雞蛋", "鴨蛋", "茶葉蛋", "蛋", "egg"),
+        .. Rules(Fridge, "protein", 21, "雞蛋", "鴨蛋", "鵝蛋", "皮蛋", "鹹蛋", "egg"),
+        new(Egg, Fridge, "protein", 21, EndsWord: true),
+        // Cooked eggs keep only a few days, far shorter than raw ones.
+        .. Rules(Fridge, "protein", 5, "茶葉蛋", "滷蛋", "鐵蛋", "水煮蛋", "溫泉蛋", "溏心蛋", "糖心蛋", "半熟蛋", "荷包蛋",
+            "煎蛋", "蒸蛋", "厚蛋燒", "玉子燒", "boiled egg", "tea egg"),
+        .. Rules(Fridge, "protein", 2, "茶碗蒸"),
         .. Rules(Fridge, "protein", 3, "豆腐", "tofu"),
         .. Rules(Fridge, "protein", 5, "豆漿", "豆干", "豆皮"),
         // Leafy greens.
         .. Rules(Fridge, "vegetable", 3, "青江菜", "菠菜", "空心菜", "地瓜葉", "油菜", "小白菜", "大陸妹", "A菜",
-            "萵苣", "生菜", "莧菜", "茼蒿", "芥藍", "青菜", "韭菜", "豆芽", "九層塔"),
+            "萵苣", "生菜", "莧菜", "茼蒿", "芥藍", "青菜", "韭菜", "豆芽", "九層塔", "蒜苗", "青蒜"),
         .. Rules(Fridge, "vegetable", 7, "高麗菜", "大白菜", "花椰菜", "青花菜", "蔥", "青椒", "甜椒", "番茄", "蕃茄"),
         // Roots, gourds and other vegetables.
         .. Rules(Fridge, "vegetable", 5, "小黃瓜", "黃瓜", "絲瓜", "茄子", "玉米", "菇", "四季豆", "秋葵", "eggplant"),
         .. Rules(Fridge, "vegetable", 14, "紅蘿蔔", "胡蘿蔔", "白蘿蔔", "蘿蔔", "苦瓜", "冬瓜", "山藥", "牛蒡", "薑"),
         .. Rules(Pantry, "vegetable", 21, "地瓜", "芋頭"),
-        .. Rules(Pantry, "vegetable", 30, "馬鈴薯", "洋蔥", "南瓜", "蒜"),
+        .. Rules(Pantry, "vegetable", 30, "馬鈴薯", "洋蔥", "南瓜", "蒜", "紅蔥頭"),
         // Fruit.
         .. Rules(Fridge, "fruit", 3, "草莓", "櫻桃", "藍莓"),
         .. Rules(Fridge, "fruit", 5, "葡萄", "西瓜", "鳳梨", "木瓜", "芒果", "荔枝", "龍眼", "桃子", "水蜜桃"),
         .. Rules(Fridge, "fruit", 7, "芭樂", "蓮霧", "水梨", "梨", "水果"),
         .. Rules(Fridge, "fruit", 14, "蘋果", "橘子", "柳丁", "柳橙", "橙", "奇異果", "檸檬", "apple"),
-        .. Rules(Pantry, "fruit", 5, "香蕉", "banana"),
+        .. Rules(Pantry, "fruit", 5, "香蕉", "酪梨", "banana"),
         // Fresh meat.
         .. Rules(Fridge, "protein", 2, "豬肉", "牛肉", "雞肉", "羊肉", "鴨肉", "雞腿", "雞胸", "雞翅", "絞肉", "排骨",
             "五花", "里肌", "梅花", "牛排", "chicken", "pork", "beef"),
+        .. Rules(Fridge, "protein", 2, "油雞"),
         .. Rules(Fridge, "protein", 7, "培根", "火腿", "香腸", "熱狗", "bacon"),
         // Seafood.
         .. Rules(Fridge, "protein", 1, "蛤蜊", "蚵仔", "牡蠣", "蝦", "花枝", "透抽", "魷魚", "小卷", "螃蟹", "蟹"),
         .. Rules(Fridge, "protein", 2, "鮭魚", "鯛魚", "鱸魚", "虱目魚", "鯖魚", "魚", "fish", "salmon"),
+        .. Rules(Fridge, "protein", 90, "蝦米", "蝦皮", "魚乾"),
         // Bread.
         .. Rules(Pantry, "staple", 3, "麵包", "饅頭", "包子", "bread"),
         .. Rules(Pantry, "staple", 4, "吐司", "toast"),
+        .. Rules(Pantry, "staple", 2, "油條"),
+        // Cakes, pastries and snacks.
+        .. Rules(Fridge, "other", 3, "蛋糕", "蛋塔"),
+        .. Rules(Fridge, "dairy", 5, "布丁"),
+        .. Rules(Pantry, "other", 7, "蛋黃酥", "鳳梨酥", "太陽餅"),
+        .. Rules(Pantry, "other", 60, "蛋捲", "蛋卷", "魚鬆"),
+        .. Rules(Pantry, "other", 180, "餅乾", "蝦餅"),
+        .. Rules(Pantry, "other", 365, "罐頭"),
+        // Fresh rice and noodle foods.
+        .. Rules(Fridge, "staple", 2, "涼麵"),
+        .. Rules(Fridge, "staple", 3, "油飯", "米糕", "米苔目"),
+        .. Rules(Fridge, "staple", 5, "油麵"),
+        .. Rules(Fridge, "other", 3, "米漿"),
+        .. Rules(Fridge, "other", 5, "米血"),
         // Rice, noodles and dry goods.
-        .. Rules(Pantry, "staple", 180, "白米", "糙米", "米", "麵條", "麵線", "泡麵", "麵粉", "麵", "燕麥", "rice"),
+        .. Rules(Pantry, "staple", 180, "白米", "糙米", "米", "麵條", "麵線", "泡麵", "麵粉", "麵", "燕麥", "麵包粉", "蛋糕粉", "鬆餅粉", "rice"),
         .. Rules(Pantry, "staple", 365, "義大利麵", "冬粉", "米粉", "乾香菇", "紅豆", "綠豆", "pasta"),
         // Sauces, oils and seasoning.
         .. Rules(Pantry, "seasoning", 365, "醬油", "沙拉油", "橄欖油", "麻油", "香油", "苦茶油", "油", "醋", "胡椒",
-            "沙茶醬", "豆瓣醬", "米酒", "醬"),
+            "沙茶醬", "豆瓣醬", "米酒", "醬", "魚露", "薑黃"),
+        .. Rules(Pantry, "seasoning", 180, "油蔥酥"),
         .. Rules(Pantry, "seasoning", 730, "鹽", "糖", "salt", "sugar"),
+        .. Rules(Fridge, "seasoning", 7, "蒜泥"),
+        .. Rules(Fridge, "seasoning", 30, "醬汁"),
         .. Rules(Fridge, "seasoning", 180, "味噌", "番茄醬", "美乃滋", "ketchup"),
         // Drinks, tea and coffee.
         .. Rules(Fridge, "other", 7, "果汁", "汁", "奶茶", "juice"),
@@ -254,7 +282,7 @@ internal static class InventoryPresets
     public static InventoryPreset? Match(string name)
     {
         var match = All
-            .Select(rule => (Rule: rule, At: LastMatch(name, rule.Keyword)))
+            .Select(rule => (Rule: rule, At: LastMatch(name, rule.Keyword, rule.EndsWord)))
             .Where(candidate => candidate.At >= 0)
             .OrderByDescending(candidate => candidate.At + candidate.Rule.Keyword.Length)
             .ThenByDescending(candidate => candidate.Rule.Keyword.Length)
@@ -269,9 +297,10 @@ internal static class InventoryPresets
     /// The start of the last case-insensitive occurrence of <paramref name="keyword"/> in <paramref name="name"/>, or -1.
     /// Where the keyword begins or ends with an ASCII letter, the name must not continue it with another ASCII letter
     /// (veggies holds no egg, licorice no rice), except for a plural s or es after it (eggs, cheeses). Chinese keywords
-    /// match anywhere, since Chinese writes words without spaces.
+    /// match anywhere, since Chinese writes words without spaces, unless <paramref name="endsWord"/> requires that no
+    /// other Chinese character follows them.
     /// </summary>
-    internal static int LastMatch(string name, string keyword)
+    internal static int LastMatch(string name, string keyword, bool endsWord = false)
     {
         var checkStart = char.IsAsciiLetter(keyword[0]);
         var checkEnd = char.IsAsciiLetter(keyword[^1]);
@@ -279,7 +308,8 @@ internal static class InventoryPresets
         {
             var at = name.LastIndexOf(keyword, end - 1, end, StringComparison.OrdinalIgnoreCase);
             if (at < 0) return -1;
-            if ((!checkStart || !LetterAt(name, at - 1)) && (!checkEnd || WordEndsAt(name, at + keyword.Length)))
+            if ((!checkStart || !LetterAt(name, at - 1)) && (!checkEnd || WordEndsAt(name, at + keyword.Length)) &&
+                (!endsWord || !ChineseAt(name, at + keyword.Length)))
                 return at;
             end = at + keyword.Length;
         }
@@ -294,6 +324,9 @@ internal static class InventoryPresets
             : suffix.StartsWith("s", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
         return plural > 0 && !LetterAt(name, index + plural);
     }
+
+    private static bool ChineseAt(string name, int index) =>
+        index < name.Length && char.GetUnicodeCategory(name[index]) == UnicodeCategory.OtherLetter;
 
     private static bool LetterAt(string name, int index) =>
         index >= 0 && index < name.Length && char.IsAsciiLetter(name[index]);

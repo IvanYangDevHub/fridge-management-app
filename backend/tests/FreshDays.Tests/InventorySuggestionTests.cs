@@ -69,7 +69,7 @@ public class InventorySuggestionTests
     [InlineData("切達起司片", "fridge", "dairy", 30)]
     [InlineData("無鹽奶油", "fridge", "dairy", 30)]
     [InlineData("洗選雞蛋", "fridge", "protein", 21)]
-    [InlineData("茶葉蛋", "fridge", "protein", 21)]
+    [InlineData("茶葉蛋", "fridge", "protein", 5)]
     [InlineData("嫩豆腐", "fridge", "protein", 3)]
     [InlineData("無糖豆漿", "fridge", "protein", 5)]
     // Vegetables.
@@ -153,7 +153,7 @@ public class InventorySuggestionTests
     [InlineData("Frozen fishes", "fridge", "protein", 2)]
     [InlineData("Vanilla ice cream", "freezer", "dairy", 180)]
     [InlineData("2L milk", "fridge", "dairy", 7)]
-    [InlineData("milk布丁", "fridge", "dairy", 7)]
+    [InlineData("milk瓶裝", "fridge", "dairy", 7)]
     // A later whole word still matches after an earlier embedded one.
     [InlineData("veggies & eggs", "fridge", "protein", 21)]
     [InlineData("licorice rice", "pantry", "staple", 180)]
@@ -195,6 +195,103 @@ public class InventorySuggestionTests
     [InlineData("雞蛋蛋", "蛋", 2)]
     public void LastMatchFindsTheLastWholeWordOccurrence(string name, string keyword, int at) =>
         Assert.Equal(at, InventoryPresets.LastMatch(name, keyword));
+
+    [Theory]
+    [InlineData("蛋", 0)]
+    [InlineData("洗選蛋", 2)]
+    [InlineData("蛋 10入", 0)]
+    [InlineData("蛋10入", 0)]
+    [InlineData("蛋x12", 0)]
+    [InlineData("蛋(大)", 0)]
+    [InlineData("蛋糕", -1)]
+    [InlineData("蛋黃酥", -1)]
+    [InlineData("蛋糕蛋", 2)]
+    [InlineData("蛋 蛋包飯", 0)]
+    [InlineData("土蛋蛋包飯", -1)]
+    public void WordEndKeywordsRejectAFollowingChineseCharacter(string name, int at) =>
+        Assert.Equal(at, InventoryPresets.LastMatch(name, "蛋", endsWord: true));
+
+    [Theory]
+    // Raw eggs, including preserved and salted ones.
+    [InlineData("蛋", "fridge", "protein", 21)]
+    [InlineData("洗選蛋", "fridge", "protein", 21)]
+    [InlineData("土雞蛋 10入", "fridge", "protein", 21)]
+    [InlineData("鴨蛋", "fridge", "protein", 21)]
+    [InlineData("皮蛋", "fridge", "protein", 21)]
+    [InlineData("鹹蛋", "fridge", "protein", 21)]
+    [InlineData("鹹蛋黃", "fridge", "protein", 21)]
+    [InlineData("液蛋", "fridge", "protein", 21)]
+    // Cooked eggs keep a few days only.
+    [InlineData("茶葉蛋", "fridge", "protein", 5)]
+    [InlineData("滷蛋", "fridge", "protein", 5)]
+    [InlineData("水煮蛋", "fridge", "protein", 5)]
+    [InlineData("溏心蛋", "fridge", "protein", 5)]
+    [InlineData("糖心蛋", "fridge", "protein", 5)]
+    [InlineData("淡水鐵蛋", "fridge", "protein", 5)]
+    [InlineData("厚蛋燒", "fridge", "protein", 5)]
+    [InlineData("Hard-boiled eggs", "fridge", "protein", 5)]
+    [InlineData("Tea egg", "fridge", "protein", 5)]
+    [InlineData("茶碗蒸", "fridge", "protein", 2)]
+    // Egg compounds that are not eggs.
+    [InlineData("蛋糕", "fridge", "other", 3)]
+    [InlineData("雞蛋糕", "fridge", "other", 3)]
+    [InlineData("葡式蛋塔", "fridge", "other", 3)]
+    [InlineData("雞蛋布丁", "fridge", "dairy", 5)]
+    [InlineData("蛋捲", "pantry", "other", 60)]
+    [InlineData("蛋卷", "pantry", "other", 60)]
+    [InlineData("蛋黃酥", "pantry", "other", 7)]
+    [InlineData("蛋糕粉", "pantry", "staple", 180)]
+    [InlineData("鬆餅粉", "pantry", "staple", 180)]
+    [InlineData("蛋餅皮", "freezer", "staple", 90)]
+    [InlineData("雞蛋豆腐", "fridge", "protein", 3)]
+    [InlineData("皮蛋豆腐", "fridge", "protein", 3)]
+    // Short keywords inside names of other foods.
+    [InlineData("油條", "pantry", "staple", 2)]
+    [InlineData("油飯", "fridge", "staple", 3)]
+    [InlineData("油麵", "fridge", "staple", 5)]
+    [InlineData("油雞", "fridge", "protein", 2)]
+    [InlineData("油豆腐", "fridge", "protein", 3)]
+    [InlineData("蔥油餅", "freezer", "staple", 90)]
+    [InlineData("蔥抓餅", "freezer", "staple", 90)]
+    [InlineData("油蔥酥", "pantry", "seasoning", 180)]
+    [InlineData("紅蔥頭", "pantry", "vegetable", 30)]
+    [InlineData("照燒醬汁", "fridge", "seasoning", 30)]
+    [InlineData("涼麵", "fridge", "staple", 2)]
+    [InlineData("麵包粉", "pantry", "staple", 180)]
+    [InlineData("米血", "fridge", "other", 5)]
+    [InlineData("米漿", "fridge", "other", 3)]
+    [InlineData("米糕", "fridge", "staple", 3)]
+    [InlineData("米苔目", "fridge", "staple", 3)]
+    [InlineData("蝦米", "fridge", "protein", 90)]
+    [InlineData("蝦皮", "fridge", "protein", 90)]
+    [InlineData("蝦餅", "pantry", "other", 180)]
+    [InlineData("小魚乾", "fridge", "protein", 90)]
+    [InlineData("魚露", "pantry", "seasoning", 365)]
+    [InlineData("肉鬆魚鬆", "pantry", "other", 60)]
+    [InlineData("鮪魚罐頭", "pantry", "other", 365)]
+    [InlineData("鳳梨酥", "pantry", "other", 7)]
+    [InlineData("酪梨", "pantry", "fruit", 5)]
+    [InlineData("蒜苗", "fridge", "vegetable", 3)]
+    [InlineData("青蒜", "fridge", "vegetable", 3)]
+    [InlineData("蒜泥", "fridge", "seasoning", 7)]
+    [InlineData("蒜頭", "pantry", "vegetable", 30)]
+    [InlineData("薑黃粉", "pantry", "seasoning", 365)]
+    [InlineData("老薑", "fridge", "vegetable", 14)]
+    [InlineData("茶樹菇", "fridge", "vegetable", 5)]
+    [InlineData("巧克力餅乾", "pantry", "other", 180)]
+    public void CompoundNamesMatchTheirOwnFoodNotAShortKeyword(string name, string location, string category, int days)
+    {
+        var preset = InventoryPresets.Match(name);
+
+        Assert.NotNull(preset);
+        Assert.Equal((location, category, days), (preset.Location, preset.Category, preset.Days));
+    }
+
+    [Theory]
+    [InlineData("蛋包飯")]
+    [InlineData("蛋白粉")]
+    [InlineData("蛋花湯")]
+    public void BareEggBeforeAnotherFoodMatchesNoPreset(string name) => Assert.Null(InventoryPresets.Match(name));
 
     [Fact]
     public void HistoryWhitespaceIsExactlyWhatTrimRemoves()
