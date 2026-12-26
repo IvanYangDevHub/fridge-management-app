@@ -270,7 +270,9 @@ export function TransferSheet({ request, host }: { request: TransferRequest; hos
     focusNext.current = target;
     setState((current) => ({ ...current }));
   }
-  useEffect(() => {
+  // Focus moves in the same commit as the change that calls for it, before paint: never a frame on <body> or on a
+  // control that was just disabled, and an assistive technology hears the new notice, not the page.
+  useLayoutEffect(() => {
     const target = focusNext.current;
     focusNext.current = null;
     const button = (id: string) => document.getElementById(id) as HTMLButtonElement | null;

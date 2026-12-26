@@ -546,6 +546,27 @@ test('without suggestions everything starts in the fridge with no date; asking a
   expect(within(card('冷凍水餃')).getByLabelText(/^到期日/, { selector: 'input' })).toHaveValue(addDays(today, 60));
 });
 
+test('asking again for suggestions after every item left the list sends focus to the title, not the page', async () => {
+  const { server } = serve([bought('milk', '鮮奶')]);
+  server.suggest = () => new Response(null, { status: 500 });
+  open();
+  await openTransfer();
+  expect(screen.getByText('暫時拿不到建議')).toBeInTheDocument();
+  // The family moved the only item meanwhile: the batch is refused and refreshing leaves nothing to move.
+  server.shopping = [];
+  fireEvent.click(submitButton());
+  expect(await screen.findByRole('alert')).toHaveTextContent('剛被家人改過');
+  fireEvent.click(screen.getByRole('button', { name: '重新整理採買清單' }));
+  expect(await screen.findByText('採買清單已更新，你的修改都保留了')).toBeInTheDocument();
+  expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+  server.suggest = null;
+  // The retry button is about to go and there is no "全選" to move on to: the title takes focus.
+  screen.getByRole('button', { name: '重新取得建議' }).focus();
+  fireEvent.click(screen.getByRole('button', { name: '重新取得建議' }));
+  await waitFor(() => expect(screen.queryByText('暫時拿不到建議')).not.toBeInTheDocument());
+  expect(screen.getByRole('heading', { name: '確認轉入庫存' })).toHaveFocus();
+});
+
 test('a row moved away from its suggestion drops the suggested date, gets it back when moved back, and keeps a date chosen by hand', async () => {
   serve([bought('milk', '鮮奶'), bought('dump', '冷凍水餃'), bought('odd', '神秘果')]);
   open();
