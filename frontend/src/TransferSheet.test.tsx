@@ -1244,6 +1244,22 @@ test('a half-typed date in an empty input blocks sending even without a change e
   expect(server.convertCalls).toHaveLength(0);
 });
 
+test('a half-typed date cleared by hand, without a change event, no longer blocks sending', async () => {
+  const { server } = serve([bought('left', '蔥')]);
+  open();
+  await openTransfer();
+  const date = within(card('蔥')).getByLabelText(/^到期日/, { selector: 'input' }) as HTMLInputElement;
+  let partial = true;
+  Object.defineProperty(date, 'validity', { configurable: true, get: () => ({ badInput: partial }) });
+  fireEvent.click(submitButton());
+  expect(date).toHaveAttribute('aria-invalid', 'true');
+  expect(server.convertCalls).toHaveLength(0);
+  // The user deletes the partial entry: the value was '' and stays '', so React reports nothing.
+  partial = false;
+  fireEvent.click(submitButton());
+  await waitFor(() => expect(server.convertCalls).toHaveLength(1));
+});
+
 test('"不設效期" clears a half-typed date the browser still holds, so sending goes ahead', async () => {
   const { server } = serve([bought('left', '蔥')]);
   open();

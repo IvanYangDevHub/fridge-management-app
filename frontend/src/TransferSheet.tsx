@@ -357,9 +357,12 @@ export function TransferSheet({ request, host }: { request: TransferRequest; hos
   /** Only reachable while sending is possible: the button is disabled otherwise, and the ref stops a second press at once. */
   async function submit(event: SyntheticEvent) {
     if (submitting.current || lock.block(event)) return;
-    // A half-typed date keeps the input's value '' and may never fire onChange: ask the browser itself (§3.7).
-    const rows = stateRef.current.rows.map((row, index) => !row.checked || row.badDate
-      || !(document.getElementById(`${ids}-${index}-date`) as HTMLInputElement | null)?.validity.badInput ? row : { ...row, badDate: true });
+    // A half-typed date keeps the input's value '' and may never fire onChange, nor does clearing it again:
+    // ask the browser itself, both ways (§3.7). A row whose input is not on screen keeps what it knew.
+    const rows = stateRef.current.rows.map((row, index) => {
+      const input = row.checked ? document.getElementById(`${ids}-${index}-date`) as HTMLInputElement | null : null;
+      return !input || input.validity.badInput === row.badDate ? row : { ...row, badDate: input.validity.badInput };
+    });
     if (rows.some((row) => Object.keys(rowErrors(row)).length)) {
       patch({ showErrors: true, rows: rows.map((row) => rowErrors(row).quantity ? { ...row, more: true } : row) }, 'first-error');
       return;
