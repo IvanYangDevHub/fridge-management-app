@@ -12,6 +12,9 @@ import type { CacheOwner } from './offlineData';
 import { readShopping, saveShopping } from './shoppingApi';
 import ShoppingPage from './ShoppingPage';
 import TodayPage from './TodayPage';
+import { TransferSheet, type TransferHost, type TransferRequest, type TransferSyncing, type UnresolvedTransfer } from './TransferSheet';
+import { MAX_TRANSFER, unsureIdsOf, type Attempt } from './transferDraft';
+import type { ShoppingItem } from './shoppingApi';
 import { Banner, icons, PageHeader } from './ui';
 import { UpdateContext, UpdatePrompt } from './UpdatePrompt';
 import { useListSync, type ListFeedback } from './useListSync';
@@ -101,7 +104,17 @@ export type ShellApp = {
   clearFoodConflict: () => void;
   /** A row's "⋯" menu is open; the "+" hides meanwhile so it cannot cover that row. */
   setFoodMenuOpen: (open: boolean) => void;
+  /** #59: opens the panel that moves these bought items (at most 50) into the inventory. */
+  openTransfer: (items: ShoppingItem[], trigger: HTMLElement | null) => void;
+  /** Bought items already moved into the inventory while the shopping list has not caught up yet (§3.10). */
+  transferHiddenIds: string[];
+  /** Bought items in a batch sent without a clear answer, in the household open now (§3.9.5). */
+  unresolvedTransferIds: string[];
+  /** A moved batch the inventory does not show yet (§3.10 point 6). */
+  transferSyncing: TransferSyncing | null;
 };
+
+type PanelKind = SheetRequest['mode'] | 'use' | 'transfer';
 
 const tabs = [
   { to: '/today', label: '今天', icon: icons.today },
@@ -155,6 +168,11 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
   const inventoryFilter = useRef<'all' | Location>('all');
   const [sheet, setSheet] = useState<SheetRequest | null>(null);
   const [useItem, setUseItem] = useState<{ item: FoodItem; trigger: HTMLElement | null } | null>(null);
+  const [transfer, setTransfer] = useState<TransferRequest | null>(null);
+  const [transferHidden, setTransferHidden] = useState<string[]>([]);
+  const [unresolvedTransfer, setUnresolvedTransfer] = useState<UnresolvedTransfer | null>(null);
+  const [transferSyncing, setTransferSyncing] = useState<TransferSyncing | null>(null);
+  const resyncTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const useReturnFocus = useRef<HTMLElement | null>(null);
   const [hiddenDeletes, setHiddenDeletes] = useState<string[]>([]);
   const [conflictFoodId, setConflictFoodId] = useState<string | null>(null);
@@ -167,9 +185,14 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
   const householdScope = lists.scope.householdId || lists.scope.code;
   const householdRef = useRef(householdScope);
   const sheetOpen = useRef(false);
-  sheetOpen.current = sheet !== null || useItem !== null;
+  const panel = sheet !== null || useItem !== null || transfer !== null;
+  sheetOpen.current = panel;
   const sheetEntry = useRef<string | null>(null);
   const closing = useRef(false);
+  /** Runs once the closed panel's history entry is gone (one navigation at a time). */
+  const afterClose = useRef<(() => void) | null>(null);
+  /** The panel's trigger may be gone when it closes (the last bought items moved): focus goes to the page heading. */
+  const headingFallback = useRef(false);
   const guard = useRef(() => false);
   const moreOpen = useRef(false);
   const returnFocus = useRef<HTMLElement | null>(null);
@@ -189,13 +212,17 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
   const sameAddress = { pathname, search: here.search, hash: here.hash };
   /**
    * Where <dialog> is not modal, a panel can be opened over another one; the new panel replaces it.
-   * Replacing the add panel throws its form away, so it asks first, exactly as closing it would (§5.5).
+   * Replacing the add panel or the transfer panel throws its work away, so it asks first, exactly as closing it would (§5.5).
    */
-  function keepsAddPanel(next: SheetRequest['mode'] | 'use') {
+  function keepsCurrentPanel(next: PanelKind) {
+    if (closing.current) return true;
+    if (transfer !== null) return guard.current();
     return sheet?.mode === 'add' && next !== 'add' && guard.current();
   }
   function openSheet(request: SheetRequest) {
-    if (keepsAddPanel(request.mode)) return;
+    if (keepsCurrentPanel(request.mode)) return;
+    setTransfer(null);
+    headingFallback.current = false;
     returnFocus.current = request.trigger;
     if (request.mode === 'add') queue.forgetAdded();
     setSheet(request);
@@ -211,13 +238,38 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
   }
   const openEdit = (item: FoodItem, trigger: HTMLElement | null) => openSheet({ mode: 'edit', item, trigger });
   function openUse(item: FoodItem, trigger: HTMLElement | null) {
-    if (keepsAddPanel('use')) return;
+    if (keepsCurrentPanel('use')) return;
+    setTransfer(null);
     useReturnFocus.current = trigger;
     setUseItem({ item, trigger });
     // The replaced add or edit panel must not pull focus back to its own trigger.
     returnFocus.current = null;
     setSheet(null);
     navigate(sameAddress, { replace: sheetEntry.current !== null, state: { sheet: 'use' } });
+  }
+  function openTransfer(items: ShoppingItem[], trigger: HTMLElement | null) {
+    if (keepsCurrentPanel('transfer')) return;
+    returnFocus.current = trigger;
+    headingFallback.current = true;
+    useReturnFocus.current = null;
+    setSheet(null);
+    setUseItem(null);
+    // The entry only exists with a household (§D10).
+    setTransfer({ key: crypto.randomUUID(), householdId: lists.scope.householdId!, householdName, items: items.slice(0, MAX_TRANSFER) });
+    navigate(sameAddress, { replace: sheetEntry.current !== null, state: { sheet: 'transfer' } });
+  }
+  /** The inventory page, with focus on its heading; the closed panel's trigger does not take focus back. */
+  function showInventory() {
+    returnFocus.current = null;
+    navigate('/inventory');
+    requestAnimationFrame(() => document.querySelector<HTMLElement>('main h1')?.focus());
+  }
+  function resyncSoon() {
+    for (const delay of [5000, 15_000, 30_000]) resyncTimers.current.push(setTimeout(() => {
+      const { shopping, inventory } = listsNow.current;
+      void shopping.syncLatest(shopping.token());
+      void inventory.syncLatest(inventory.token());
+    }, delay));
   }
   function focusFoodAction(id: string | null) {
     requestAnimationFrame(() => {
@@ -377,7 +429,25 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
     else clearPendingDelete(true);
     householdRef.current = householdScope;
     setUnconfirmedDeletes([]);
+    setTransferHidden([]);
+    setTransferSyncing(null);
+    // An open transfer panel tells about its own batches as it closes (§3.9.10).
+    if (unresolvedTransfer && !transfer) lists.setToast({ message: `無法確認「${unresolvedTransfer.householdName}」剛才的轉入是否完成，請回到該家庭查看庫存` });
+    setUnresolvedTransfer(null);
   }, [householdScope]);
+  // Moved items stay hidden only until the shopping list no longer has them.
+  useEffect(() => {
+    if (!transferHidden.length) return;
+    const ids = new Set(lists.shopping.entries.map((item) => item.id));
+    if (transferHidden.some((id) => !ids.has(id))) setTransferHidden((hidden) => hidden.filter((id) => ids.has(id)));
+  }, [lists.shopping.entries, transferHidden]);
+  // With the panel closed, every shopping list read settles the batches none of whose items is left (§3.9.5 point 6).
+  useEffect(() => {
+    if (!unresolvedTransfer || transfer) return;
+    const ids = new Set(lists.shopping.entries.map((item) => item.id));
+    const attempts = unresolvedTransfer.attempts.filter((attempt) => attempt.ids.some((id) => ids.has(id)));
+    if (attempts.length < unresolvedTransfer.attempts.length) setUnresolvedTransfer(attempts.length ? { ...unresolvedTransfer, attempts } : null);
+  }, [lists.shopping.fetchedAt, transfer]);
   // Once the lists are up to date again, every unanswered deletion is settled by what the server still has (§2.4).
   useEffect(() => {
     if (connection.status !== 'done' || !unconfirmedDeletes.length) return;
@@ -390,37 +460,52 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
   useEffect(() => {
     const abandon = () => clearPendingDelete(false);
     window.addEventListener('pagehide', abandon);
-    return () => { window.removeEventListener('pagehide', abandon); clearPendingDelete(false); };
+    return () => {
+      window.removeEventListener('pagehide', abandon);
+      clearPendingDelete(false);
+      resyncTimers.current.forEach(clearTimeout);
+    };
   }, []);
-  /** Leaves the open panel's history entry; the location effect below then closes the panel. */
-  function closeSheetEntry() {
+  /**
+   * Leaves the open panel's history entry; the location effect below then closes the panel and runs `then`.
+   * One step back per panel: closes asked for before that step lands (a second press, a sync finishing) are ignored.
+   */
+  function closeSheetEntry(then?: () => void) {
+    if (closing.current) return;
     closing.current = true;
+    afterClose.current = then ?? null;
     navigate(-1);
   }
 
   // The open panel owns one history entry, so the phone's back button closes the panel before leaving the page.
   useEffect(() => {
     const marked = Boolean((here.state as { sheet?: string } | null)?.sheet);
-    if ((sheet || useItem) && marked) sheetEntry.current = here.key;
+    if (panel && marked) sheetEntry.current = here.key;
     else if (marked) navigate(sameAddress, { replace: true, state: null });
-    else if ((sheet || useItem) && sheetEntry.current) {
+    else if (panel && sheetEntry.current) {
       sheetEntry.current = null;
-      // Only the add or edit panel can hold the back press; a use panel on its own always closes.
-      const ask = !closing.current && sheet !== null && guard.current();
+      // Only the add, edit or transfer panel can hold the back press; a use panel on its own always closes.
+      const ask = !closing.current && (sheet !== null || transfer !== null) && guard.current();
       closing.current = false;
       if (ask) {
         // Keep the back guard armed immediately; a second pop can arrive before the pushed entry renders.
         sheetEntry.current = 'pending';
-        navigate(sameAddress, { state: { sheet: sheet.mode } });
+        navigate(sameAddress, { state: { sheet: transfer ? 'transfer' : sheet!.mode } });
       }
-      else { setSheet(null); setUseItem(null); }
+      else {
+        setSheet(null); setUseItem(null); setTransfer(null);
+        const then = afterClose.current;
+        afterClose.current = null;
+        then?.();
+      }
     }
   }, [here.key]);
   useEffect(() => {
-    if (sheet || !returnFocus.current) return;
+    if (sheet || transfer || !returnFocus.current) return;
     if (returnFocus.current.isConnected) returnFocus.current.focus();
+    else if (headingFallback.current) document.querySelector<HTMLElement>('main h1')?.focus();
     returnFocus.current = null;
-  }, [sheet]);
+  }, [sheet, transfer]);
   useEffect(() => {
     if (useItem || !useReturnFocus.current) return;
     const target = useReturnFocus.current;
@@ -430,7 +515,16 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
 
   const app = { lists, unset, lastPage, openAdd, openEdit, inventoryFilter, openUse, deleteFood,
     hiddenDeleteIds: hiddenDeletes, unconfirmedDeleteIds: unconfirmedDeletes.map((entry) => entry.id),
-    conflictFoodId, clearFoodConflict: () => { setConflictFoodId(null); lists.setConflict(null); }, setFoodMenuOpen };
+    conflictFoodId, clearFoodConflict: () => { setConflictFoodId(null); lists.setConflict(null); }, setFoodMenuOpen,
+    openTransfer, transferHiddenIds: transferHidden, transferSyncing,
+    unresolvedTransferIds: unresolvedTransfer && unresolvedTransfer.householdId === lists.scope.householdId ? Array.from(unsureIdsOf(unresolvedTransfer.attempts)) : [] };
+  const transferHost: TransferHost = {
+    lists, guard, closing, close: closeSheetEntry, unresolved: unresolvedTransfer, showInventory, resyncSoon,
+    setAttempts: (attempts: Attempt[]) => setUnresolvedTransfer(attempts.length && transfer
+      ? { householdId: transfer.householdId, householdName: transfer.householdName, attempts } : null),
+    hideShopping: (ids) => setTransferHidden((hidden) => [...new Set([...hidden, ...ids])]),
+    setSyncing: setTransferSyncing,
+  };
   const fab = lists.ready && lists.inventory.ready && (pathname === '/today' || pathname === '/inventory');
   // §1.5: the household page and a list page without any copy to show explain being offline themselves.
   const pageList = pathname === '/shopping' ? lists.shopping : lists.inventory;
@@ -462,8 +556,9 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
         openAdd(event.currentTarget);
       }}>{icons.plus}</button>}
     {sheet && <FoodSheet key={sheet.mode === 'edit' ? `edit:${sheet.item.id}` : 'add'} request={sheet} lists={lists} queue={queue}
-      moreOpen={moreOpen} guard={guard} close={closeSheetEntry} />}
-    {useItem && <UseFoodSheet item={useItem.item} close={closeSheetEntry} submit={(quantity) => useFood(useItem.item, quantity)} />}
+      moreOpen={moreOpen} guard={guard} close={() => closeSheetEntry()} />}
+    {useItem && <UseFoodSheet item={useItem.item} close={() => closeSheetEntry()} submit={(quantity) => useFood(useItem.item, quantity)} />}
+    {transfer && <TransferSheet key={transfer.key} request={transfer} host={transferHost} />}
     <aside className="sidebar">
       <p className="brand">鮮日子</p>
       <nav className="tabbar" aria-label="主要導覽">

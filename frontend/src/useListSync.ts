@@ -26,17 +26,42 @@ export type SaveOptions = {
 /** Where this list is cached for opening offline, and who hears about every successful read. */
 export type ListOffline = { list: ListName; owner?: CacheOwner; onFetched?: () => void };
 
-type Requests = {
+/**
+ * How one read ended. `applied`: it is what the list shows now. `superseded`: a read sent later was shown first, so
+ * this older answer was dropped. `stale`: a save or an applied change came in meanwhile, so the answer was dropped.
+ * `closed`: the household (or the account owning the cache) changed.
+ */
+export type ReadResult = 'applied' | 'superseded' | 'stale' | 'failed' | 'closed';
+/** How a local change went: shown now, dropped (`false`: another household), or waiting for a stuck save to end. */
+export type Applied = 'applied' | false | { settled: Promise<'applied' | false> };
+type Deferred<T> = { change: (current: T[]) => T[]; settle: (result: 'applied' | false) => void };
+
+/**
+ * One household's requests, from the moment its list is opened until another household (or cache owner) replaces it.
+ * Outside this hook it is an opaque token: work started for one household compares tokens, never household IDs, so it
+ * can never touch the list of the household open now.
+ */
+type Requests<T> = {
   controller: AbortController;
   revision: number;
-  /** The read in flight, resolving to whether it brought the list up to date. */
-  reading: Promise<boolean> | null;
+  /** The read in flight. */
+  reading: Promise<ReadResult> | null;
   refreshDue: boolean;
   refresh: () => Promise<void>;
   sync: () => Promise<boolean>;
   saving: boolean;
   idle: Promise<void>;
+  /** Every read gets the next number when it is sent; `appliedSeq` is the newest one shown. */
+  readSeq: number;
+  appliedSeq: number;
+  list: ListName;
+  cacheOwner?: CacheOwner;
+  fetchList: () => Promise<ReadResult>;
+  /** Changes waiting for the running save to end (see `apply`). */
+  deferred: Deferred<T>[];
 };
+export type ListToken = { readonly readSeq: number; readonly appliedSeq: number };
+
 
 const readDenied = (error: unknown) =>
   error instanceof ListRequestError && (error.status === 401 || error.status === 403);
@@ -55,7 +80,9 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
   const [unreachable, setUnreachable] = useState(false);
   /** When the shown entries were last read from the server (ms), cached or not. */
   const [fetchedAt, setFetchedAt] = useState<number | null>(null);
-  const requests = useRef<Requests>(null);
+  const fetchedAtRef = useRef(fetchedAt);
+  fetchedAtRef.current = fetchedAt;
+  const requests = useRef<Requests<T>>(null);
   const latest = useRef(entries);
   latest.current = entries;
   const offlineNow = useRef(offline);
@@ -70,9 +97,10 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
     if (!householdId && !code) return;
 
     const controller = new AbortController();
-    const state: Requests = { controller, revision: 0, reading: null, saving: false, refreshDue: true, refresh, sync, idle: Promise.resolve() };
-    requests.current = state;
     const { list, owner: cacheOwner } = offlineNow.current;
+    const state: Requests<T> = { controller, revision: 0, reading: null, saving: false, refreshDue: true, refresh, sync, idle: Promise.resolve(),
+      readSeq: 0, appliedSeq: 0, list, cacheOwner, fetchList, deferred: [] };
+    requests.current = state;
     let loaded = false;
     setReady(false);
     setLoadError('');
@@ -80,14 +108,18 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
     setUnreachable(false);
     setFetchedAt(null);
 
-    /** One read from the server. Resolves to whether the list is now up to date; a closed household counts as done. */
-    async function fetchList() {
+    /** One read from the server: every GET of this list goes through here. */
+    async function fetchList(): Promise<ReadResult> {
+      const seq = ++state.readSeq;
       const revision = state.revision;
       try {
         const result = await read({ householdId, code }, controller.signal);
-        if (controller.signal.aborted) return true;
+        if (controller.signal.aborted) return 'closed';
         // A save changed the list meanwhile; the read after that save brings it up to date.
-        if (revision !== state.revision) return true;
+        if (revision !== state.revision) return 'stale';
+        // A read sent later has already been shown; this older answer must not replace it.
+        if (seq < state.appliedSeq) return 'superseded';
+        state.appliedSeq = seq;
         const now = Date.now();
         show(result);
         setReady(true);
@@ -97,10 +129,12 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
         loaded = true;
         if (cacheOwner) writeCachedList(cacheOwner, list, result, now);
         offlineNow.current.onFetched?.();
-        return true;
+        return 'applied';
       } catch (error) {
-        if (controller.signal.aborted) return true;
-        if (revision !== state.revision) return false;
+        if (controller.signal.aborted) return 'closed';
+        if (revision !== state.revision) return 'failed';
+        // A read sent later has already been shown; this older failure must not replace it.
+        if (seq < state.appliedSeq) return 'superseded';
         if (!loaded && isNetworkError(error)) {
           const cached = cacheOwner && readCachedList<T>(cacheOwner, list);
           if (cached) {
@@ -115,7 +149,7 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
           setUnreachable(false);
           setLoadError((error as Error).message);
         }
-        return false;
+        return 'failed';
       }
     }
 
@@ -128,10 +162,17 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
       void refresh();
     }
 
-    /** Reads now, after any read already in flight, and tells whether the list is up to date (§1.4). */
+    /**
+     * Reads now, after any read already in flight, and tells whether the list is up to date (§1.4). A read dropped
+     * because of a save is read again (a few times), so a reconnect never ends without fresh data.
+     */
     async function sync() {
       await state.reading;
-      return fetchList();
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const result = await fetchList();
+        if (result !== 'stale') return result !== 'failed';
+      }
+      return false;
     }
 
     void refresh();
@@ -164,6 +205,8 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
     try {
       const result = await save(scope, previous, wanted, signal);
       if (signal.aborted) return 'skipped';
+      // A read sent while saving holds the list from before this save.
+      state.revision += 1;
       show(result);
       if (!options.silent) report({ message: savedMessage, saved: true });
       return 'saved';
@@ -177,26 +220,92 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
       if (isNetworkError(error)) return 'unreachable';
       if (!householdId) return conflict ? 'conflict' : 'failed';
 
-      try {
-        const reloaded = await read(scope, signal);
-        if (signal.aborted) return 'skipped';
-        show(reloaded);
+      const reloaded = await state.fetchList();
+      if (reloaded === 'closed') return 'skipped';
+      if (reloaded !== 'failed') {
         if (conflict && !options.ownConflict) report({ message: '清單已被其他成員更新，已重新載入。請確認後再操作。', conflict });
-      } catch (reloadError) {
-        if (signal.aborted) return 'skipped';
-        if (readDenied(reloadError)) {
-          setReady(false);
-          setLoadError((reloadError as Error).message);
-        }
-        if (conflict) report({ message: '清單已被其他成員更新。暫時無法載入，請稍後再試。', conflict });
-      }
+      } else if (conflict) report({ message: '清單已被其他成員更新。暫時無法載入，請稍後再試。', conflict });
       return conflict ? 'conflict' : 'failed';
     } finally {
+      // Changes that gave up waiting for this save go on top of whatever the list holds now.
+      for (const { change, settle } of state.deferred.splice(0)) {
+        if (state !== requests.current || signal.aborted) settle(false);
+        else {
+          applyNow(state, change);
+          // Like an immediate apply, read the server's list again so the merged list and its cache are reconciled.
+          state.refreshDue = true;
+          settle('applied');
+        }
+      }
       state.saving = false;
       finish();
       if (!signal.aborted) setPending(false);
       void state.refresh();
     }
+  }
+
+  /** Shows a change that the server has already made (no request), cached for the same owner as the list. */
+  function applyNow(state: Requests<T>, change: (current: T[]) => T[]) {
+    // A read sent before this change does not have it.
+    state.revision += 1;
+    const next = change(latest.current);
+    show(next);
+    if (state.cacheOwner) writeCachedList(state.cacheOwner, state.list, next, fetchedAtRef.current ?? Date.now());
+  }
+
+  /** Resolves to true once the running save ends, or to false when `deadline` comes first. */
+  function idleBefore(state: Requests<T>, deadline: number) {
+    if (deadline === Infinity) return state.idle.then(() => true);
+    return new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => resolve(false), Math.max(0, deadline - Date.now()));
+      void state.idle.then(() => { clearTimeout(timer); resolve(true); });
+    });
+  }
+
+  /**
+   * Shows a change the server already made elsewhere (a whole batch moved by #58) without sending anything, then reads
+   * the list again in the background. A save in flight answers with the list from before, so the change waits for it;
+   * past `deadline` the change is queued instead and `settled` tells when the save's end showed it.
+   * `token` is the household the change belongs to: once another one is open, nothing is shown and it returns false.
+   */
+  async function apply(change: (current: T[]) => T[], token: ListToken, deadline = Infinity): Promise<Applied> {
+    const state = token as Requests<T>;
+    const live = () => requests.current === state && !state.controller.signal.aborted;
+    if (!live()) return false;
+    while (state.saving) {
+      const idle = await idleBefore(state, deadline);
+      if (!live()) return false;
+      if (!idle && state.saving) {
+        let settle!: (result: 'applied' | false) => void;
+        const settled = new Promise<'applied' | false>((resolve) => { settle = resolve; });
+        state.deferred.push({ change, settle });
+        return { settled };
+      }
+    }
+    applyNow(state, change);
+    state.refreshDue = true;
+    void state.refresh();
+    return 'applied';
+  }
+
+  /** The household open now, for `apply` and `syncLatest`. */
+  const token = (): ListToken => requests.current!;
+
+  /**
+   * Reads the list after any running save and tells whether the list shown now is the server's newest. A read dropped
+   * by a save is read again, up to three times. `closed` once another household is open.
+   */
+  async function syncLatest(token: ListToken): Promise<ReadResult> {
+    const state = token as Requests<T>;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (requests.current !== state || state.controller.signal.aborted) return 'closed';
+      while (state.saving) await state.idle;
+      const result = await state.fetchList();
+      // Shown (or newer shown) and not aborted: this household is still the open one.
+      if (result === 'applied' || result === 'superseded') return 'applied';
+      if (result !== 'stale') return result;
+    }
+    return 'stale';
   }
 
   async function reload() {
@@ -213,5 +322,5 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
   /** The newest entries, including a save that finished after the last render. */
   const current = () => latest.current;
 
-  return { entries, loadError, pending, ready, unreachable, fetchedAt, update, reload, sync, current };
+  return { entries, loadError, pending, ready, unreachable, fetchedAt, update, reload, sync, current, token, apply, syncLatest };
 }

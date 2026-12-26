@@ -667,3 +667,114 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; a
 }
 
 .oauth-login, .oauth-login iframe { min-width: 0; max-width: 100%; }
+
+/* #59 §2 採買頁：轉入庫存入口 */
+.transfer-dock { position: sticky; z-index: 15; bottom: calc(var(--tabbar-h) + var(--sab) + var(--s3) + var(--toast-h) + var(--float-gap) + var(--update-h));
+  display: grid; gap: var(--s2); margin-top: var(--s4); padding: var(--s3); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--shadow-float); }
+.transfer-go { width: 100%; min-height: 56px; padding: var(--s2) var(--s4); font-size: var(--fs-md); line-height: 1.4; text-align: center; }
+.transfer-go svg { flex: none; width: 22px; height: 22px; }
+.transfer-dock-note { display: flex; align-items: flex-start; gap: 6px; color: var(--text-muted); font-size: var(--fs-sm); line-height: 1.5; }
+.transfer-dock-note svg { flex: none; width: 16px; height: 16px; margin-top: 3px; }
+.transfer-dock-note.is-limit { color: var(--warn-text); font-weight: 700; }
+.transfer-dock-note.is-offline { color: var(--text); }
+.transfer-dock-note.is-offline svg { color: var(--warn-text); }
+.transfer-dock + .group-label { margin-top: var(--s5); }
+
+/* #59 §3 批次確認 Sheet */
+.transfer-sheet .sheet-head h2:focus { outline: none; }
+.transfer-sheet .sheet-head > div { min-width: 0; padding-block: var(--s2); }
+.transfer-sheet .sheet-head p { color: var(--text-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.transfer-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s1) var(--s2); }
+.transfer-bar p { flex: 1 1 10em; min-width: 0; font-size: var(--fs-sm); color: var(--text-muted); }
+.transfer-bar p strong { color: var(--text); font-variant-numeric: tabular-nums; }
+.transfer-bar .btn { flex: none; padding-inline: var(--s3); color: var(--primary); }
+.transfer-list { display: grid; gap: var(--s3); margin: 0; padding: 0; list-style: none; }
+.transfer-lock { min-width: 0; margin: 0; padding: 0; border: 0; }
+.transfer-lock:disabled :is(button, input, select, label) { cursor: progress; }
+.transfer-lock:disabled button:disabled { opacity: 1; }
+.mini-quantity .quantity { min-width: var(--touch); }   /* 原 36px；FoodSheet 一併受惠 */
+.transfer-item { display: grid; gap: var(--s3); min-width: 0; padding: var(--s3); border: 1px solid var(--border); border-radius: var(--r-md); background: #fff; }
+.transfer-item.is-unknown { border-color: #e2c98f; background: #fffaf0; }
+.transfer-item.is-conflict { border-color: var(--warn-text); }
+.transfer-item.is-invalid { border-color: var(--danger); }
+.transfer-item.is-off { border-style: dashed; border-color: var(--border-strong); background: var(--surface-2); }
+.transfer-head { display: flex; align-items: flex-start; gap: var(--s1); min-width: 0; }
+.transfer-check { display: grid; place-items: center; flex: none; width: var(--touch); height: var(--touch); margin: 2px 0 0 -10px; cursor: pointer; }
+.transfer-check input { width: 24px; min-height: 24px; height: 24px; }
+.transfer-title { display: grid; flex: 1; gap: 6px; min-width: 0; }
+.transfer-title .field { font-weight: 600; }
+.transfer-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.source-tag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 10px; border-radius: var(--r-pill); font-size: var(--fs-xs); font-weight: 700; line-height: 1.6; }
+.source-tag svg { flex: none; width: 14px; height: 14px; }
+.source-tag.is-history { background: var(--primary-soft); color: var(--primary); }
+.source-tag.is-preset { background: var(--surface-2); color: var(--text); }
+.source-tag.is-none { background: var(--warn-bg); color: var(--warn-text); }
+.transfer-off-note { color: var(--text-muted); font-size: var(--fs-sm); }
+.transfer-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s3); min-width: 0; }
+.transfer-fields .field-block { margin: 0; min-width: 0; }
+.transfer-fields .segmented { min-width: 0; }
+.transfer-more { min-height: var(--touch); }
+.transfer-pair { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--s3); min-width: 0; }
+.transfer-pair > .field-block { flex: 0 1 auto; }
+.transfer-pair > .field-block:last-child { flex: 1 1 6.5rem; }
+.transfer-qty { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); min-width: 0; }
+.transfer-qty .mini-quantity { flex: 0 1 auto; min-width: 0; max-width: 100%; padding-right: 0; }   /* 長數量在 200% 不撐寬卡片 */
+.transfer-qty .mini-quantity .quantity { flex: 0 1 auto; max-width: 100%; }
+.transfer-qty select { flex: none; width: 4.75rem; }
+.expiry-chips { display: grid; grid-template-columns: repeat(auto-fit, minmax(max(3.75rem, calc((100% - 18px) / 4)), 1fr)); gap: 6px; }
+.expiry-chips .quick { padding: 0 4px; }
+.transfer-item.is-unknown .expiry-chips .quick[aria-pressed=false] { border-color: var(--warn-text); border-width: 2px; }
+.transfer-date { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s3); }
+.transfer-date .date-text { flex: 1 1 9em; min-width: 0; }
+.transfer-hint { display: flex; align-items: flex-start; gap: 6px; color: var(--warn-text); font-size: var(--fs-sm); font-weight: 600; line-height: 1.5; }
+.transfer-hint svg, .transfer-item .field-error svg { flex: none; width: 16px; height: 16px; margin-top: 3px; }
+.transfer-item .field-error { display: flex; align-items: flex-start; gap: 6px; margin: 0; line-height: 1.5; }
+.transfer-item [aria-invalid=true] { border-color: var(--danger); box-shadow: inset 0 0 0 1px var(--danger); }
+:is(.transfer-notice, .sheet-error) .field-error { display: flex; align-items: flex-start; gap: 6px; margin: 0; line-height: 1.5; }
+:is(.transfer-notice, .sheet-error) .field-error svg { flex: none; width: 16px; height: 16px; margin-top: 3px; }
+.transfer-notice { display: grid; gap: var(--s2); padding: var(--s3); border: 1px solid #e2c98f; border-radius: var(--r-md); background: var(--warn-bg); color: var(--text); font-size: var(--fs-sm); line-height: 1.5; }
+.transfer-notice:focus { outline: none; }
+.transfer-notice:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.transfer-notice > strong { display: flex; align-items: flex-start; gap: 6px; font-size: var(--fs-md); line-height: 1.45; }
+.transfer-notice > strong svg { flex: none; width: 18px; height: 18px; margin-top: 3px; color: var(--warn-text); }
+.transfer-notice ul { margin: 0; padding-left: 1.25em; }
+.transfer-notice .btn { justify-self: start; }
+.transfer-notice.is-done { border-color: var(--border); background: var(--primary-soft); }
+.transfer-notice.is-done > strong svg { color: var(--primary); }
+.sheet-error:focus { outline: none; }
+.sheet-error .btn { min-height: var(--touch); }
+.transfer-item.is-loading .sk { border-radius: var(--r-sm); }
+.sk-tag { width: 84px; height: 22px; }
+.sk-seg, .sk-chips { height: var(--touch); }
+.transfer-foot-msg { margin-bottom: var(--s2); color: var(--text-muted); font-size: var(--fs-sm); line-height: 1.5; }
+.transfer-foot-msg:empty { display: none; }
+.transfer-foot-msg.is-error { color: var(--danger-text); font-weight: 700; }
+.transfer-actions { margin-top: 0; }
+.transfer-actions > .ghost { flex: 1 1 5.5rem; }
+.transfer-actions > .primary { flex: 3 1 12rem; min-height: 52px; font-size: var(--fs-md); line-height: 1.35; text-align: center; }
+.transfer-sheet .primary .spinner { flex: none; width: 16px; height: 16px; }
+@media (min-width: 600px) and (max-width: 959px) { .transfer-sheet { width: min(100%, 600px); margin-inline: auto; } }
+@media (min-width: 960px) { .transfer-dock { bottom: var(--s5); } .transfer-sheet { width: 480px; } }
+/* #59 §6 矮視窗：標題、清單與底部一起捲動，每張卡片與按鈕都捲得到 */
+.transfer-sheet.is-compact .sheet-frame { overflow-y: auto; }
+.transfer-sheet.is-compact :is(.sheet-form, .sheet-body) { flex: none; max-height: none; overflow: visible; }
+.transfer-item .transfer-title strong { padding-top: 10px; overflow-wrap: anywhere; }
+#inv-syncing { margin-bottom: var(--s3); }
+
+/* #59 §4.7 既有 FoodSheet 到期日晶片：200% 自動換行 */
+.quick-picks { grid-template-columns: repeat(auto-fit, minmax(max(3.25rem, calc((100% - 24px) / 5)), 1fr)); }
+
+/* #59 §4 FoodSheet 智慧建議列 */
+.smart-suggest { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s2); padding: var(--s1) var(--s1) var(--s1) var(--s3); border-radius: var(--r-md); background: var(--primary-soft); color: var(--text); font-size: var(--fs-sm); line-height: 1.5; }
+.smart-suggest-text { display: flex; flex: 1 1 11em; align-items: flex-start; gap: var(--s2); min-width: 0; padding-block: 6px; }
+.smart-suggest-text > svg { flex: none; width: 18px; height: 18px; margin-top: 2px; color: var(--primary); }
+.smart-suggest-text strong { color: var(--primary); }
+.smart-suggest .btn { flex: none; margin-left: auto; min-height: var(--touch); padding-inline: var(--s4); border: 1px solid var(--primary); background: var(--surface); color: var(--primary); }
+.smart-suggest-note { flex-basis: 100%; padding: 0 var(--s2) 6px 26px; color: var(--text-muted); font-size: var(--fs-xs); line-height: 1.5; }
+.smart-suggest.is-applied { background: transparent; border: 1px solid var(--border); }
+.smart-suggest.is-applied .btn { border-color: var(--border-strong); color: var(--text); }
+@media (prefers-reduced-motion: no-preference) {
+  .smart-suggest { animation: rise .18s ease-out; }
+  .transfer-item.is-flash { animation: transfer-flash .9s ease-out; }
+  @keyframes transfer-flash { from { box-shadow: 0 0 0 4px #35694a40; } }
+}
