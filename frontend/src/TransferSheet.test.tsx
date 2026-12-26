@@ -1178,6 +1178,21 @@ test('a date the browser cannot read is marked when sending', async () => {
   expect(date).not.toHaveAttribute('aria-invalid');
 });
 
+test('a half-typed date in an empty input blocks sending even without a change event', async () => {
+  const { server } = serve([bought('left', '蔥')]);
+  open();
+  await openTransfer();
+  const date = within(card('蔥')).getByLabelText(/^到期日/, { selector: 'input' }) as HTMLInputElement;
+  expect(date.value).toBe('');
+  // The browser holds a partial date, so the value stays '' and React never reports a change.
+  Object.defineProperty(date, 'validity', { configurable: true, value: { badInput: true } });
+  fireEvent.click(submitButton());
+  expect(date).toHaveFocus();
+  expect(date).toHaveAttribute('aria-invalid', 'true');
+  expect(date).toHaveAccessibleDescription(/日期無效，請重新選擇或按「不設效期」/);
+  expect(server.convertCalls).toHaveLength(0);
+});
+
 test('"留下" while the list is being read again goes to the title; "查看庫存" without changes leaves at once', async () => {
   const { server } = serve([bought('milk', '鮮奶'), bought('eggs', '土雞蛋')]);
   server.convert = () => new Response(null, { status: 409 });

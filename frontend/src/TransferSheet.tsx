@@ -351,11 +351,14 @@ export function TransferSheet({ request, host }: { request: TransferRequest; hos
   /** Only reachable while sending is possible: the button is disabled otherwise, and the ref stops a second press at once. */
   async function submit(event: SyntheticEvent) {
     if (submitting.current || lock.block(event)) return;
-    const st = stateRef.current;
-    if (st.rows.some((row) => Object.keys(rowErrors(row)).length)) {
-      patch({ showErrors: true, rows: st.rows.map((row) => rowErrors(row).quantity ? { ...row, more: true } : row) }, 'first-error');
+    // A half-typed date keeps the input's value '' and may never fire onChange: ask the browser itself (§3.7).
+    const rows = stateRef.current.rows.map((row, index) => !row.checked || row.badDate
+      || !(document.getElementById(`${ids}-${index}-date`) as HTMLInputElement | null)?.validity.badInput ? row : { ...row, badDate: true });
+    if (rows.some((row) => Object.keys(rowErrors(row)).length)) {
+      patch({ showErrors: true, rows: rows.map((row) => rowErrors(row).quantity ? { ...row, more: true } : row) }, 'first-error');
       return;
     }
+    const st = stateRef.current;
     const items = toConvertItems(st.rows);
     submitting.current = true;
     stopSuggestions();
