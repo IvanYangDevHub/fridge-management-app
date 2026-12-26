@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
-import { ListConflict, type ListScope } from './listRequest';
+import { ListConflict, ListRequestError, type ListScope } from './listRequest';
 import { readCachedList, writeOfflineHint } from './offlineData';
 import { useListSync } from './useListSync';
 
@@ -46,6 +46,24 @@ test('an older read answering after a newer one is superseded and never replaces
   // A superseded read still means the list shown is the newest one.
   await act(async () => { expect(await older).toBe('applied'); });
   expect(result.current.entries).toEqual([{ id: 'a', v: 3 }]);
+});
+
+test.each([401, 403])('an older read failing with %i after a newer one was shown leaves the newer list', async (status) => {
+  const { reads, result } = setup();
+  reads[0].resolve([{ id: 'a', v: 1 }]);
+  await flush();
+  let older!: Promise<string>, newer!: Promise<string>;
+  act(() => { older = result.current.syncLatest(result.current.token()); });
+  await flush();
+  act(() => { newer = result.current.syncLatest(result.current.token()); });
+  await flush();
+  reads[2].resolve([{ id: 'a', v: 3 }]);
+  await act(async () => { expect(await newer).toBe('applied'); });
+  reads[1].reject(new ListRequestError(status, 'denied'));
+  await act(async () => { expect(await older).toBe('applied'); });
+  expect(result.current.entries).toEqual([{ id: 'a', v: 3 }]);
+  expect(result.current.ready).toBe(true);
+  expect(result.current.loadError).toBe('');
 });
 
 test('a read crossed by a save is stale and read again; three in a row give up', async () => {

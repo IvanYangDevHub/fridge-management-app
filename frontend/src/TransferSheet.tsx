@@ -148,8 +148,9 @@ export function TransferSheet({ request, host }: { request: TransferRequest; hos
       .then((suggestions) => {
         clearTimeout(timer);
         if (!current()) return;
+        // A retry answering while the panel is frozen (sending, reading again, committed) never edits it or unlocks it.
         if (suggestions) {
-          update((st) => ({ rows: buildDraft(st.rows, suggestions, baseDate), phase: 'ready', suggestFailed: false }), again ? 'all' : undefined);
+          update((st) => isFrozen(st.phase) ? {} : { rows: buildDraft(st.rows, suggestions, baseDate), phase: 'ready', suggestFailed: false }, again ? 'all' : undefined);
         } else if (!again) update((st) => ({ rows: buildDraft(st.rows, null, baseDate), phase: 'ready', suggestFailed: true }));
       });
   }
@@ -315,6 +316,9 @@ export function TransferSheet({ request, host }: { request: TransferRequest; hos
     }
     const items = toConvertItems(st.rows);
     submitting.current = true;
+    // A suggestion retry still on its way must not change the draft being sent.
+    suggestAbort.current?.abort();
+    suggestAbort.current = null;
     const s = session.current;
     const tokens = { shopping: lists.shopping.token(), inventory: lists.inventory.token() };
     const controller = new AbortController();

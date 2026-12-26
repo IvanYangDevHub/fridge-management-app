@@ -133,6 +133,8 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
       } catch (error) {
         if (controller.signal.aborted) return 'closed';
         if (revision !== state.revision) return 'failed';
+        // A read sent later has already been shown; this older failure must not replace it.
+        if (seq < state.appliedSeq) return 'superseded';
         if (!loaded && isNetworkError(error)) {
           const cached = cacheOwner && readCachedList<T>(cacheOwner, list);
           if (cached) {

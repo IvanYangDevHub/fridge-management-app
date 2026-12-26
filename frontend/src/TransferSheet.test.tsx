@@ -1114,3 +1114,76 @@ test('once written but still waiting on the lists, back closes without asking; a
   await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
   expect(screen.queryByRole('checkbox', { name: '鮮奶' })).not.toBeInTheDocument();
 });
+
+test('the same item sent twice without an answer still counts once as unsure', async () => {
+  const { server } = serve([bought('milk', '鮮奶'), bought('eggs', '土雞蛋')]);
+  server.convert = () => new Response(null, { status: 503 });
+  open();
+  await openTransfer();
+  fireEvent.click(screen.getByRole('checkbox', { name: '轉入 土雞蛋' }));
+  fireEvent.click(submitButton());
+  await screen.findByText('無法確認是否已入庫');
+  fireEvent.click(screen.getByRole('button', { name: '重新確認' }));
+  await screen.findByText('項目目前仍在採買清單');
+  // The same milk again, and again no answer: two attempts, one item.
+  fireEvent.click(submitButton());
+  await screen.findByText('無法確認是否已入庫');
+  expect(server.convertCalls.map((items) => items.map((item) => item.shoppingItemId))).toEqual([['milk'], ['milk']]);
+  fireEvent.click(screen.getByRole('button', { name: '取消' }));
+  fireEvent.click(screen.getByRole('button', { name: '放棄並關閉' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(screen.getByText('有 1 件上次轉入的結果還無法確認，轉入前請先到「庫存」查看是否已加入。')).toBeInTheDocument();
+});
+
+test('asking for suggestions again never unlocks the panel once sending or reading again has started', async () => {
+  const { server } = serve([bought('milk', '鮮奶'), bought('dump', '冷凍水餃')]);
+  server.suggest = () => new Response(null, { status: 500 });
+  open();
+  await openTransfer();
+  expect(screen.getByText('暫時拿不到建議')).toBeInTheDocument();
+  const unchanged = () => {
+    expect(within(card('冷凍水餃')).getByRole('radio', { name: '冷藏' })).toBeChecked();
+    expect(within(card('冷凍水餃')).queryByText('系統建議')).not.toBeInTheDocument();
+  };
+
+  // A retry is on its way when "確認入庫" is pressed: it is cancelled and its late answer is ignored.
+  let answer!: () => void;
+  let retrySignal: AbortSignal | null | undefined;
+  server.suggest = (body, signal) => { retrySignal = signal; return new Promise((resolve) => { answer = () => resolve(json(body.names!.map(suggestionFor))); }); };
+  fireEvent.click(screen.getByRole('button', { name: '重新取得建議' }));
+  await waitFor(() => expect(server.suggestCalls).toHaveLength(2));
+  let fail!: () => void;
+  server.convert = () => new Promise((_resolve, reject) => { fail = () => reject(new TypeError('offline')); });
+  fireEvent.click(submitButton());
+  await waitFor(() => expect(server.convertCalls).toHaveLength(1));
+  expect(retrySignal!.aborted).toBe(true);
+  await act(async () => { answer(); });
+  await settle();
+  expect(screen.getByText('正在加入庫存，請稍候…')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '重新取得建議' })).toBeDisabled();
+  unchanged();
+  expect(server.convertCalls[0].find((item) => item.shoppingItemId === 'dump')).toMatchObject({ location: 'fridge', expiresAt: null });
+
+  await act(async () => { fail(); });
+  expect(await screen.findByText(/連線中斷了。/)).toBeInTheDocument();
+  await act(async () => { window.dispatchEvent(new Event('online')); });
+  unchanged();
+
+  // A retry answering while the lists are read again leaves the panel reading.
+  server.suggest = (body) => new Promise((resolve) => { answer = () => resolve(json(body.names!.map(suggestionFor))); });
+  fireEvent.click(screen.getByRole('button', { name: '重新取得建議' }));
+  await waitFor(() => expect(server.suggestCalls).toHaveLength(3));
+  let read!: () => void;
+  server.shoppingGet = () => new Promise((resolve) => { read = () => resolve(json(server.shopping)); });
+  await waitFor(() => expect(screen.getByRole('button', { name: '重新確認' })).not.toHaveAttribute('aria-disabled'));
+  fireEvent.click(screen.getByRole('button', { name: '重新確認' }));
+  await waitFor(() => expect(read).toBeTypeOf('function'));
+  await act(async () => { answer(); });
+  await settle();
+  expect(screen.getByText('正在重新讀取採買清單與庫存…')).toBeInTheDocument();
+  unchanged();
+  server.shoppingGet = null;
+  await act(async () => { read(); });
+  expect(await screen.findByText('項目目前仍在採買清單')).toBeInTheDocument();
+  unchanged();
+});

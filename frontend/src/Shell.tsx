@@ -517,7 +517,7 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
     hiddenDeleteIds: hiddenDeletes, unconfirmedDeleteIds: unconfirmedDeletes.map((entry) => entry.id),
     conflictFoodId, clearFoodConflict: () => { setConflictFoodId(null); lists.setConflict(null); }, setFoodMenuOpen,
     openTransfer, transferHiddenIds: transferHidden, transferSyncing,
-    unresolvedTransferIds: unresolvedTransfer && unresolvedTransfer.householdId === lists.scope.householdId ? unresolvedTransfer.attempts.flatMap((attempt) => attempt.ids) : [] };
+    unresolvedTransferIds: unresolvedTransfer && unresolvedTransfer.householdId === lists.scope.householdId ? Array.from(new Set(unresolvedTransfer.attempts.flatMap((attempt) => attempt.ids))) : [] };
   const transferHost: TransferHost = {
     lists, guard, closing, close: closeSheetEntry, unresolved: unresolvedTransfer, showInventory, resyncSoon,
     setAttempts: (attempts: Attempt[]) => setUnresolvedTransfer(attempts.length && transfer
