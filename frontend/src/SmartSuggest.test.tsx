@@ -6,6 +6,7 @@ import { addDays } from './expiryDates';
 import { FoodSheet, type SheetRequest } from './FoodSheet';
 import { localDate } from './food';
 import type { FoodItem } from './inventoryApi';
+import type { QueuedFood } from './addQueue';
 import { OfflineContext } from './offline';
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
@@ -46,9 +47,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function setup({ householdId = 'home', readOnly = false, request = { mode: 'add', location: 'fridge', trigger: null } as SheetRequest } = {}) {
+function setup({ householdId = 'home', readOnly = false, request = { mode: 'add', location: 'fridge', trigger: null } as SheetRequest, entries = [] as QueuedFood[] } = {}) {
   const lists = { scope: { householdId, code: '' }, inventory: { update: vi.fn(), current: () => [] }, setToast: vi.fn() };
-  const queue = { entries: [], add: vi.fn(), retry: vi.fn(), remove: vi.fn(), discardFailed: vi.fn(), forgetAdded: vi.fn() };
+  const queue = { entries, add: vi.fn(), retry: vi.fn(), remove: vi.fn(), discardFailed: vi.fn(), forgetAdded: vi.fn() };
   const lock = { readOnly, block: () => readOnly, describedBy: 'offline-status' };
   const sheet = (scope = lists.scope) => <OfflineContext.Provider value={lock}>
     <FoodSheet request={request} lists={{ ...lists, scope } as never} queue={queue as never} moreOpen={{ current: true }} guard={{ current: () => false }} close={vi.fn()} />
@@ -364,4 +365,42 @@ test('a request that hangs is given up after 5 s without showing anything', asyn
   await wait(350);
   await wait(5000);
   expect(smart()).toBeNull();
+});
+
+test('putting back a failed entry under the same name drops the earlier form\'s "復原"', async () => {
+  const failed: QueuedFood = { key: 'k', status: 'failed', retried: false, item: { id: 'f', createdAt: '', status: 'active', name: '冷凍水餃 ',
+    quantity: 2, unit: '包', location: 'fridge', category: 'other', expiresAt: null } };
+  setup({ entries: [failed] });
+  type('冷凍水餃');
+  await wait(350);
+  fireEvent.click(screen.getByRole('button', { name: '套用' }));
+  expect(screen.getByRole('button', { name: '復原' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '放回表單修改' }));
+  fireEvent.click(screen.getByRole('button', { name: '取代' }));
+  expect(screen.getByLabelText('數量')).toHaveValue(2);
+  expect(screen.getByRole('radio', { name: '冷藏' })).toBeChecked();
+  expect(screen.queryByRole('button', { name: '復原' })).not.toBeInTheDocument();
+  expect(smart()).not.toHaveClass('is-applied');
+  expect(screen.getByLabelText('分類')).toHaveValue('other');
+});
+
+test('a "套用" pressed as the day changes takes its fallen focus to the name field, and leaves focus moved elsewhere', async () => {
+  setup();
+  type('冷凍水餃');
+  await wait(350);
+  let apply = screen.getByRole('button', { name: '套用' });
+  // The day turns between the press and the render: the suggestion, and both its buttons, go away.
+  apply.addEventListener('click', () => vi.setSystemTime(new Date('2026-12-27T00:00:05+08:00')));
+  apply.focus();
+  fireEvent.click(apply);
+  expect(smart()).toBeNull();
+  expect(nameField()).toHaveFocus();
+
+  await wait(350);
+  apply = screen.getByRole('button', { name: '套用' });
+  const quantity = screen.getByLabelText('數量');
+  apply.addEventListener('click', () => { vi.setSystemTime(new Date('2026-12-28T00:00:05+08:00')); quantity.focus(); });
+  fireEvent.click(apply);
+  expect(smart()).toBeNull();
+  expect(quantity).toHaveFocus();
 });

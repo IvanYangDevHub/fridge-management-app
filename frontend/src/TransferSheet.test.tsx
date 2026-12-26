@@ -171,6 +171,9 @@ test('chips and the date field follow each other; an unknown card is handled onc
   // Enter in the name field never sends the batch.
   const name = within(item).getByLabelText('品名');
   expect(fireEvent.keyDown(name, { key: 'Enter' })).toBe(false);
+  // While an input method composes, Enter picks the candidate.
+  expect(fireEvent.keyDown(name, { key: 'Enter', isComposing: true })).toBe(true);
+  expect(fireEvent.keyDown(name, { key: 'Enter', keyCode: 229 })).toBe(true);
   expect(fireEvent.keyDown(name, { key: 'a' })).toBe(true);
 });
 
@@ -880,6 +883,35 @@ test('with the panel closed, a read that shows one unsure batch gone settles tha
   server.shopping = [bought('milk', '鮮奶'), bought('onion', '蔥')];
   await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
   expect(await screen.findByText('有 1 件上次轉入的結果還無法確認，轉入前請先到「庫存」查看是否已加入。')).toBeInTheDocument();
+});
+
+test('reopened while suggestions load, "重新確認" and "重新整理" are off until they can do something', async () => {
+  const { server } = serve([bought('milk', '鮮奶'), { id: 'nov', name: '無版本', completed: true }]);
+  server.convert = () => new Response(null, { status: 500 });
+  open();
+  await openTransfer();
+  fireEvent.click(screen.getByRole('checkbox', { name: '轉入 無版本' }));
+  fireEvent.click(submitButton());
+  await screen.findByText('無法確認是否已入庫');
+  fireEvent.click(screen.getByRole('button', { name: '取消' }));
+  fireEvent.click(screen.getByRole('button', { name: '放棄並關閉' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+  let answer!: () => void;
+  server.suggest = (body) => new Promise((resolve) => { answer = () => resolve(json(body.names!.map(suggestionFor))); });
+  fireEvent.click(await dock());
+  await waitFor(() => expect(server.suggestCalls).toHaveLength(2));
+  expect(document.getElementById('transfer-body')).toHaveAttribute('aria-busy', 'true');
+  const recheck = screen.getByRole('button', { name: '重新確認' });
+  const refresh = screen.getByRole('button', { name: '重新整理採買清單' });
+  expect(recheck).toBeDisabled();
+  expect(refresh).toBeDisabled();
+  await act(async () => { answer(); });
+  await waitFor(() => expect(document.getElementById('transfer-body')).toHaveAttribute('aria-busy', 'false'));
+  expect(recheck).toBeEnabled();
+  expect(refresh).toBeEnabled();
+  fireEvent.click(recheck);
+  expect(await screen.findByText('項目目前仍在採買清單')).toBeInTheDocument();
 });
 
 test('checking again when every unsure item is gone says they may already be in the inventory', async () => {

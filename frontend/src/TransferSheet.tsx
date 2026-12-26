@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject, type SyntheticEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject, type SyntheticEvent } from 'react';
 import { addDays } from './expiryDates';
 import { categoryNames, localDate, locationNames, units } from './food';
 import { suggestInventory, type InventorySuggestion, type Location } from './inventoryApi';
@@ -445,7 +445,7 @@ export function TransferSheet({ request, host }: { request: TransferRequest; hos
     : conflictChecked ? '請先重新整理採買清單，或取消勾選標示的項目。'
     : showErrors ? `有 ${invalid} 件需要修正，已標在清單上。`
     : undated ? `${undated} 件還沒設到期日，也可以直接入庫，之後再補。` : '';
-  const refreshButton = <button type="button" className="btn secondary" id="transfer-refresh" {...lockProps(lock, frozen || lists.shopping.pending)}
+  const refreshButton = <button type="button" className="btn secondary" id="transfer-refresh" {...lockProps(lock, frozen || lists.shopping.pending, loading)}
     onClick={(event) => void refreshList(event)}>{phase === 'refreshing' ? <Spinner /> : icons.refresh}重新整理採買清單</button>;
   const refreshFailed = <p className="field-error">{icons.alert}<span>沒有更新成功，請檢查網路後再試一次。</span></p>;
   const noVersion = conflictRows.length && notice?.kind === 'merged'
@@ -465,7 +465,7 @@ export function TransferSheet({ request, host }: { request: TransferRequest; hos
             <p>{error.reopened ? '上次送出的結果還無法確認。請先重新讀取採買清單與庫存，查看目前狀態後再決定是否送出。'
               : `${error.network ? '連線中斷了。' : '伺服器沒有正常回應。'}你的修改都還在。請重新讀取採買清單與庫存，查看目前狀態後再決定是否重試。`}</p>
             {error.failed && <p className="field-error">{icons.alert}<span>沒有讀取成功，請檢查網路後再試一次。</span></p>}
-            <div className="sheet-error-actions"><button type="button" className="btn danger" id="transfer-recheck" {...lockProps(lock, frozen)}
+            <div className="sheet-error-actions"><button type="button" className="btn danger" id="transfer-recheck" {...lockProps(lock, frozen, loading)}
               onClick={(event) => void recheck(event)}>{phase === 'refreshing' ? <Spinner /> : icons.refresh}重新確認</button></div>
           </> : error.kind === 'rejected' ? <><strong>有資料沒有被接受</strong><p>請檢查品名、數量與日期後再試一次。</p></>
             : <><strong>你已經不是這個家庭的成員</strong><p>無法轉入庫存。</p>
@@ -530,6 +530,11 @@ export function TransferSheet({ request, host }: { request: TransferRequest; hos
   </Sheet>;
 }
 
+/** Enter in a name field never sends the batch, but while an input method composes it picks the candidate (§7). */
+function keepEnter(event: KeyboardEvent<HTMLInputElement>) {
+  if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229) event.preventDefault();
+}
+
 /** Sending is not possible now (the button is disabled for it). */
 function blocked({ phase, rows, needsRecheck, error }: State) {
   const checked = rows.filter((row) => row.checked);
@@ -569,7 +574,7 @@ function TransferRow({ row, id, baseDate, loading, showErrors, unconfirmed, edit
         <label className="sr-only" htmlFor={`${id}-name`}>品名</label>
         <input id={`${id}-name`} className="field" value={row.name} maxLength={60} autoComplete="off" enterKeyHint="next" hidden={!row.checked}
           aria-invalid={errors.name ? true : undefined} aria-describedby={errors.name ? `${id}-name-error` : undefined}
-          onKeyDown={(event) => { if (event.key === 'Enter') event.preventDefault(); }}
+          onKeyDown={keepEnter}
           onChange={(event) => set({ name: event.target.value }, 'name')} />
         {!row.checked && <strong>{row.name}</strong>}
         {error('name')}

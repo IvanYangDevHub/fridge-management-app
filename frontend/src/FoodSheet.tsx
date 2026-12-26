@@ -269,6 +269,8 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
     }
     setReplacing(null);
     queue.remove(entry.key);
+    // The restored entry is another food: the earlier form's "套用" and its "復原" leave with it, even under the same name.
+    setApplied(null);
     setForm(fromItem(entry.item, form.home, today));
     nameField.current!.focus();
   }
@@ -287,8 +289,14 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
   useEffect(() => {
     const target = smartFocus.current;
     smartFocus.current = null;
-    // After "套用" there is always a "復原" (it wrote at least one field), and after "復原" a "套用" again.
-    if (target) document.getElementById(`${ids}-smart-${target}`)!.focus();
+    if (!target) return;
+    // After "套用" there is a "復原" (it wrote at least one field), and after "復原" a "套用" again, unless the
+    // suggestion changed in between (a new day, say). Then the pressed button is gone with it, and nothing new can be
+    // shown in the same commit (a new key's answer only arrives in a later render), so focus that fell to the page
+    // goes to the name field; focus the person put somewhere else stays there.
+    const button = document.getElementById(`${ids}-smart-${target}`);
+    if (button) button.focus();
+    else if (document.activeElement === document.body) nameField.current!.focus();
   });
 
   function applySuggestion() {
