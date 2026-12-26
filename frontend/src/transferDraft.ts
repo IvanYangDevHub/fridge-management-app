@@ -181,14 +181,17 @@ export function reconcile(rows: DraftRow[], latest: ShoppingItem[], pendingIds: 
 const present = (latest: ShoppingItem[]) => new Set(latest.map((item) => item.id));
 
 /**
- * What the newest shopping list says about the batches sent without an answer. It only describes what is there now:
- * `gone` none of their items is left, `present` all are still there, `partial` some are gone.
+ * What the newest shopping list says about the batches sent without an answer. It only describes what is there now,
+ * and what the draft will show: an item counts as still there only while it is on the list and still bought, so one
+ * the family set back to "to buy" is reported like one no longer bought. `gone` none of their items is on the list any
+ * more, `present` all are still bought, `partial` some are not bought any more (listed in `gone`).
  */
 export function judgeRecheck(pending: Attempt[], latest: ShoppingItem[]) {
-  const ids = present(latest);
+  const byId = new Map(latest.map((item) => [item.id, item]));
   const names = new Map(pending.flatMap((attempt) => attempt.ids.map((id, index) => [id, attempt.names[index]] as const)));
-  const gone = [...names].filter(([id]) => !ids.has(id)).map(([, name]) => name);
-  const kind = gone.length === names.size ? 'gone' as const : gone.length ? 'partial' as const : 'present' as const;
+  const ids = [...names.keys()];
+  const gone = [...names].filter(([id]) => !byId.get(id)?.completed).map(([, name]) => name);
+  const kind = ids.every((id) => !byId.has(id)) ? 'gone' as const : gone.length ? 'partial' as const : 'present' as const;
   return { kind, gone };
 }
 

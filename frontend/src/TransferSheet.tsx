@@ -41,7 +41,7 @@ export type TransferHost = {
 type Phase = 'loading' | 'ready' | 'submitting' | 'refreshing' | 'committed';
 type Notice =
   | { kind: 'conflict'; names: string[]; maybeSent: boolean; failed: boolean }
-  | { kind: 'merged'; title: string; lines: string[]; next?: string; inventory: boolean; failed: boolean };
+  | { kind: 'merged'; title: string; lines: string[]; next?: string; empty?: string; inventory: boolean; failed: boolean };
 type SheetError = { kind: 'unknown'; network: boolean; reopened: boolean; failed: boolean } | { kind: 'rejected' | 'forbidden' };
 type Focus = 'notice' | 'error' | 'stay' | 'after-stay' | 'done' | 'all' | 'first-error';
 type State = {
@@ -83,7 +83,8 @@ function mergedNotice(title: string, removed: Removed[]): Notice {
 function recheckNotice({ kind, gone }: ReturnType<typeof judgeRecheck>): Notice {
   if (kind === 'gone') return { kind: 'merged', title: '這些項目可能已在上次轉入', lines: [`${quoted(gone)}已不在採買清單，請到「庫存」確認，避免重複加入。`], inventory: true, failed: false };
   if (kind === 'present') return { kind: 'merged', title: '項目目前仍在採買清單', lines: ['上次入庫可能尚在處理，請先到「庫存」確認沒有新增，再按一次「確認入庫」。'], next: '', inventory: true, failed: false };
-  return { kind: 'merged', title: '部分項目已不在已買清單', lines: [`${quoted(gone)}已不在已買清單，這次不會轉入。`], next: '已更新可轉入的項目，請確認後再試。', inventory: true, failed: false };
+  return { kind: 'merged', title: '部分項目已不在已買清單', lines: [`${quoted(gone)}已不在已買清單，這次不會轉入。`], next: '已更新可轉入的項目，請確認後再試。',
+    empty: '這些項目都已經不在已買清單了。', inventory: true, failed: false };
 }
 
 /**
@@ -482,7 +483,7 @@ export function TransferSheet({ request, host }: { request: TransferRequest; hos
           <strong>{icons.check}{notice.title}</strong>
           {notice.lines.map((line) => <p key={line}>{line}</p>)}
           {rows.length ? (noVersion || notice.next !== '') && <p>{noVersion || (notice.next ?? '確認無誤後，再按一次「確認入庫」。')}</p>
-            : <p>這些項目都已經不在採買清單了。</p>}
+            : <p>{notice.empty ?? '這些項目都已經不在採買清單了。'}</p>}
           {notice.inventory && <button type="button" className="btn secondary" disabled={frozen} onClick={() => requestClose('inventory')}>查看庫存</button>}
           {conflictRows.length > 0 && <>{refreshButton}
             {conflictChecked > 0 && <button type="button" className="btn ghost" id="transfer-skip-conflict" disabled={frozen} onClick={skipConflicts}>略過這 {conflictChecked} 件，繼續確認</button>}

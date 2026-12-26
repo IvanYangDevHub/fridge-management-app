@@ -61,7 +61,7 @@ function Shopping({ app, todo }: { app: ShellApp; todo: ShoppingItem[] }) {
       <button className="btn primary" {...lockProps(lock, pending, !name || duplicate)}>加入</button>
     </form>
     {duplicate && <p className="field-error" id="shopping-duplicate">清單裡已經有「{name}」</p>}
-    {entries.length === 0 && <Empty icon={icons.shopping} title="採買清單是空的" text="在上方輸入想買的東西，或從「今天」的料理建議加入缺少的材料。" />}
+    {todo.length === 0 && done.length === 0 && <Empty icon={icons.shopping} title="採買清單是空的" text="在上方輸入想買的東西，或從「今天」的料理建議加入缺少的材料。" />}
     {todo.length > 0 && rows(todo)}
     {app.lists.scope.householdId && done.length > 0 && <TransferDock app={app} done={done} />}
     {done.length > 0 && <><p className="group-label">已買到 {done.length}</p>{rows(done)}</>}

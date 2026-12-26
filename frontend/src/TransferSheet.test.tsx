@@ -1334,3 +1334,50 @@ test('a suggestion answer for a list that changed meanwhile is matched by item, 
   expect(within(card('豆腐')).getByRole('radio', { name: '冷藏' })).toBeChecked();
   expect(within(card('豆腐')).getByLabelText(/^到期日/, { selector: 'input' })).toHaveValue('');
 });
+
+test('rechecking after no answer reports items the family set back to "to buy" as no longer bought, never as still there', async () => {
+  const { server } = serve([bought('milk', '鮮奶'), bought('eggs', '土雞蛋')]);
+  server.convert = () => new Response(null, { status: 502 });
+  open();
+  await openTransfer();
+  fireEvent.click(submitButton());
+  expect(await screen.findByRole('alert')).toHaveTextContent('無法確認是否已入庫');
+  // Another member moves every sent item back to the to-buy list.
+  server.shopping = server.shopping.map((item) => ({ ...item, completed: false, version: item.version! + 1 }));
+  fireEvent.click(screen.getByRole('button', { name: '重新確認' }));
+  expect(await screen.findByText('部分項目已不在已買清單')).toBeInTheDocument();
+  expect(screen.getByText('「鮮奶」「土雞蛋」已不在已買清單，這次不會轉入。')).toBeInTheDocument();
+  expect(screen.getByText('這些項目都已經不在已買清單了。')).toBeInTheDocument();
+  expect(screen.queryByText('項目目前仍在採買清單')).not.toBeInTheDocument();
+  expect(screen.queryByText(/再按一次「確認入庫」/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/失敗|沒有入庫/)).not.toBeInTheDocument();
+  expect(screen.queryByRole('checkbox', { name: '轉入 鮮奶' })).not.toBeInTheDocument();
+  expect(document.getElementById('transfer-submit')).toBeNull();
+});
+
+test('the shopping list shows its empty state while the last transferred items wait for a running save', async () => {
+  const { fetcher } = serve([bought('milk', '鮮奶')]);
+  open();
+  await openTransfer();
+  let release!: () => void;
+  const realFetch = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation(async (path: string, options: RequestInit = {}) => {
+    if (options.method === 'POST' && path.endsWith('/shopping')) {
+      await new Promise<void>((resolve) => { release = resolve; });
+      return json({ ...JSON.parse(options.body as string), id: 'new', version: 1 });
+    }
+    return realFetch(path, options);
+  });
+  // Adding an item starts a save that holds the list back until it answers.
+  fireEvent.change(screen.getByRole('textbox', { name: '新增採買項目' }), { target: { value: '蔥' } });
+  fireEvent.submit(screen.getByRole('textbox', { name: '新增採買項目' }).closest('form')!);
+  await settle();
+  fireEvent.click(submitButton());
+  await waitFor(() => expect(document.getElementById('transfer-done')).toHaveFocus());
+  fireEvent.keyDown(document, { key: 'Escape' });
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(screen.queryByRole('checkbox', { name: '鮮奶' })).not.toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: '採買清單是空的' })).toBeInTheDocument();
+  await act(async () => { release(); });
+  await settle();
+});

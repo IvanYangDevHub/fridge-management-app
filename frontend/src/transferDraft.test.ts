@@ -117,6 +117,12 @@ test('judgeRecheck and settlePending go by the unanswered batches, not by what i
   expect(judgeRecheck([a, b], [])).toEqual({ kind: 'gone', gone: ['鮮奶', '土雞蛋', '豆腐'] });
   expect(judgeRecheck([a, b], [milk, eggs, { id: 'tofu', name: '豆腐', completed: true }])).toEqual({ kind: 'present', gone: [] });
   expect(judgeRecheck([a, b], [milk])).toEqual({ kind: 'partial', gone: ['土雞蛋', '豆腐'] });
+  // Set back to "to buy" by the family: on the list, but no longer bought, so reported like one that is gone.
+  const todo = (item: typeof milk) => ({ ...item, completed: false });
+  expect(judgeRecheck([a, b], [todo(milk), todo(eggs), { id: 'tofu', name: '豆腐', completed: false }])).toEqual({ kind: 'partial', gone: ['鮮奶', '土雞蛋', '豆腐'] });
+  expect(judgeRecheck([a, b], [milk, todo(eggs)])).toEqual({ kind: 'partial', gone: ['土雞蛋', '豆腐'] });
+  // Tracking still ends only once every id of a batch has left the list.
+  expect(settlePending([a, b], [todo(milk), todo(eggs)])).toEqual([{ ...a, rechecked: true }]);
   expect(settlePending([a, b], [milk])).toEqual([{ ...a, rechecked: true }]);
   expect(settlePending([a, b], [])).toEqual([]);
   expect(withoutDeleted([a, b], new Set(['milk', 'eggs']))).toEqual([b]);
