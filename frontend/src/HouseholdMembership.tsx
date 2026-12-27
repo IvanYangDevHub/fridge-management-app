@@ -25,12 +25,19 @@ export type HouseholdPage = {
   saved: (kind: EditorKind, message: string) => void;
   success: { kind: EditorKind; message: string } | null;
   onDirty: (dirty: boolean) => void;
-  /** A save starts (false when the page's operation lock is already held: nothing is sent) or ends. */
-  onSaving: (saving: boolean) => boolean;
+  /**
+   * A save starts (false when the page's operation lock is already held: nothing is sent) or ends. `household` when
+   * it is this household's (its name, the role label): it is not sent either once the household list is no longer
+   * current or this household's permissions are unresolved.
+   */
+  onSaving: (saving: boolean, household?: boolean) => boolean;
   onEdit: (field: HTMLElement) => void;
   /** Before a confirmation: unsaved changes are discarded (or kept, returning false) and editors close. */
   manage: (sections: MembershipChange['sections']) => boolean;
-  /** A management write starts (false when the page's operation lock is already held) or ends. */
+  /**
+   * A management write starts (false when the page's operation lock is already held, the household list is no longer
+   * current or this household's permissions are unresolved: nothing is sent) or ends.
+   */
   onWriting: (writing: boolean) => boolean;
   /** Still the page of the account that opened it: a save's late 401 or lost connection speaks for the app only then. */
   current: () => boolean;
@@ -38,6 +45,8 @@ export type HouseholdPage = {
 
 type MembershipChange = {
   sections: 'none' | 'invitation' | 'all';
+  /** What it was offered for: deleting or leaving for the role the household list gave, or one member's row. */
+  offer: { role: Member['role'] } | { member: string };
   path: string;
   method: 'DELETE' | 'POST';
   label: string;
@@ -250,8 +259,9 @@ export default function HouseholdMembership({ householdId, householdName, role, 
   }
 
   async function apply(change: MembershipChange) {
-    // Section inputs remain editable while the confirmation is open.
-    if (!page.manage(change.sections) || !page.onWriting(true)) return;
+    // Section inputs remain editable while the confirmation is open. What offered it is checked again first, as the page's
+    // own state is when the write starts.
+    if (!allowsNow.current(change) || !page.manage(change.sections) || !page.onWriting(true)) return;
     setError('');
     try {
       const response = await currentFetch(page.current, change.path, { method: change.method });
@@ -301,6 +311,20 @@ export default function HouseholdMembership({ householdId, householdName, role, 
   const owner = role === 'owner';
   /** Member management needs the household list and the own row to agree that this account owns the household. */
   const manages = owner && mine?.role === 'owner' && !restricted;
+  /**
+   * A confirmation still stands only while what offered it does (§強制失效): deleting or leaving while permissions are
+   * not unresolved and the role is the one it was offered for, a member row's action while this account manages a
+   * roster read as it is now that still lists that member.
+   */
+  function allows({ offer }: MembershipChange) {
+    if ('role' in offer) return !restricted && offer.role === role;
+    return manages && reported === 'ready' && members.some((member) => member.userId === offer.member && member.role === 'member');
+  }
+  const allowsNow = useRef(allows);
+  allowsNow.current = allows;
+  // Permissions became unresolved, the role changed or the roster is no longer as it was: the confirmation goes before
+  // it is drawn again, so nothing it would send is offered.
+  if (confirmation && !allows(confirmation)) setConfirmation(null);
   const rows = <ul className="member-list">
     {members.map((member) => {
       const me = member === mine;
@@ -322,6 +346,7 @@ export default function HouseholdMembership({ householdId, householdName, role, 
             path: path + '/' + member.userId,
             method: 'DELETE',
             sections: 'none',
+            offer: { member: member.userId },
             label: '移除成員',
             prompt: '要移除 ' + member.email + ' 的家庭存取權嗎？',
             trigger: event.currentTarget,
@@ -334,6 +359,7 @@ export default function HouseholdMembership({ householdId, householdName, role, 
             path: path + '/' + member.userId + '/transfer',
             method: 'POST',
             sections: 'invitation',
+            offer: { member: member.userId },
             label: '轉移擁有權',
             prompt: '要將擁有權轉移給 ' + member.email + ' 嗎？轉移後你將成為一般成員。',
             trigger: event.currentTarget,
@@ -355,7 +381,7 @@ export default function HouseholdMembership({ householdId, householdName, role, 
 
   const roleLabel = mine ? <div className="cut stack role-label">
     {page.editing === 'role' ? <RoleLabelEditor label={mine.roleLabel ?? ''} onSave={saveLabel} onDirty={page.onDirty} locked={page.locked}
-      onEdit={page.onEdit} onSaving={page.onSaving} onCancel={() => {
+      onEdit={page.onEdit} onSaving={(saving) => page.onSaving(saving, true)} onCancel={() => {
         page.close();
         focusLater(() => roleEntry.current);
       }} /> : <>
@@ -385,6 +411,7 @@ export default function HouseholdMembership({ householdId, householdName, role, 
           path: householdPath + '?confirm=true',
           method: 'DELETE',
           sections: 'all',
+          offer: { role: 'owner' },
           label: '刪除家庭',
           prompt: '刪除「' + householdName + '」會移除線上家庭資料及所有成員的存取權。資料在受管資料庫的備份保留期內仍可能留在備份中。',
           trigger: event.currentTarget,
@@ -394,6 +421,7 @@ export default function HouseholdMembership({ householdId, householdName, role, 
           path: path + '/me',
           method: 'DELETE',
           sections: 'all',
+          offer: { role: 'member' },
           label: '退出家庭',
           prompt: '退出後將失去此家庭的存取權，已新增的食材與採買項目會保留。',
           trigger: event.currentTarget,

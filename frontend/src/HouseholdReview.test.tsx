@@ -1774,3 +1774,96 @@ test('R24: a LINE command being generated keeps the page\'s lock after its secti
   // The answer landed after its section went: no command shows in the remounted one.
   expect(screen.queryByLabelText('LINE 綁定指令')).toBeNull();
 });
+
+// ── Codex review round 25 ──────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The open household's roster answers 403 to its first read (so permissions are checked again) and holds the read
+ * that follows the check until `finish` answers it.
+ */
+function refuseThenHold(server: ReturnType<typeof serve>, id: string) {
+  const held: { finish?: (response: Response) => void } = {};
+  let reads = 0;
+  server.handle = (call) => {
+    if (call.method !== 'GET' || call.path !== `/api/households/${id}/members`) return undefined;
+    if (++reads === 1) return empty(403);
+    return new Promise<Response>((resolve) => { held.finish = resolve; });
+  };
+  return held;
+}
+/** Lets every pending answer and its continuations run without React rendering in between. */
+const settleQuietly = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+test.each([
+  ['刪除家庭', 'owner', 'DELETE /api/households/home?confirm=true'],
+  ['退出家庭', 'member', 'DELETE /api/households/home/members/me'],
+])('R25: %s confirmed while the roster is read again is put away once its second 403 leaves permissions unresolved', async (action, role, write) => {
+  const server = serve();
+  server.households[0].role = role;
+  server.members.home = role === 'owner' ? [ownRow('owner'), kazu] : [ownRow('member'), { ...kazu, role: 'owner' }];
+  const held = refuseThenHold(server, 'home');
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  // Checked once: the household list is read again, and the roster read that follows it is still on the way.
+  await waitFor(() => expect(held.finish).toBeDefined());
+  expect(sent(server, 'GET', '/api/households')).toHaveLength(2);
+  const members = await section('成員');
+  await user.click(within(members).getByRole('button', { name: action }));
+  expect(within(members).getByRole('button', { name: '確認' + action })).toBeInTheDocument();
+
+  await act(async () => held.finish!(empty(403)));
+  expect(await screen.findByRole('button', { name: '重新驗證權限' })).toBeInTheDocument();
+  expect(within(members).queryByRole('button', { name: '確認' + action })).toBeNull();
+  expect(within(members).queryByRole('button', { name: action })).toBeNull();
+  const [method, path] = write.split(' ');
+  expect(sent(server, method, path)).toHaveLength(0);
+
+  // Checked again and agreed: the control is offered anew, but nothing pending comes back with it.
+  server.handle = undefined;
+  await user.click(screen.getByRole('button', { name: '重新驗證權限' }));
+  expect(await within(await section('成員')).findByRole('button', { name: action })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '確認' + action })).toBeNull();
+  expect(sent(server, method, path)).toHaveLength(0);
+});
+
+test('R25: a deletion confirmed in the moment its roster leaves permissions unresolved is not sent', async () => {
+  const server = serve();
+  const held = refuseThenHold(server, 'home');
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await waitFor(() => expect(held.finish).toBeDefined());
+  const members = await section('成員');
+  await user.click(within(members).getByRole('button', { name: '刪除家庭' }));
+  const confirm = within(members).getByRole('button', { name: '確認刪除家庭' });
+  await act(async () => {
+    held.finish!(empty(403));
+    await settleQuietly();
+    // The refusal has been handled, but the page has not been drawn again: the confirmation drawn before is clicked.
+    confirm.click();
+  });
+  expect(sent(server, 'DELETE', '/api/households/home?confirm=true')).toHaveLength(0);
+  expect(screen.getByRole('button', { name: '重新驗證權限' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '確認刪除家庭' })).toBeNull();
+});
+
+test('R25: a household name submitted in the moment its roster has permissions checked again is not sent', async () => {
+  const server = serve();
+  const held = refuseThenHold(server, 'home');
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await waitFor(() => expect(held.finish).toBeDefined());
+  await user.click(await screen.findByRole('button', { name: '編輯家庭名稱' }));
+  const field = screen.getByLabelText('家庭名稱');
+  await user.clear(field);
+  await user.type(field, '新的名字');
+  const form = field.closest('form')!;
+  await act(async () => {
+    held.finish!(empty(403));
+    await settleQuietly();
+    // The refusal has been handled, but the editor drawn before is still there: its save is submitted.
+    form.requestSubmit();
+  });
+  expect(sent(server, 'PUT', '/api/households/home')).toHaveLength(0);
+  expect(screen.queryByLabelText('家庭名稱')).toBeNull();
+  expect(await screen.findByText('權限已變更，請重新載入家庭。')).toBeInTheDocument();
+});

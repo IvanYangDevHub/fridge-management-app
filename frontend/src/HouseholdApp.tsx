@@ -145,6 +145,9 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
   const [ownSuspects, setOwnSuspects] = useState<ReadonlySet<string>>(() => new Set());
   const suspects = unresolved?.ids ?? ownSuspects;
   const setSuspects = unresolved?.update ?? setOwnSuspects;
+  /** The same, known at once: a household found unresolved stops its writes before React renders again. */
+  const suspectsNow = useRef(suspects);
+  suspectsNow.current = suspects;
   /** The one operation lock for this page, shared with every section and with AuthApp (§互斥). */
   const [lock] = useState(createOperationLock);
   const lockState = useSyncExternalStore(lock.subscribe, lock.state);
@@ -299,6 +302,11 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
     return false;
   }
   const unlocked = () => lock.state() === 'free';
+  /**
+   * The open household may still be written to as its controls were drawn (§強制失效): the household list is verified
+   * and current, and this household's permissions are not unresolved, known before React renders again.
+   */
+  const trusted = () => readyNow.current && !staleNow.current && !suspectsNow.current.has(selectedNow.current!);
   /** Only a cancellable write (an MCP token being generated) holds the page, which switching households may abort. */
   const unblocked = () => lock.state() !== 'blocking';
   /**
@@ -366,6 +374,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
     // Already read again and the roster still disagrees: no automatic read in a loop, and the owner controls the
     // household list still offers stay away until a roster agrees or the family asks for another check.
     if (cause === 'read' && recheckedPermission.current) {
+      suspectsNow.current = new Set(suspectsNow.current).add(selectedNow.current!);
       setSuspects((current) => new Set(current).add(selectedNow.current!));
       return 'gone';
     }
@@ -533,7 +542,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
     },
     onDirty: (value) => { dirty.current = value; },
     current: () => mounted.current,
-    onSaving: (saving) => setWritingNow(saving, true),
+    onSaving: (saving, household) => !saving ? setWritingNow(false) : (!household || trusted()) && setWritingNow(true, true),
     manage(affected) {
       const sections = [...drafts.current].filter((draft) => affected === 'all' || draft.section === affected);
       if (!discardWhile(unlocked, !selected, sections)) return false;
@@ -541,7 +550,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
       closeEditors(Boolean(selected));
       return true;
     },
-    onWriting: setWritingNow,
+    onWriting: (value) => !value ? setWritingNow(false) : trusted() && setWritingNow(true),
   };
 
   /** What every section inside the page borrows: the lock, the page's scope for requests and the draft registry. */
@@ -692,7 +701,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
           </label>}
           {checking ? null : editing === 'rename'
             ? <HouseholdNameEditor name={selected.name} onSave={renameHousehold(selected)} onDirty={page.onDirty} locked={locked}
-              onEdit={onEdit} onSaving={page.onSaving} onCancel={() => {
+              onEdit={onEdit} onSaving={(saving) => page.onSaving(saving, true)} onCancel={() => {
                 page.close();
                 focusLater(byId('household-rename-entry'));
               }} />
