@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import styles from './styles.css?raw';
 import HouseholdMcpTokens from './HouseholdMcpTokens';
+import { HouseholdScopeContext, type Draft, type HouseholdScope } from './householdScope';
 
 const path = '/api/households/home/mcp-tokens';
 const createdAt = '2026-12-21T03:15:42Z';
@@ -513,4 +514,89 @@ test('refresh clears the reveal and keeps focus on a surviving revoke button', a
   expect(document.querySelector('.mcp-issued')).toBeNull();
   expect(document.body.innerHTML).not.toContain(issued.token);
   expect(remaining).toHaveFocus();
+});
+
+/** Mounts the card inside a household page that records its draft registration. */
+async function mountScoped() {
+  let draft!: Draft;
+  const scope: HouseholdScope = {
+    locked: false, ready: () => true, begin: () => () => {}, current: () => true, edited: () => {},
+    register: (registered) => { draft = registered; return () => {}; },
+  };
+  await act(async () => {
+    render(<HouseholdScopeContext.Provider value={scope}>
+      <HouseholdMcpTokens householdId="home" householdName="家" onForbidden={reload} />
+    </HouseholdScopeContext.Provider>);
+  });
+  return () => draft;
+}
+
+test('a name is no draft only while it is being sent; refreshing the list after a lost response keeps an edited name', async () => {
+  rows(old);
+  const draft = await mountScoped();
+  change('Bot');
+  expect(draft().dirty()).toBe(true);
+  const post = delay();
+  await click('產生 Token');
+  expect(draft().dirty()).toBe(false);
+  const verify = delay();
+  await post(502);
+  expect(button('確認中…')).toBeVisible();
+  expect(draft().dirty()).toBe(false);
+  await verify(200, [old]);
+  expect(screen.getByText(/目前沒有新的「Bot」/)).toBeVisible();
+  expect(draft().dirty()).toBe(true);
+  change('Bot 2');
+  const refresh = delay();
+  await click('重新整理清單');
+  expect(button('確認中…')).toBeVisible();
+  expect(draft().dirty()).toBe(true);
+  await refresh(200, [old]);
+  expect(draft().dirty()).toBe(true);
+  expect(input()).toHaveValue('Bot 2');
+  await act(async () => { draft().clear(); });
+  expect(input()).toHaveValue('');
+});
+
+test('a refused name stays a draft while the limit is checked, and a revealed token leaves none', async () => {
+  rows(old);
+  const draft = await mountScoped();
+  change('Bot');
+  reply(409, { error: 'token_limit_reached' });
+  const limit = delay();
+  await click('產生 Token');
+  expect(button('確認中…')).toBeVisible();
+  expect(draft().dirty()).toBe(true);
+  reply(201, issued);
+  await limit(200, [old]);
+  await click('產生 Token');
+  expect(screen.getByText('「Bot」的 Token 已產生')).toBeVisible();
+  expect(draft().dirty()).toBe(false);
+  await click(hide);
+  await click('確認隱藏');
+  change('Next');
+  expect(draft().dirty()).toBe(true);
+});
+
+test.each(['POST', 'GET', 'DELETE'])('403 during %s clears the hidden name instead of keeping an unreachable draft', async (method) => {
+  rows(old);
+  const draft = await mountScoped();
+  change('Bot');
+  reply(403);
+  if (method === 'POST') await click('產生 Token');
+  if (method === 'GET') {
+    rows(old);
+    fetcher.mockReset();
+    reply(404, { error: 'token_not_found' });
+    reply(403);
+    await click(revoke(1));
+    await click('確認撤銷');
+  }
+  if (method === 'DELETE') {
+    await click(revoke(1));
+    await click('確認撤銷');
+  }
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(screen.getByText('無法管理這個家庭的 Token')).toBeVisible();
+  expect(draft().dirty()).toBe(false);
 });

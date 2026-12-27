@@ -135,6 +135,11 @@ export default function HouseholdMcpTokens({ householdId, householdName, revisio
   const [live, setLive] = useState('');
   const [busy, setBusy] = useState<Busy>(null);
   const [candidates, setCandidates] = useState<Candidates | null>(null);
+  /**
+   * The name in the field was sent and its outcome is still awaited: the POST, or the check of the list that follows an
+   * unanswered one. A refresh the family asks for, or one after a definite refusal (409), sends no name.
+   */
+  const [sent, setSent] = useState(false);
   // A hide prompt temporarily covers the active DELETE target. Keep its ID and
   // error so cancelling or finishing the hide can restore that row's confirmation.
   const [confirmId, setConfirmId] = useState('');
@@ -154,8 +159,9 @@ export default function HouseholdMcpTokens({ householdId, householdName, revisio
   const scope = useHouseholdScope();
   const nameField = useRef<HTMLInputElement>(null);
   // A token name not sent yet goes with this card; once sent it is no longer a draft, so switching households while
-  // the token is generated still aborts it without asking (§其他掛載邊界).
-  useDraft('token', name.trim() !== '' && !creating, () => setName(''), nameField);
+  // the token is generated still aborts it without asking (§其他掛載邊界). Only the sending itself counts: a refresh of
+  // the list (even one showing 確認中…) leaves the name in the field unsent.
+  useDraft('token', name.trim() !== '' && !sent, () => setName(''), nameField);
 
   useLayoutEffect(() => {
     if (!focus.current) return;
@@ -197,6 +203,7 @@ export default function HouseholdMcpTokens({ householdId, householdName, revisio
   function reset() {
     invalidate();
     setBusy(null);
+    setSent(false);
     setIssued(null);
     clearConfirmation();
     setError('');
@@ -225,6 +232,8 @@ export default function HouseholdMcpTokens({ householdId, householdName, revisio
     setLock(null);
     if (status === 403) {
       reset();
+      // The form goes with the permission (§403): its name is not kept as a draft nobody can see, edit or focus.
+      setName('');
       pending.current = null;
       setCandidates(null);
       setTokens([]);
@@ -252,6 +261,7 @@ export default function HouseholdMcpTokens({ householdId, householdName, revisio
     setError(reason === 'limit' ? '已達 10 把上限，正在更新清單…'
       : snapshot ? '沒有收到伺服器回應，正在確認 Token 是否已產生…' : '');
     void request<Token[]>(path, {}, (code, rows) => {
+      setSent(false);
       if (code !== 200 || !Array.isArray(rows)) {
         setList('error');
         setError(snapshot ? '無法確認 Token 是否已產生。請重新載入清單後再確認。' : '');
@@ -331,6 +341,7 @@ export default function HouseholdMcpTokens({ householdId, householdName, revisio
     const release = scope.begin(true);
     if (!release) return;
     setLock('create');
+    setSent(true);
     clearConfirmation();
     setCandidates(null);
     setStatus('');
@@ -342,6 +353,7 @@ export default function HouseholdMcpTokens({ householdId, householdName, revisio
     }, (code, result) => {
       if (code === 201 && result?.token) {
         pending.current = null;
+        setSent(false);
         // Never keep the POST response in the list after the reveal is dismissed.
         const { token, mcpEndpoint, ...metadata } = result;
         setTokens([metadata, ...tokens]);
@@ -356,6 +368,7 @@ export default function HouseholdMcpTokens({ householdId, householdName, revisio
         return;
       }
       pending.current = null;
+      setSent(false);
       if (code === 409) load('limit');
       else if (code === 400) {
         setError(invalidName);
