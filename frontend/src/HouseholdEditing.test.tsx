@@ -3,7 +3,7 @@ import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { StrictMode } from 'react';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 import AuthApp from './AuthApp';
 import { ROSTER_TIMEOUT } from './HouseholdMembership';
 import { UNAUTHORIZED_EVENT } from './network';
@@ -1721,4 +1721,41 @@ test('a late rename reads the household list behind the check, so no editor of t
   expect(screen.queryByText('家庭名稱已儲存。')).toBeNull();
   expect(screen.getByLabelText('顯示名稱')).toHaveValue('葵');
   expect(sent(server, 'PUT', '/api/households/cottage')).toHaveLength(0);
+});
+
+test.each([
+  ['rename', 'unreadable', '/api/households/home', '/api/households'],
+  ['rename', 'another 2xx', '/api/households/home', '/api/households'],
+  ['label', 'unreadable', '/api/households/home/members/me', '/api/households/home/members'],
+  ['label', 'another 2xx', '/api/households/home/members/me', '/api/households/home/members'],
+])('a %s whose %s answer comes after signing out reads nothing back with whoever is signed in now', async (kind, answer, put, read) => {
+  const server = serve();
+  let finish!: (response: Response) => void;
+  server.handle = (call) => call.method === 'PUT' && call.path === put ? new Promise<Response>((resolve) => { finish = resolve; }) : undefined;
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  const members = await ready();
+  if (kind === 'rename') {
+    const current = await section('目前家庭');
+    await user.click(within(current).getByRole('button', { name: '編輯家庭名稱' }));
+    await user.type(within(current).getByLabelText('家庭名稱'), '!');
+    await user.click(within(current).getByRole('button', { name: '儲存' }));
+  } else {
+    await user.click(within(members).getByRole('button', { name: '編輯角色標籤' }));
+    await user.type(within(members).getByLabelText('我的角色標籤'), '媽媽{Enter}');
+  }
+  await waitFor(() => expect(finish).toBeDefined());
+  act(() => { window.dispatchEvent(new Event(UNAUTHORIZED_EVENT)); });
+  expect(await screen.findByRole('heading', { name: '登入' })).toBeInTheDocument();
+  const reads = sent(server, 'GET', read).length;
+  const unauthorized = vi.fn();
+  window.addEventListener(UNAUTHORIZED_EVENT, unauthorized);
+  onTestFinished(() => window.removeEventListener(UNAUTHORIZED_EVENT, unauthorized));
+  await act(async () => finish(answer === 'unreadable' ? new Response('<html>', { status: 200 }) : empty(204)));
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  // The read that would confirm the write is never sent: it would carry the credentials of whoever signs in next.
+  expect(sent(server, 'GET', read)).toHaveLength(reads);
+  expect(unauthorized).not.toHaveBeenCalled();
+  expect(screen.getByText('登入已過期，請重新登入。')).toBeInTheDocument();
+  expect(screen.queryByText(/無法儲存/)).toBeNull();
 });

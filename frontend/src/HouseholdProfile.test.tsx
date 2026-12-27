@@ -1137,3 +1137,18 @@ test('a profile read answered 200 with a body that is not a session is a failure
   expect(events).toEqual({ unauthorized: 0, networkError: 0 });
   expect(screen.queryByRole('heading', { name: '家庭設定需要網路連線' })).toBeNull();
 });
+
+test.each(['unreadable', 'another 2xx'])('a profile save whose %s answer comes after signing out reads no session back', async (answer) => {
+  const server = serve();
+  const finish = await sendProfile(server);
+  act(() => { window.dispatchEvent(new Event(UNAUTHORIZED_EVENT)); });
+  expect(await screen.findByRole('heading', { name: '登入' })).toBeInTheDocument();
+  const sessionReads = () => server.calls.filter((call) => call.path === '/api/auth/session').length;
+  const reads = sessionReads();
+  const events = countEvents();
+  await act(async () => finish(answer === 'unreadable' ? new Response('<html>', { status: 200 }) : empty(204)));
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  expect(sessionReads()).toBe(reads);
+  expect(events).toEqual({ unauthorized: 0, networkError: 0 });
+  expect(screen.getByText('登入已過期，請重新登入。')).toBeInTheDocument();
+});

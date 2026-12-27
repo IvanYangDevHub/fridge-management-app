@@ -76,10 +76,13 @@ export type Verified<T> = { latest: T } | 'failed' | 'forbidden' | 'gone';
 
 /**
  * Reads the latest value after a PUT whose outcome is unknown; `pick` returns what the write would have saved, or
- * undefined when the server does not show it. A read that fails or takes too long confirms nothing; a 403, a 401 or a
+ * undefined when the server does not show it. Nothing is read once `current()` no longer holds (`gone`). A read that fails or takes too long confirms nothing; a 403, a 401 or a
  * lost connection is told apart, so the save hands it to the handler its PUT would have used.
  */
 export async function readBack<T>(path: string, current: () => boolean, pick: (data: unknown) => T | undefined): Promise<Verified<T>> {
+  // Signed out, another account or the page gone since the write was sent: nothing is read with whoever is signed in
+  // now, and somebody else has taken over.
+  if (!current()) return 'gone';
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), SAVE_TIMEOUT);
   try {
