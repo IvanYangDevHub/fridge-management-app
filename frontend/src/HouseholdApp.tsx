@@ -320,6 +320,13 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
     onOffline?.();
   }, [offline]);
 
+  // The page goes with the account (AuthApp keys it by user): a save answered after that belongs to nobody here.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
   const locked = writing || authBusy;
   const page: HouseholdPage = {
     editing, locked, success, lastField,
@@ -338,6 +345,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
       if (writeAway.current === away.current) setSuccess({ kind, message });
     },
     onDirty: (value) => { dirty.current = value; },
+    current: () => mounted.current,
     onSaving: setWritingNow,
     manage() {
       if (!confirmDiscard(!selected)) return false;
@@ -405,7 +413,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
       changeHouseholds((current) => current.map((entry) => entry.id === saved.id ? { ...entry, name: saved.name } : entry));
       page.saved('rename', '家庭名稱已儲存。');
       focusLater(byId('household-rename-entry'));
-    }, () => permissionChanged('write'));
+    }, () => permissionChanged('write'), page.current);
 
   const createForm = <form className="stack inline-form create-form" onSubmit={(event) => void create(event)}>
     <label htmlFor="household-create-name">家庭名稱</label>

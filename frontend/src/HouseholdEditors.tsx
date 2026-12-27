@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { FoodAvatar } from './FoodAvatar';
-import { appFetch, isNetworkError } from './network';
+import { currentFetch, isNetworkError } from './network';
 import { AVATARS, codePoints, DISPLAY_NAME, HOUSEHOLD_NAME, ROLE_LABEL, textError, type AvatarId, type TextRule } from './profile';
 
 /**
@@ -14,17 +14,27 @@ export const DISCARD_PROMPT = '有尚未儲存的變更，要放棄嗎？';
 /**
  * Sends one #64 PUT and hands a 200 body to `apply`; other answers become a SaveResult. `apply` returns a result of
  * its own when the 200 cannot count as saved (it names another account or household, or somebody else takes over).
+ * A 401 signs out and a lost connection goes offline only while `current()` holds (still the account that saved);
+ * only the request itself can be a lost connection: a 200 that cannot be read or applied is a failure to show.
  */
-export async function saveJson<T>(path: string, body: unknown, apply: (saved: T) => SaveResult | void, forbidden: () => SaveResult): Promise<SaveResult> {
+export async function saveJson<T>(path: string, body: unknown, apply: (saved: T) => SaveResult | void, forbidden: () => SaveResult,
+  current: () => boolean): Promise<SaveResult> {
+  let response: Response;
   try {
-    const response = await appFetch(path, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    if (response.ok) return apply(await response.json() as T) ?? 'saved';
-    if (response.status === 400) return 'invalid';
-    if (response.status === 403) return forbidden();
-    return response.status === 401 ? 'gone' : 'failed';
+    response = await currentFetch(current, path, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   } catch (error) {
     return isNetworkError(error) ? 'gone' : 'failed';
   }
+  if (response.ok) {
+    try {
+      return apply(await response.json() as T) ?? 'saved';
+    } catch {
+      return 'failed';
+    }
+  }
+  if (response.status === 400) return 'invalid';
+  if (response.status === 403) return forbidden();
+  return response.status === 401 ? 'gone' : 'failed';
 }
 
 /** True when the browser grows a textarea with its content by itself (CSS field-sizing). */

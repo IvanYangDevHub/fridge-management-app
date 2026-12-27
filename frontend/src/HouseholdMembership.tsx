@@ -30,6 +30,8 @@ export type HouseholdPage = {
   manage: () => boolean;
   /** A management write starts or ends: the page's other writes and editors wait meanwhile. */
   onWriting: (writing: boolean) => void;
+  /** Still the page of the account that opened it: a save's late 401 or lost connection speaks for the app only then. */
+  current: () => boolean;
 };
 
 type MembershipChange = {
@@ -217,7 +219,7 @@ export default function HouseholdMembership({ householdId, householdName, role, 
     if (checkRole(saved.role, 'write')) return 'gone';
     page.saved('role', '角色標籤已儲存。');
     focusLater(() => roleEntry.current);
-  }, () => onForbidden('write'));
+  }, () => onForbidden('write'), page.current);
 
   const owner = role === 'owner';
   /** Member management needs the household list and the own row to agree that this account owns the household. */

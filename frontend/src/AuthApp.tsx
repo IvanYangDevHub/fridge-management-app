@@ -5,7 +5,7 @@ import { OAuthAuthorize, OAuthNotice } from './OAuthAuthorize';
 import LegacyApp from './App';
 import HouseholdApp, { type AccountProfile, type HouseholdGuard } from './HouseholdApp';
 import { saveJson } from './HouseholdEditors';
-import { appFetch, isNetworkError, NETWORK_ERROR_EVENT, UNAUTHORIZED_EVENT } from './network';
+import { currentFetch, isNetworkError, UNAUTHORIZED_EVENT } from './network';
 import { isAvatarId, isDisplayName } from './profile';
 import { clearOfflineData, clearOtherAccountData, readOfflineHint, type OfflineHint } from './offlineData';
 import { UpdateContext, useServiceWorkerUpdate } from './UpdatePrompt';
@@ -161,18 +161,20 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
   /** Reads the session again for a profile the Google answer left incomplete (once, or when the family retries). */
   const readProfile = useCallback(async (userId: string) => {
     const request = ++profileRequest.current;
+    /** Signing out or in replaces this read: its 401 or lost connection then says nothing about the app now. */
+    const current = () => request === profileRequest.current;
     setProfileStatus('pending');
     try {
-      const response = await appFetch('/api/auth/session', { cache: 'no-store' });
+      const response = await currentFetch(current, '/api/auth/session', { cache: 'no-store' });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const read = await response.json() as Session;
-      if (request !== profileRequest.current) return;
+      if (!current()) return;
       if (read.userId !== userId) throw new Error('another account');
       // The request number changes with every sign-in and sign-out, so this is still the account that asked.
       setSession((current) => mergeProfile(current!, read));
       setProfileStatus('ready');
     } catch {
-      if (request === profileRequest.current) setProfileStatus('failed');
+      if (current()) setProfileStatus('failed');
     }
   }, []);
 
@@ -363,9 +365,10 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
     /** Still the account that saved, and not offline since: only then may its refusal check the sign-in again. */
     const stillCurrent = () => started === generation.current && startedAway === away.current;
     const userId = session!.userId;
+    const sameAccount = () => started === generation.current;
     return saveJson<{ id: string; displayName: string; avatarId: string }>('/api/auth/profile', profile, (saved) => {
       // Signed out or another account meanwhile: this editor is gone with the account it belonged to.
-      if (started !== generation.current) return 'gone';
+      if (!sameAccount()) return 'gone';
       // Another account's profile is not this one saved: the draft stays for another try.
       if (saved.id !== userId) return 'failed';
       // Newer than any session read still in flight.
@@ -378,7 +381,7 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
       // §403: the profile belongs to the signed-in account, so the sign-in is checked again; a 401 there signs out.
       void recheckSignIn(stillCurrent);
       return 'failed';
-    });
+    }, sameAccount);
   }
 
   /**
@@ -387,10 +390,9 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
    */
   async function recheckSignIn(stillCurrent: () => boolean) {
     try {
-      const response = await fetch('/api/auth/session', { cache: 'no-store' });
-      if (response.status === 401 && stillCurrent()) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
-    } catch (error) {
-      if (isNetworkError(error) && stillCurrent()) window.dispatchEvent(new Event(NETWORK_ERROR_EVENT));
+      await currentFetch(stillCurrent, '/api/auth/session', { cache: 'no-store' });
+    } catch {
+      // currentFetch has already gone offline if that is still this account's news; nothing else is shown.
     }
   }
 

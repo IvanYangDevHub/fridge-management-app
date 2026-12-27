@@ -971,3 +971,130 @@ test.each(['delete', 'create'] as const)('a %s answered after a permission check
   expect(within(account).queryByText('正在確認個人資料…')).toBeNull();
   expect(screen.getByLabelText('目前家庭')).toHaveValue(write === 'delete' ? 'cottage' : 'new');
 });
+
+const writes = {
+  profile: { path: '/api/auth/profile', open: '編輯個人資料', failure: '無法儲存個人資料，請再試一次。' },
+  rename: { path: '/api/households/home', open: '編輯家庭名稱', failure: '無法儲存家庭名稱，請再試一次。' },
+  label: { path: '/api/households/home/members/me', open: '編輯角色標籤', failure: '無法儲存角色標籤，請再試一次。' },
+};
+type Write = keyof typeof writes;
+
+/** Opens one of the #64 editors and sends it unchanged; the PUT gets whatever `answer` gives it. */
+async function sendWrite(server: ReturnType<typeof serve>, write: Write, answer: () => Response | Promise<Response>) {
+  const pending = server.handle;
+  server.handle = (call) => call.method === 'PUT' && call.path === writes[write].path ? answer() : pending?.(call);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: writes[write].open }));
+  await user.click(screen.getByRole('button', { name: '儲存' }));
+  await waitFor(() => expect(puts(server, writes[write].path)).toHaveLength(1));
+}
+
+test.each(Object.keys(writes) as Write[])('a %s answered 200 with a body that cannot be applied shows the failure and goes nowhere offline', async (write) => {
+  const server = serve();
+  render(<AuthApp />);
+  await accountCard();
+  await screen.findByRole('button', { name: '編輯角色標籤' });
+  const events = countEvents();
+  await sendWrite(server, write, () => json(null));
+  expect(await screen.findByText(writes[write].failure)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '重試' })).toBeEnabled();
+  expect(screen.queryByRole('heading', { name: '家庭設定需要網路連線' })).toBeNull();
+  expect(events).toEqual({ unauthorized: 0, networkError: 0 });
+});
+
+test('a profile save whose request fails without a network error is a failure, not offline', async () => {
+  const server = serve();
+  render(<AuthApp />);
+  await accountCard();
+  const events = countEvents();
+  await sendWrite(server, 'profile', () => { throw new DOMException('aborted', 'AbortError'); });
+  expect(await screen.findByText(writes.profile.failure)).toBeInTheDocument();
+  expect(events).toEqual({ unauthorized: 0, networkError: 0 });
+});
+
+/** Signs in through Google as `who`, the server's session following. */
+function googleAs(server: ReturnType<typeof serve>, who: () => Record<string, unknown>) {
+  const pending = server.handle;
+  server.handle = (call) => {
+    if (call.method === 'POST' && call.path === '/api/auth/google') {
+      server.session = who();
+      return json(server.session);
+    }
+    return pending?.(call);
+  };
+}
+
+test.each((Object.keys(writes) as Write[]).flatMap((write) => [[write, '401'], [write, 'network']]))(
+  'a %s answered with a %s after signing out and in as another account leaves that account alone', async (write, late) => {
+    installGoogle();
+    const server = serve();
+    let answer!: (response: Response) => void;
+    let fail!: (error: Error) => void;
+    render(<AuthApp />);
+    await accountCard();
+    await screen.findByRole('button', { name: '編輯角色標籤' });
+    await sendWrite(server, write as Write, () => new Promise<Response>((resolve, reject) => { answer = resolve; fail = reject; }));
+    act(() => { window.dispatchEvent(new Event(UNAUTHORIZED_EVENT)); });
+    googleAs(server, () => ({ userId: 'kazu', email: 'kazu@example.com', canClaimLegacy: false, displayName: '阿和', avatarId: 'egg' }));
+    await userEvent.setup().click(await screen.findByRole('button', { name: '使用 Google 登入' }));
+    const account = await accountCard();
+    expect(within(account).getByText('kazu@example.com')).toBeInTheDocument();
+    const events = countEvents();
+    await act(async () => {
+      if (late === '401') answer(empty(401));
+      else fail(new TypeError('Failed to fetch'));
+    });
+    expect(events).toEqual({ unauthorized: 0, networkError: 0 });
+    expect(screen.getByRole('heading', { name: '帳號' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: '家庭設定需要網路連線' })).toBeNull();
+  });
+
+test.each(['401', 'network'])('a profile read after Google sign-in answered with a %s after signing in as another account leaves that account alone', async (late) => {
+  installGoogle();
+  const server = serve();
+  server.session = null;
+  let answer!: (response: Response) => void;
+  let fail!: (error: Error) => void;
+  const accounts = [
+    { userId: 'aoi', email: 'aoi@example.com', canClaimLegacy: false },
+    { userId: 'kazu', email: 'kazu@example.com', canClaimLegacy: false, displayName: '阿和', avatarId: 'egg' },
+  ];
+  googleAs(server, () => accounts.shift()!);
+  const google = server.handle!;
+  server.handle = (call) => isProfileRead(call) && server.session?.userId === 'aoi'
+    ? new Promise<Response>((resolve, reject) => { answer = resolve; fail = reject; }) : google(call);
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await user.click(await screen.findByRole('button', { name: '使用 Google 登入' }));
+  await accountCard();
+  await waitFor(() => expect(answer).toBeDefined());
+  await user.click(screen.getByRole('button', { name: '登出' }));
+  await user.click(await screen.findByRole('button', { name: '使用 Google 登入' }));
+  const account = await accountCard();
+  expect(within(account).getByText('kazu@example.com')).toBeInTheDocument();
+  const events = countEvents();
+  await act(async () => {
+    if (late === '401') answer(empty(401));
+    else fail(new TypeError('Failed to fetch'));
+  });
+  expect(events).toEqual({ unauthorized: 0, networkError: 0 });
+  expect(within(account).getByRole('button', { name: '編輯個人資料' })).toBeEnabled();
+  expect(screen.queryByRole('heading', { name: '家庭設定需要網路連線' })).toBeNull();
+  expect(screen.queryByText('登入已過期，請重新登入。')).toBeNull();
+});
+
+test('a profile read answered 200 with a body that is not a session is a failure to retry, not offline', async () => {
+  installGoogle();
+  const server = serve();
+  server.session = null;
+  googleAs(server, () => ({ userId: 'aoi', email: 'aoi@example.com', canClaimLegacy: false }));
+  const google = server.handle!;
+  server.handle = (call) => isProfileRead(call) && server.session ? json(null) : google(call);
+  const events = countEvents();
+  render(<AuthApp />);
+  await userEvent.setup().click(await screen.findByRole('button', { name: '使用 Google 登入' }));
+  const account = await accountCard();
+  expect(await within(account).findByText('無法載入個人資料，請再試一次。')).toBeInTheDocument();
+  expect(events).toEqual({ unauthorized: 0, networkError: 0 });
+  expect(screen.queryByRole('heading', { name: '家庭設定需要網路連線' })).toBeNull();
+});

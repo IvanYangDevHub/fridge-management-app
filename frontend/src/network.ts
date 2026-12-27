@@ -7,14 +7,22 @@ export const UNAUTHORIZED_EVENT = 'fresh-days:unauthorized';
 export const isNetworkError = (error: unknown) => error instanceof TypeError;
 
 /** fetch() for the app's own API: tells the app when the network is gone or the session has ended. */
-export async function appFetch(...request: Parameters<typeof fetch>) {
+export function appFetch(...request: Parameters<typeof fetch>) {
+  return currentFetch(() => true, ...request);
+}
+
+/**
+ * appFetch for a request the app may have moved on from by the time it is answered (signed out, another account):
+ * the network and 401 events fire only while `current()` still holds, so a late answer tells the newer app nothing.
+ */
+export async function currentFetch(current: () => boolean, ...request: Parameters<typeof fetch>) {
   let response: Response;
   try {
     response = await fetch(...request);
   } catch (error) {
-    if (isNetworkError(error)) window.dispatchEvent(new Event(NETWORK_ERROR_EVENT));
+    if (isNetworkError(error) && current()) window.dispatchEvent(new Event(NETWORK_ERROR_EVENT));
     throw error;
   }
-  if (response.status === 401) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+  if (response.status === 401 && current()) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
   return response;
 }
