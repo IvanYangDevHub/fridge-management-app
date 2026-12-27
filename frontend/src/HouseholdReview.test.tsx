@@ -857,6 +857,137 @@ test('MF-06: a label cleared and answered 202 is saved once the roster shows it 
   expect(sent(server, 'PUT', '/api/households/home/members/me')[0].body).toEqual({ roleLabel: null });
 });
 
+// ── Codex review round 17: what an unknown outcome's read back is told apart from, and what it may confirm ─────────
+
+const readsBack = { '/api/auth/profile': '/api/auth/session', '/api/households/home': '/api/households', '/api/households/home/members/me': '/api/households/home/members' };
+/** The read that confirms an unknown outcome: the endpoint read back, uncached and with its own timeout signal. */
+const isReadBack = (call: Call, editor: Editor) => call.path === readsBack[editors[editor].path as keyof typeof readsBack]
+  && call.init?.cache === 'no-store' && Boolean(call.init.signal) && !call.init.method;
+/** Saves with `editor` answered 202, and answers its read back with `answer`. */
+async function saveReadBack(server: ReturnType<typeof serve>, editor: Editor, answer: () => Response | Promise<Response>) {
+  await save(server, editor, () => {
+    const pending = server.handle;
+    server.handle = (call) => isReadBack(call, editor) ? answer() : pending?.(call);
+    return empty(202);
+  });
+}
+
+test.each(['rename', 'label'] as const)('r17: a %s whose read back is refused with 403 checks permissions again, as its PUT would', async (editor) => {
+  const server = serve();
+  render(<AuthApp />);
+  await ready();
+  await saveReadBack(server, editor, () => empty(403));
+  expect(await screen.findByText('權限已變更，請重新載入家庭。')).toBeInTheDocument();
+  // The household list is read again for the permission check, besides the read back itself.
+  await waitFor(() => expect(sent(server, 'GET', '/api/households').filter((call) => call.init?.cache !== 'no-store')).toHaveLength(2));
+  expect(screen.queryByText(editors[editor].failure)).toBeNull();
+  expect(screen.queryByText(editors[editor].saved)).toBeNull();
+});
+
+test('r17: a profile whose read back is refused with 403 checks the sign-in again, as its PUT would', async () => {
+  const server = serve();
+  render(<AuthApp />);
+  await ready();
+  const rechecks = () => sent(server, 'GET', '/api/auth/session').filter((call) => call.init?.cache === 'no-store' && !call.init.signal);
+  expect(rechecks()).toHaveLength(0);
+  await saveReadBack(server, 'profile', () => empty(403));
+  expect(await screen.findByText(editors.profile.failure)).toBeInTheDocument();
+  await waitFor(() => expect(rechecks()).toHaveLength(1));
+  expect(screen.getByLabelText('顯示名稱')).toHaveValue('小葵!');
+});
+
+test.each(editorNames)('r17: a %s whose read back is answered 401 signs out, as its PUT would', async (editor) => {
+  const server = serve();
+  render(<AuthApp />);
+  await ready();
+  const events = countEvents();
+  await saveReadBack(server, editor, () => {
+    // Signed out on the server: the app reads the session again and finds nobody.
+    server.handle = (call) => call.path === '/api/auth/session' ? empty(401) : undefined;
+    return empty(401);
+  });
+  expect(await screen.findByRole('heading', { name: '登入' })).toBeInTheDocument();
+  expect(events.unauthorized).toBeGreaterThan(0);
+  expect(screen.queryByText(editors[editor].failure)).toBeNull();
+});
+
+test.each(editorNames)('r17: a %s whose read back never reaches the server goes offline, as its PUT would', async (editor) => {
+  const server = serve();
+  render(<AuthApp />);
+  await ready();
+  const events = countEvents();
+  await saveReadBack(server, editor, () => { throw new TypeError('Failed to fetch'); });
+  expect(await screen.findByText('家庭設定需要網路連線')).toBeInTheDocument();
+  expect(events.networkError).toBe(1);
+  expect(screen.queryByText(editors[editor].failure)).toBeNull();
+});
+
+test.each(editorNames)('r17: a %s whose read back is a 200 that cannot be read confirms nothing', async (editor) => {
+  const server = serve();
+  render(<AuthApp />);
+  await ready();
+  await saveReadBack(server, editor, () => new Response('<html>', { status: 200 }));
+  expect(await screen.findByText(editors[editor].failure)).toBeInTheDocument();
+  expect(screen.getByLabelText(editors[editor].field)).toHaveValue(editor === 'profile' ? '小葵!' : editor === 'rename' ? '木村家的冰箱!' : '!');
+});
+
+test.each([
+  ['the household listed twice, renamed and with another role', [{ id: 'home', name: '木村家的冰箱!', role: 'member' }, { id: 'home', name: '木村家的冰箱!', role: 'owner' }]],
+  ['the household listed twice, once renamed', [{ id: 'home', name: '木村家的冰箱!', role: 'owner' }, { id: 'home', name: '木村家的冰箱', role: 'owner' }]],
+  ['a malformed row besides the renamed household', [{ id: 'home', name: '木村家的冰箱!', role: 'owner' }, { id: 'cottage', name: '', role: 'guest' }]],
+])('r17: a rename read back with %s confirms nothing and keeps the draft', async (_, list) => {
+  const server = serve();
+  render(<AuthApp />);
+  await ready();
+  await saveReadBack(server, 'rename', () => json(list));
+  expect(await screen.findByText(editors.rename.failure)).toBeInTheDocument();
+  expect(screen.getByLabelText('家庭名稱')).toHaveValue('木村家的冰箱!');
+  expect(screen.getByRole('button', { name: '重試' })).toBeEnabled();
+  expect(screen.queryByText('權限已變更，請重新載入家庭。')).toBeNull();
+  expect(screen.getByLabelText('目前家庭')).toHaveDisplayValue('木村家的冰箱（擁有者）');
+});
+
+test.each([
+  ['another member listed twice', [ownRow('owner', { roleLabel: '!' }), kazu, { ...kazu, role: 'owner' }]],
+  ['a malformed row', [ownRow('owner', { roleLabel: '!' }), { userId: 'kazu', role: 'guest' }]],
+  ['a row that is not a member', [ownRow('owner', { roleLabel: '!' }), null]],
+])('r17: a label read back from a roster with %s confirms nothing and keeps the draft', async (_, roster) => {
+  const server = serve();
+  render(<AuthApp />);
+  await ready();
+  await saveReadBack(server, 'label', () => json(roster));
+  expect(await screen.findByText(editors.label.failure)).toBeInTheDocument();
+  expect(screen.getByLabelText('我的角色標籤')).toHaveValue('!');
+});
+
+test.each([
+  ['something that is not a list', { rows: [] }],
+  ['another member listed twice', [ownRow('owner'), kazu, { ...kazu, displayName: '另一個阿和' }]],
+  ['a row without a role', [ownRow('owner'), { userId: 'kazu', email: 'kazu@example.com' }]],
+  ['a row without an id', [ownRow('owner'), { ...kazu, userId: '' }]],
+  ['a row whose name cannot be shown', [ownRow('owner'), { ...kazu, displayName: { text: '阿和' } }]],
+  ['a row whose label the backend would not keep', [ownRow('owner'), { ...kazu, roleLabel: '一二三四五六七八九十一二三四五六七八九十一' }]],
+  ['a row that is not a member', [ownRow('owner'), null]],
+])('r17: a roster answered with %s fails and can be retried, showing none of it', async (_, roster) => {
+  const server = serve();
+  server.handle = (call) => call.path === '/api/households/home/members' ? json(roster) : undefined;
+  render(<AuthApp />);
+  const members = await section('成員');
+  expect(await within(members).findByText('無法載入家庭成員，請再試一次。')).toBeInTheDocument();
+  expect(within(members).queryByText('kazu@example.com')).toBeNull();
+  expect(screen.queryByText('權限已變更，請重新載入家庭。')).toBeNull();
+  server.handle = undefined;
+  await userEvent.setup().click(within(members).getByRole('button', { name: '重新載入成員' }));
+  expect(await within(members).findByText('kazu@example.com')).toBeInTheDocument();
+});
+
+test('r17: a roster whose own rows repeat is still a permission contradiction, not a roster that cannot be read', async () => {
+  const server = serve();
+  server.members.home = [ownRow('owner'), ownRow('owner', { email: 'aoi2@example.com' }), kazu];
+  render(<AuthApp />);
+  expect(await screen.findByText('權限已變更，請重新載入家庭。')).toBeInTheDocument();
+});
+
 test('MF-02: retrying a failed household list waits for a save still in flight', async () => {
   const server = serve();
   let finishSave!: (response: Response) => void;

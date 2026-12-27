@@ -19,11 +19,12 @@ export const SAVE_TIMEOUT = 15_000;
  * its own when the 200 cannot count as saved (it names another account or household, or somebody else takes over).
  * Only a 200 is the contract's success. When the outcome is unknown (another 2xx, a body that cannot be read, no answer
  * in time) the write may have landed, so before the family may send it again `verify` reads the latest value: one
- * that matches what was sent is applied as saved, anything else is a failure to retry.
+ * that matches what was sent is applied as saved, anything else is a failure to retry. A read refused with 403 goes to
+ * `forbidden` as the PUT's own 403 would, and a read answered 401 or never reaching the server is `gone` as theirs is.
  * A 401 signs out and a lost connection goes offline only while `current()` holds (still the account that saved).
  */
 export async function saveJson<T>(path: string, body: unknown, apply: (saved: T) => SaveResult | void, forbidden: () => SaveResult,
-  current: () => boolean, verify: () => Promise<T | undefined>): Promise<SaveResult> {
+  current: () => boolean, verify: () => Promise<Verified<T>>): Promise<SaveResult> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), SAVE_TIMEOUT);
   const applied = (saved: T): SaveResult => {
@@ -34,8 +35,9 @@ export async function saveJson<T>(path: string, body: unknown, apply: (saved: T)
     }
   };
   const confirm = async () => {
-    const latest = await verify();
-    return latest === undefined ? 'failed' : applied(latest);
+    const read = await verify();
+    if (read === 'forbidden') return forbidden();
+    return typeof read === 'object' ? applied(read.latest) : read;
   };
   try {
     let response: Response;
@@ -67,17 +69,34 @@ export async function saveJson<T>(path: string, body: unknown, apply: (saved: T)
 }
 
 /**
- * Reads the latest value after a PUT whose outcome is unknown; `pick` returns what the write would have saved, or
- * undefined when the server does not show it. A read that fails or takes too long confirms nothing.
+ * What reading the latest value after an unknown outcome showed: the value the write would have saved, nothing that
+ * confirms it (`failed`), a refusal of the household (`forbidden`), or a sign-out or lost connection (`gone`).
  */
-export async function readBack<T>(path: string, current: () => boolean, pick: (data: unknown) => T | undefined): Promise<T | undefined> {
+export type Verified<T> = { latest: T } | 'failed' | 'forbidden' | 'gone';
+
+/**
+ * Reads the latest value after a PUT whose outcome is unknown; `pick` returns what the write would have saved, or
+ * undefined when the server does not show it. A read that fails or takes too long confirms nothing; a 403, a 401 or a
+ * lost connection is told apart, so the save hands it to the handler its PUT would have used.
+ */
+export async function readBack<T>(path: string, current: () => boolean, pick: (data: unknown) => T | undefined): Promise<Verified<T>> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), SAVE_TIMEOUT);
   try {
-    const response = await currentFetch(current, path, { cache: 'no-store', signal: controller.signal });
-    return response.status === 200 ? pick(await response.json()) : undefined;
+    let response: Response;
+    try {
+      response = await currentFetch(current, path, { cache: 'no-store', signal: controller.signal });
+    } catch (error) {
+      // Only the request itself can be a lost connection (currentFetch has told the app); a timeout confirms nothing.
+      return isNetworkError(error) ? 'gone' : 'failed';
+    }
+    if (response.status === 403) return 'forbidden';
+    if (response.status === 401) return 'gone';
+    if (response.status !== 200) return 'failed';
+    const latest = pick(await response.json());
+    return latest === undefined ? 'failed' : { latest };
   } catch {
-    return undefined;
+    return 'failed';
   } finally {
     clearTimeout(timer);
   }

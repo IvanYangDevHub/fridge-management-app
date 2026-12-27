@@ -598,9 +598,10 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
       page.saved('rename', '家庭名稱已儲存。');
       focusLater(byId('household-rename-entry'));
     }, () => permissionChanged('write'), page.current,
-    // No clear answer: the household list shows whether the name landed.
+    // No clear answer: the household list shows whether the name landed, but only a list that could be applied as it is
+    // (every row valid, each household once) vouches for it.
     () => readBack('/api/households', page.current, (data) => {
-      const row = Array.isArray(data) ? data.find((entry) => isHousehold(entry) && entry.id === household.id) as Household | undefined : undefined;
+      const row = isSummary(data) ? data.find((entry) => entry.id === household.id) : undefined;
       return row?.name === newName ? row : undefined;
     }));
 

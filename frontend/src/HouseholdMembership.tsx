@@ -67,6 +67,23 @@ export function ownRows<T extends Pick<Member, 'userId'>>(members: T[], userId: 
   return userId ? members.filter((member) => member.userId === userId) : [];
 }
 
+const optionalText = (value: unknown) => value === undefined || value === null || typeof value === 'string';
+/** A member row as the roster must answer it (§成員讀取): an id, an email, a role and a label the backend would keep. */
+const isMember = (value: unknown): value is Member => typeof value === 'object' && value !== null
+  && typeof (value as Member).userId === 'string' && (value as Member).userId !== '' && typeof (value as Member).email === 'string'
+  && isRole((value as Member).role) && ((value as Member).roleLabel === undefined || isRoleLabel((value as Member).roleLabel))
+  && optionalText((value as Member).displayName) && optionalText((value as Member).avatarId);
+
+/**
+ * A roster that can be shown: valid rows, each other member listed once. Rows repeating this account's own id are kept,
+ * since they are a contradiction ownRows and checkRole settle (§403), not a roster that cannot be read.
+ */
+export function isRoster(value: unknown, userId: string | undefined): value is Member[] {
+  if (!Array.isArray(value) || !value.every(isMember)) return false;
+  const others = value.filter((member) => member.userId !== userId);
+  return new Set(others.map((member) => member.userId)).size === others.length;
+}
+
 export default function HouseholdMembership({ householdId, householdName, role, userId, self, page, reread, onRemove, onTransfer, onForbidden,
   onAgreed, onRoster, onMissed, restricted = false }: {
   householdId: string;
@@ -150,8 +167,10 @@ export default function HouseholdMembership({ householdId, householdName, role, 
           return;
         }
         if (!response.ok) throw new Error('HTTP ' + response.status);
-        const roster = await response.json() as Member[];
+        const roster: unknown = await response.json();
         if (id !== request.current) return;
+        // Not a roster that can be shown (§成員讀取): the read fails and can be retried.
+        if (!isRoster(roster, userId)) throw new Error('invalid roster');
         setMembers(roster);
         setLoadState('loaded');
         checkRole(roster, 'read');
@@ -268,9 +287,10 @@ export default function HouseholdMembership({ householdId, householdName, role, 
     page.saved('role', '角色標籤已儲存。');
     focusLater(() => roleEntry.current);
   }, () => onForbidden('write'), page.current,
-  // No clear answer: the roster shows whether the label landed, as this account's one row with exactly that label.
+  // No clear answer: the roster shows whether the label landed, as this account's one row with exactly that label in a
+  // roster that could be shown as it is.
   () => readBack(path, page.current, (data) => {
-    const own = Array.isArray(data) ? ownRows(data as Member[], userId) : [];
+    const own = isRoster(data, userId) ? ownRows(data, userId) : [];
     return own.length === 1 && (own[0].roleLabel ?? null) === (label || null) ? own[0] : undefined;
   }));
 
