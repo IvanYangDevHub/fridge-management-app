@@ -142,6 +142,28 @@ function Startup() {
     }
   }, []);
 
+  /**
+   * An app opened offline knows no Google client ID. Once its session ends (a 401, signing out, deleting the account),
+   * the start-up read or reconnect check that would have brought one is replaced, so the product mode is read again on
+   * its own: the sign-in page then becomes the online one, with the session still ended. Failing, it offers a retry.
+   */
+  const [configFailed, setConfigFailed] = useState(false);
+  const configReading = useRef(false);
+  const readConfig = useCallback(async () => {
+    if (configReading.current) return;
+    configReading.current = true;
+    setConfigFailed(false);
+    try {
+      const product: Product = await checked(await fetch('/api/auth/config', { cache: 'no-store' })).json();
+      // Nothing else can change an ended offline session meanwhile: signing in needs this very client ID.
+      setStartup(product.mode === 'phase-one' ? product : { ...product, session: null });
+    } catch {
+      setConfigFailed(true);
+    } finally {
+      configReading.current = false;
+    }
+  }, []);
+
   if (location.pathname === OAUTH_AUTHORIZE_PATH) {
     if (window.top !== window.self) return <OAuthNotice kind="framed" />;
     if (startup.mode === 'phase-one') return <OAuthNotice kind="legacy" />;
@@ -153,7 +175,8 @@ function Startup() {
   // read or a reconnect's check answering later may no longer bring back the session that ended.
   const sessionChanged = () => { sessionRead.current++; };
   if (startup.mode === 'phase-two') return <GoogleSignIn clientId={startup.googleClientId} initialSession={startup.session} onSessionChanged={sessionChanged} />;
-  if (startup.mode === 'offline') return <GoogleSignIn clientId="" initialSession={startup.session} offline recheck={recheck} onSessionChanged={sessionChanged} />;
+  if (startup.mode === 'offline') return <GoogleSignIn clientId="" initialSession={startup.session} offline recheck={recheck} onSessionChanged={sessionChanged}
+    signInConfig={{ failed: configFailed, read: readConfig }} />;
 
   return <main className="app-shell startup"><section className="card">
     <h1 className="brand">鮮日子</h1>
@@ -165,11 +188,16 @@ function Startup() {
   </section></main>;
 }
 
-function GoogleSignIn({ clientId, initialSession, offline = false, recheck, onSessionChanged }: {
+function GoogleSignIn({ clientId, initialSession, offline = false, recheck, onSessionChanged, signInConfig }: {
   clientId: string; initialSession: Session | null; offline?: boolean; recheck?: (userId: string, live: () => boolean) => Promise<boolean>;
   /** A sign-in succeeded or the session ended: a start-up read or reconnect check still in flight may no longer replace it. */
   onSessionChanged: () => void;
+  /** Opened offline, without a client ID: `read()` fetches one once the session ends; `failed` when that read failed. */
+  signInConfig?: { failed: boolean; read: () => void };
 }) {
+  /** The latest one: the 401 handler registered at mount outlives the app opened offline becoming the online one. */
+  const signInConfigNow = useRef(signInConfig);
+  signInConfigNow.current = signInConfig;
   const [session, setSession] = useState(initialSession);
   /** A session read at start-up is the profile's first reading already; only a Google answer may need another (§64). */
   const [profileStatus, setProfileStatus] = useState<ProfileStatus>('ready');
@@ -297,6 +325,7 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck, onSe
     setJoined(null);
     setConfirmAccountDeletion(false);
     dropStep();
+    signInConfigNow.current?.read();
   }
 
   /**
@@ -554,12 +583,14 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck, onSe
     }
   }
 
+  // No client ID yet (opened offline, its configuration still to come): Google Identity Services is not set up without one.
+  const googleButton = !clientId && signInConfig ? <ConfigRetry failed={signInConfig.failed} retry={signInConfig.read} />
+    : <GoogleButton clientId={clientId} onCredential={signIn} />;
   if (location.pathname === OAUTH_AUTHORIZE_PATH) return <OAuthAuthorize session={session} updateSession={setSession}
-    message={message} signOut={signOut} signIn={<div inert={busy}><GoogleButton clientId={clientId} onCredential={signIn} /></div>} />;
+    message={message} signOut={signOut} signIn={<div inert={busy}>{googleButton}</div>} />;
 
   if (session === null) {
-    return <SignInPage invited={Boolean(invitationToken)} busy={busy} message={message}
-      googleButton={<GoogleButton clientId={clientId} onCredential={signIn} />} />;
+    return <SignInPage invited={Boolean(invitationToken)} busy={busy} message={message} googleButton={googleButton} />;
   }
 
   const locked = busy || householdWriting;
@@ -735,6 +766,11 @@ function Scenes() {
       </li>
     </ul>
   </div></section>;
+}
+
+/** Where the Google button goes while its client ID is still read: nothing, or the same failure and retry as the button's. */
+function ConfigRetry({ failed, retry }: { failed: boolean; retry: () => void }) {
+  return failed ? <><p role="alert">無法載入 Google 登入，請再試一次。</p><button className="secondary" onClick={retry}>重試</button></> : null;
 }
 
 function GoogleButton({ clientId, onCredential }: { clientId: string; onCredential: (credential: string) => Promise<void> }) {
