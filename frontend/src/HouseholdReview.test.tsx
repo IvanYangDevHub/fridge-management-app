@@ -1867,3 +1867,100 @@ test('R25: a household name submitted in the moment its roster has permissions c
   expect(screen.queryByLabelText('家庭名稱')).toBeNull();
   expect(await screen.findByText('權限已變更，請重新載入家庭。')).toBeInTheDocument();
 });
+
+// ── Codex review round 26 ──────────────────────────────────────────────────────────────────────────────────────────
+
+/** The cottage's roster answers 403 to its first read and agrees after that: one check settles it. */
+function refuseCottageOnce(server: ReturnType<typeof serve>, before?: (call: Call) => Response | Promise<Response> | undefined) {
+  let reads = 0;
+  server.handle = (call) => {
+    if (call.method === 'GET' && call.path === '/api/households/cottage/members' && ++reads === 1) return empty(403);
+    return before?.(call);
+  };
+}
+/** The cottage is open and trusted: its first contradiction read the household list again, and its roster agreed. */
+async function cottageChecked(server: ReturnType<typeof serve>, reads: number) {
+  // Queried from the page each time: the members section goes while the household list is read again.
+  await waitFor(() => expect(sent(server, 'GET', '/api/households/cottage/members')).toHaveLength(2));
+  expect(await screen.findByRole('button', { name: '退出家庭' })).toBeInTheDocument();
+  expect(await screen.findByText('kazu@example.com')).toBeInTheDocument();
+  expect(screen.getByLabelText('目前家庭')).toHaveValue('cottage');
+  expect(sent(server, 'GET', '/api/households')).toHaveLength(reads);
+  expect(screen.queryByRole('button', { name: '重新驗證權限' })).toBeNull();
+}
+
+test('R26: a household opened by itself once the one checked is no longer listed has its own contradiction checked', async () => {
+  const server = serve();
+  // The home roster refuses, and the household list read again no longer has the home: the cottage opens by itself.
+  refuseCottageOnce(server, (call) => {
+    if (call.method !== 'GET' || call.path !== '/api/households/home/members') return undefined;
+    server.households = server.households.filter((household) => household.id !== 'home');
+    return empty(403);
+  });
+  render(<AuthApp />);
+  await cottageChecked(server, 3);
+  expect(screen.queryByRole('option', { name: /木村家的冰箱/ })).toBeNull();
+});
+
+test.each([
+  ['刪除家庭', 'owner', 'DELETE /api/households/home?confirm=true'],
+  ['退出家庭', 'member', 'DELETE /api/households/home/members/me'],
+])('R26: the household opened after %s while its check was unsettled has its own contradiction checked', async (action, role, write) => {
+  const server = serve();
+  server.households[0].role = role;
+  server.members.home = role === 'owner' ? [ownRow('owner'), kazu] : [ownRow('member'), { ...kazu, role: 'owner' }];
+  const [method, path] = write.split(' ');
+  // The home was checked once and its roster read that follows is still on the way when the family leaves it.
+  let homeReads = 0;
+  refuseCottageOnce(server, (call) => {
+    if (call.method === method && call.path === path) {
+      server.households = server.households.filter((household) => household.id !== 'home');
+      return empty(204);
+    }
+    if (call.method !== 'GET' || call.path !== '/api/households/home/members') return undefined;
+    return ++homeReads === 1 ? empty(403) : hang(call.init);
+  });
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await waitFor(() => expect(homeReads).toBe(2));
+  expect(sent(server, 'GET', '/api/households')).toHaveLength(2);
+  const members = await section('成員');
+  await user.click(within(members).getByRole('button', { name: action }));
+  await user.click(within(members).getByRole('button', { name: '確認' + action }));
+  await cottageChecked(server, 3);
+  expect(sent(server, method, path)).toHaveLength(1);
+});
+
+test('R26: a household created while another stays unresolved has its own contradiction checked', async () => {
+  const server = serve();
+  let reads = 0;
+  server.handle = (call) => {
+    if (call.method !== 'GET') return undefined;
+    if (call.path === '/api/households/home/members') return empty(403);
+    return call.path === '/api/households/new/members' && ++reads === 1 ? empty(403) : undefined;
+  };
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await screen.findByRole('button', { name: '重新驗證權限' });
+  expect(sent(server, 'GET', '/api/households')).toHaveLength(2);
+  await user.click(screen.getByRole('button', { name: '建立新家庭' }));
+  await user.type(screen.getByLabelText('家庭名稱'), '新家');
+  await user.click(screen.getByRole('button', { name: '建立家庭' }));
+  expect(await within(await section('成員')).findByRole('button', { name: '刪除家庭' })).toBeInTheDocument();
+  expect(screen.getByLabelText('目前家庭')).toHaveValue('new');
+  expect(sent(server, 'GET', '/api/households')).toHaveLength(3);
+  expect(sent(server, 'GET', '/api/households/new/members')).toHaveLength(2);
+  expect(screen.getByRole('button', { name: '編輯家庭名稱' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '重新驗證權限' })).toBeNull();
+});
+
+test('R26: a household switched to while another stays unresolved has its own contradiction checked', async () => {
+  const server = serve();
+  refuseCottageOnce(server, (call) => call.method === 'GET' && call.path === '/api/households/home/members' ? empty(403) : undefined);
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await screen.findByRole('button', { name: '重新驗證權限' });
+  expect(sent(server, 'GET', '/api/households')).toHaveLength(2);
+  await user.selectOptions(screen.getByLabelText('目前家庭'), 'cottage');
+  await cottageChecked(server, 3);
+});

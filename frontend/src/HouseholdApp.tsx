@@ -354,8 +354,8 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
 
   /**
    * The household list was already read again for a permission change that nothing has settled since: neither the
-   * family (opening an editor, switching households, reading the household list) nor a roster whose own row agrees
-   * with the household list.
+   * family (opening an editor, reading the household list), another household opening (switched to, or opened by itself)
+   * nor a roster whose own row agrees with the household list.
    */
   const recheckedPermission = useRef(false);
   /**
@@ -467,6 +467,10 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
   const selected = households.find((household) => household.id === selectedId) ?? households[0];
   const selectedNow = useRef(selected?.id);
   selectedNow.current = selected?.id;
+  // Another household opened, by the family or by itself (the one checked is no longer listed, a household was created,
+  // left, deleted or removed): what was checked for the household before says nothing about this one, whose first
+  // contradiction reads the household list again.
+  useEffect(() => { recheckedPermission.current = false; }, [selected?.id]);
   const restricted = Boolean(selected) && suspects.has(selected.id);
   const listHousehold = loaded ? selected : useHint ? offlineHousehold : undefined;
   const listHouseholdNow = useRef(listHousehold?.id);
@@ -691,7 +695,6 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
               clearSections();
               setSuccess(null);
               setPermission('');
-              recheckedPermission.current = false;
               setSelectedId(event.target.value);
             }}>
               {households.map((household) => <option value={household.id} key={household.id}>
