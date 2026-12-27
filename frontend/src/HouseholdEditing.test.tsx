@@ -1115,11 +1115,10 @@ test.each(['rename', 'role'])('a late refused roster still drops the household\'
   expect(confirm).not.toHaveBeenCalled();
 });
 
-test.each(['refused', 'disagreeing'])('a roster still %s after the check stops reading by itself, yet a refused delete checks permissions again', async (kind) => {
+test.each(['refused', 'disagreeing'])('a roster still %s after the check stops reading by itself and keeps owner controls away until the family checks again', async (kind) => {
   const server = serve();
   server.handle = (call) => {
     if (call.method === 'GET' && call.path === '/api/households/home/members') return lateRoster(kind);
-    return call.method === 'DELETE' && call.path === '/api/households/home?confirm=true' ? empty(403) : undefined;
   };
   const user = userEvent.setup();
   render(<AuthApp />);
@@ -1128,17 +1127,23 @@ test.each(['refused', 'disagreeing'])('a roster still %s after the check stops r
   expect(await within(members).findByRole('alert')).toHaveTextContent('無法載入家庭成員，請再試一次。');
   expect(sent(server, 'GET', '/api/households')).toHaveLength(2);
   expect(sent(server, 'GET', '/api/households/home/members')).toHaveLength(2);
+  // The household list still says owner, but nothing it would allow an owner is offered while that is unresolved.
+  expect(screen.queryByRole('button', { name: '編輯家庭名稱' })).toBeNull();
+  expect(screen.queryByRole('heading', { name: '邀請家人' })).toBeNull();
+  expect(within(members).queryByRole('button', { name: '刪除家庭' })).toBeNull();
+  expect(within(members).queryByRole('button', { name: '退出家庭' })).toBeNull();
+  expect(screen.getByText('無法確認你在這個家庭的權限，管理功能已暫停。')).toBeInTheDocument();
 
-  // The family deletes the household and is refused: that is new, so the household list is read again.
-  await user.click(within(members).getByRole('button', { name: '刪除家庭' }));
-  await user.click(within(members).getByRole('button', { name: '確認刪除家庭' }));
-  expect(await screen.findByText('權限已變更，請重新載入家庭。')).toHaveFocus();
+  // The family asks for another check: the household list is read once more, and a roster that still disagrees keeps
+  // the controls away without reading again by itself.
+  await user.click(screen.getByRole('button', { name: '重新驗證權限' }));
   await waitFor(() => expect(sent(server, 'GET', '/api/households/home/members')).toHaveLength(3));
   const again = await section('成員');
   expect(await within(again).findByRole('alert')).toHaveTextContent('無法載入家庭成員，請再試一次。');
-  // The roster read after it still disagrees, which is not read again by itself.
-  expect(sent(server, 'GET', '/api/households/home/members')).toHaveLength(3);
   expect(sent(server, 'GET', '/api/households')).toHaveLength(3);
+  expect(sent(server, 'GET', '/api/households/home/members')).toHaveLength(3);
+  expect(within(again).queryByRole('button', { name: '刪除家庭' })).toBeNull();
+  expect(screen.getByRole('button', { name: '重新驗證權限' })).toBeInTheDocument();
 });
 
 test('reading the household list again from the OAuth card lets a later refused roster be checked once more', async () => {

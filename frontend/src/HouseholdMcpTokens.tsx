@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { flushSync } from 'react-dom';
-import { appFetch } from './network';
+import { useDraft, useHouseholdScope } from './householdScope';
 import { Banner, icons } from './ui';
 
 const MCP_TOKEN_LIMIT = 10;
@@ -151,6 +151,11 @@ export default function HouseholdMcpTokens({ householdId, householdName, onForbi
   const disabled = list !== 'ready' || full;
   const creating = busy === 'create' || busy === 'verify';
   const refreshing = busy === 'refresh' || busy === 'verify';
+  const scope = useHouseholdScope();
+  const nameField = useRef<HTMLInputElement>(null);
+  // A token name not sent yet goes with this card; once sent it is no longer a draft, so switching households while
+  // the token is generated still aborts it without asking (§其他掛載邊界).
+  useDraft(name.trim() !== '' && !creating, () => setName(''), nameField);
 
   useLayoutEffect(() => {
     if (!focus.current) return;
@@ -208,7 +213,7 @@ export default function HouseholdMcpTokens({ householdId, householdName, onForbi
     let status = 0;
     let data: T | undefined;
     try {
-      const response = await appFetch(url, { ...init, signal });
+      const response = await scope.fetch(url, { ...init, signal });
       if (response.ok && response.status !== 204) data = await response.json();
       status = response.status;
     } catch {
@@ -309,6 +314,9 @@ export default function HouseholdMcpTokens({ householdId, householdName, onForbi
       focus.current = 'mcp-name';
       return;
     }
+    // The one write switching households may abort: it holds the page's lock as a cancellable one.
+    const release = scope.begin(true);
+    if (!release) return;
     setLock('create');
     clearConfirmation();
     setCandidates(null);
@@ -340,7 +348,7 @@ export default function HouseholdMcpTokens({ householdId, householdName, onForbi
         setError(invalidName);
         focus.current = 'mcp-name';
       } else setError('無法產生 Token，請再試一次。');
-    });
+    }).finally(release);
   }
 
   function hide() {
@@ -362,6 +370,8 @@ export default function HouseholdMcpTokens({ householdId, householdName, onForbi
 
   function revoke(item: Token, index: number) {
     if (lock.current) return;
+    const release = scope.begin();
+    if (!release) return;
     setLock('revoke');
     setFailedId('');
     void request(`${path}/${item.id}`, { method: 'DELETE' }, (code) => {
@@ -385,7 +395,7 @@ export default function HouseholdMcpTokens({ householdId, householdName, onForbi
       const next = remaining[index] ?? remaining[index - 1];
       if (!hideOpen.current) focus.current = next ? `mcp-revoke-${next.id}` : 'mcp-name';
       if (code === 404) load('removed');
-    });
+    }).finally(release);
   }
 
   function row(item: Token, index: number) {
@@ -415,7 +425,7 @@ export default function HouseholdMcpTokens({ householdId, householdName, onForbi
       {confirming && <div className="confirm-block" id={`mcp-confirm-${id}`}>
         <p id={`mcp-prompt-${id}`}>撤銷「{name}」（<code className="mcp-prefix">{tokenPrefix}…</code>）後，Agent 無法再用這把 Token 發出新請求，而且無法復原。之後要再連線，需要產生新的 Token。</p>
         <div className="confirm-actions">
-          <button id="mcp-confirm-revoke" className={revoking ? 'primary is-busy' : 'primary'} aria-disabled={!!busy}
+          <button id="mcp-confirm-revoke" className={revoking ? 'primary is-busy' : 'primary'} aria-disabled={!!busy || scope.locked}
             onClick={() => revoke(item, index)}>{revoking ? <><i className="spinner" aria-hidden="true" />撤銷中…</> : '確認撤銷'}</button>
           <button id="mcp-cancel" className="secondary" aria-describedby={`mcp-prompt-${id}`} aria-disabled={!!busy} onClick={cancel}>取消</button>
         </div>
@@ -445,14 +455,18 @@ export default function HouseholdMcpTokens({ householdId, householdName, onForbi
           focus.current = 'mcp-hide-cancel';
         }}>我已複製，隱藏 Token</button>}
       </div> : list !== 'forbidden' && <form className="form-grid mcp-create" id="mcp-form" noValidate onSubmit={create}>
-        <label className="full">Token 名稱<input id="mcp-name" maxLength={MCP_TOKEN_NAME_MAX} placeholder="例如 Grok Bot"
+        <label className="full">Token 名稱<input ref={nameField} id="mcp-name" maxLength={MCP_TOKEN_NAME_MAX} placeholder="例如 Grok Bot"
           autoComplete="off" enterKeyHint="done" value={name} disabled={disabled} readOnly={!!busy && !disabled}
           aria-describedby={['mcp-name-hint', full && 'mcp-limit', error && 'mcp-create-error'].filter(Boolean).join(' ')}
-          aria-invalid={error === invalidName} onChange={(event) => { setName(event.target.value); setError(''); }} />
+          aria-invalid={error === invalidName} onChange={(event) => {
+            scope.edited(event.currentTarget);
+            setName(event.target.value);
+            setError('');
+          }} />
           <small id="mcp-name-hint">用來分辨是哪個 Agent 在連線，最多 50 字。</small></label>
         {full && <p className="mcp-limit" id="mcp-limit">{icons.alert}<span>{limitMessage}</span></p>}
         <button className={creating ? 'primary is-busy' : 'primary'} id="mcp-submit" type="submit"
-          disabled={disabled || (!busy && !name.trim())} aria-disabled={!!busy}>
+          disabled={disabled || (!busy && !name.trim())} aria-disabled={!!busy || scope.locked}>
           {creating ? <><i className="spinner" aria-hidden="true" />{busy === 'create' ? '產生中…' : '確認中…'}</> : '產生 Token'}
         </button>
         {error && <p className="field-error" role={refreshing ? 'status' : 'alert'} id="mcp-create-error">{error}</p>}

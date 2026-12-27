@@ -11,30 +11,76 @@ export type SaveResult = 'saved' | 'invalid' | 'failed' | 'gone';
 
 export const DISCARD_PROMPT = '有尚未儲存的變更，要放棄嗎？';
 
+/** A #64 PUT (or the read that confirms it) never hangs on "儲存中…": after this long its outcome is unknown. */
+export const SAVE_TIMEOUT = 15_000;
+
 /**
- * Sends one #64 PUT and hands a 200 body to `apply`; other answers become a SaveResult. `apply` returns a result of
+ * Sends one #64 PUT and hands its 200 body to `apply`; other answers become a SaveResult. `apply` returns a result of
  * its own when the 200 cannot count as saved (it names another account or household, or somebody else takes over).
- * A 401 signs out and a lost connection goes offline only while `current()` holds (still the account that saved);
- * only the request itself can be a lost connection: a 200 that cannot be read or applied is a failure to show.
+ * Only a 200 is the contract's success. When the outcome is unknown (another 2xx, a body that cannot be read, no answer
+ * in time) the write may have landed, so before the family may send it again `verify` reads the latest value: one
+ * that matches what was sent is applied as saved, anything else is a failure to retry.
+ * A 401 signs out and a lost connection goes offline only while `current()` holds (still the account that saved).
  */
 export async function saveJson<T>(path: string, body: unknown, apply: (saved: T) => SaveResult | void, forbidden: () => SaveResult,
-  current: () => boolean): Promise<SaveResult> {
-  let response: Response;
-  try {
-    response = await currentFetch(current, path, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  } catch (error) {
-    return isNetworkError(error) ? 'gone' : 'failed';
-  }
-  if (response.ok) {
+  current: () => boolean, verify: () => Promise<T | undefined>): Promise<SaveResult> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), SAVE_TIMEOUT);
+  const applied = (saved: T): SaveResult => {
     try {
-      return apply(await response.json() as T) ?? 'saved';
+      return apply(saved) ?? 'saved';
     } catch {
       return 'failed';
     }
+  };
+  const confirm = async () => {
+    const latest = await verify();
+    return latest === undefined ? 'failed' : applied(latest);
+  };
+  try {
+    let response: Response;
+    try {
+      response = await currentFetch(current, path, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: controller.signal,
+      });
+    } catch (error) {
+      // Only the request itself can be a lost connection; a timeout leaves the outcome unknown.
+      if (isNetworkError(error)) return 'gone';
+      return confirm();
+    }
+    if (response.status === 200) {
+      let saved: T;
+      try {
+        saved = await response.json() as T;
+      } catch {
+        return confirm();
+      }
+      return applied(saved);
+    }
+    if (response.ok) return confirm();
+    if (response.status === 400) return 'invalid';
+    if (response.status === 403) return forbidden();
+    return response.status === 401 ? 'gone' : 'failed';
+  } finally {
+    clearTimeout(timer);
   }
-  if (response.status === 400) return 'invalid';
-  if (response.status === 403) return forbidden();
-  return response.status === 401 ? 'gone' : 'failed';
+}
+
+/**
+ * Reads the latest value after a PUT whose outcome is unknown; `pick` returns what the write would have saved, or
+ * undefined when the server does not show it. A read that fails or takes too long confirms nothing.
+ */
+export async function readBack<T>(path: string, current: () => boolean, pick: (data: unknown) => T | undefined): Promise<T | undefined> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), SAVE_TIMEOUT);
+  try {
+    const response = await currentFetch(current, path, { cache: 'no-store', signal: controller.signal });
+    return response.status === 200 ? pick(await response.json()) : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** True when the browser grows a textarea with its content by itself (CSS field-sizing). */
@@ -63,8 +109,11 @@ type EditorProps = {
   blocked?: boolean;
   /** Where focus returns when a discard is refused: the editor reports its last edited control here. */
   lastField: RefObject<HTMLElement | null>;
-  /** Tells the page whether a save is in flight, so switching and other writes wait. */
-  onSaving: (saving: boolean) => void;
+  /**
+   * Tells the page whether a save is in flight, so switching and other writes wait; false when the page's operation
+   * lock is already held, and the save is then not sent.
+   */
+  onSaving: (saving: boolean) => boolean;
   children?: ReactNode;
 };
 
@@ -74,9 +123,12 @@ type EditorProps = {
  */
 function TextEditor({ label, rule, subject, hint, value, onChange, onSave, onCancel, locked, blocked = false, lastField, onSaving, children }: EditorProps) {
   const id = useId();
-  const [error, setError] = useState('');
-  const [invalid, setInvalid] = useState(false);
+  /** The value as it is now does not pass (checked on submit, or a 400): cleared as soon as the field changes. */
+  const [fieldError, setFieldError] = useState('');
+  /** The last save failed on the server: its message stays until another submit, and the button offers "重試". */
+  const [serverError, setServerError] = useState('');
   const [failed, setFailed] = useState(false);
+  const error = fieldError || serverError;
   const [saving, setSaving] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
   const form = useRef<HTMLFormElement>(null);
@@ -108,25 +160,26 @@ function TextEditor({ label, rule, subject, hint, value, onChange, onSave, onCan
     if (blocked) return;
     const problem = textError(value, rule);
     if (problem) {
-      setError(problem);
-      setInvalid(true);
+      // The field's own problem replaces a server failure's message; the retry stays offered.
+      setFieldError(problem);
+      setServerError('');
       setFocusOn('field');
       return;
     }
+    if (!onSaving(true)) return;
     setSaving(true);
-    onSaving(true);
-    setError('');
+    setFieldError('');
+    setServerError('');
     setFocusOn('form');
     const result = await onSave(value.trim());
     onSaving(false);
     if (!live.current) return;
     setSaving(false);
     if (result === 'invalid') {
-      setError('請檢查輸入內容後再試一次。');
-      setInvalid(true);
+      setFieldError('請檢查輸入內容後再試一次。');
       setFocusOn('field');
     } else if (result === 'failed') {
-      setError(`無法儲存${subject}，請再試一次。`);
+      setServerError(`無法儲存${subject}，請再試一次。`);
       setFailed(true);
       setFocusOn('error');
     }
@@ -143,10 +196,9 @@ function TextEditor({ label, rule, subject, hint, value, onChange, onSave, onCan
   return <form ref={form} className="stack editor" tabIndex={-1} noValidate aria-busy={saving} onSubmit={(event) => void submit(event)}>
     <div className="field-head"><label htmlFor={id}>{label}</label><small id={`${id}-count`}>{codePoints(value.trim())} / {rule.max} 字</small></div>
     <textarea ref={field} id={id} className="field" rows={1} value={value} required={rule.min > 0} aria-describedby={described}
-      aria-invalid={invalid || undefined} disabled={saving || locked} onKeyDown={enter} onChange={(event) => {
+      aria-invalid={Boolean(fieldError) || undefined} disabled={saving || locked} onKeyDown={enter} onChange={(event) => {
         lastField.current = event.currentTarget;
-        setInvalid(false);
-        if (!failed) setError('');
+        setFieldError('');
         onChange(event.target.value);
       }} />
     <p className="hint" id={`${id}-hint`}>{hint}</p>

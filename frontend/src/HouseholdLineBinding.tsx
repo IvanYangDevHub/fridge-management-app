@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { appFetch } from './network';
+import { useHouseholdScope } from './householdScope';
 
 const copyFailedMessage = '無法自動複製，請手動複製。';
 
@@ -22,6 +22,7 @@ export default function HouseholdLineBinding({ householdId, householdName }: {
   // Bumped whenever the shown command is replaced or the page is left, so a copy still waiting
   // on the clipboard can tell its result no longer applies.
   const generation = useRef(0);
+  const scope = useHouseholdScope();
 
   function clearTimers() {
     window.clearTimeout(copiedTimer.current);
@@ -41,6 +42,9 @@ export default function HouseholdLineBinding({ householdId, householdName }: {
   }
 
   async function generate() {
+    // Like an MCP token, a command being generated is cut short by switching households: its answer then lands nowhere.
+    const release = scope.begin(true);
+    if (!release) return;
     generation.current++;
     clearTimers();
     setCopyState('idle');
@@ -49,13 +53,14 @@ export default function HouseholdLineBinding({ householdId, householdName }: {
     setCommand('');
     setFailed(false);
     try {
-      const response = await appFetch(`/api/households/${householdId}/line-binding`, { method: 'POST' });
+      const response = await scope.fetch(`/api/households/${householdId}/line-binding`, { method: 'POST' });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const result: { command: string } = await response.json();
       setCommand(result.command);
     } catch {
       setFailed(true);
     } finally {
+      release();
       setGenerating(false);
     }
   }
@@ -99,7 +104,7 @@ export default function HouseholdLineBinding({ householdId, householdName }: {
 
   return <div className="stack">
     <p>將 LINE 綁定到「{householdName}」後，到期查詢與提醒都會使用這個家庭。</p>
-    <button className="secondary" onClick={generate} disabled={generating}>產生 LINE 綁定指令</button>
+    <button className="secondary" onClick={() => void generate()} disabled={generating || scope.locked}>產生 LINE 綁定指令</button>
     {failed && <p role="alert">無法產生 LINE 綁定指令，請再試一次。</p>}
     {command && <div className="stack">
       <p>請在 10 分鐘內將這段指令私訊給鮮日子 LINE 官方帳號。</p>

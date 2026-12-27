@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createBrowserRouter, RouterProvider, useNavigate } from 'react-router';
 import { OAUTH_AUTHORIZE_PATH } from './oauth';
 import { OAuthAuthorize, OAuthNotice } from './OAuthAuthorize';
 import LegacyApp from './App';
 import HouseholdApp, { type AccountProfile, type HouseholdGuard } from './HouseholdApp';
-import { saveJson } from './HouseholdEditors';
+import { readBack, saveJson } from './HouseholdEditors';
+import type { Release } from './householdScope';
 import { currentFetch, isNetworkError, UNAUTHORIZED_EVENT } from './network';
-import { isAvatarId, isDisplayName } from './profile';
+import { isAvatarId, isDisplayName, isHouseholdName } from './profile';
 import { clearOfflineData, clearOtherAccountData, readOfflineHint, type OfflineHint } from './offlineData';
 import { UpdateContext, useServiceWorkerUpdate } from './UpdatePrompt';
 import { icons } from './ui';
@@ -42,6 +43,14 @@ declare global {
 const SIGN_IN_FAILED = 'Google 登入失敗，請再試一次。';
 const SESSION_EXPIRED = '登入已過期，請重新登入。';
 const noticeTone = (message: string) => message === SIGN_IN_FAILED ? 'error' : message === SESSION_EXPIRED ? 'warn' : undefined;
+
+/** The household a redeemed invitation answers with: its id and a name the backend would keep. */
+type JoinedHousehold = { id: string; name: string };
+const isJoinedHousehold = (value: unknown): value is JoinedHousehold => typeof value === 'object' && value !== null
+  && typeof (value as JoinedHousehold).id === 'string' && (value as JoinedHousehold).id !== '' && isHouseholdName((value as JoinedHousehold).name);
+
+/** "已加入{家庭名稱}。" with what it is bound to: shown only for that sign-in, account and household (§Shell 家庭邀請). */
+type Joined = { generation: number; userId: string; householdId: string; name: string };
 
 function checked(response: Response) {
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -140,6 +149,11 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
   const [householdWriting, setHouseholdWriting] = useState(false);
   const householdGuard = useRef<HouseholdGuard>(null);
   const noticeRef = useRef<HTMLParagraphElement>(null);
+  /** Bumped by progress(): the shared notice takes focus once React has written the progress text into it. */
+  const [focusNotice, setFocusNotice] = useState(0);
+  useLayoutEffect(() => {
+    if (focusNotice) noticeRef.current?.focus();
+  }, [focusNotice]);
   // An app opened offline becomes the signed-in app in place once the session is confirmed (§3.3).
   const [givenSession, setGivenSession] = useState(initialSession);
   if (initialSession !== givenSession) {
@@ -154,8 +168,25 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
   const [preferredHouseholdId, setPreferredHouseholdId] = useState('');
   const [householdVersion, setHouseholdVersion] = useState(0);
   const [message, setMessage] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [joined, setJoined] = useState<Joined | null>(null);
+  const [busy, setBusyState] = useState(false);
+  /** The same, known at once: a second click in the same render finds AuthApp busy. */
+  const busyNow = useRef(false);
+  function setBusy(value: boolean) {
+    busyNow.current = value;
+    setBusyState(value);
+  }
+  /** The household page's operation lock while AuthApp's own step holds it. */
+  const stepRelease = useRef<Release | null>(null);
+  function releaseStep() {
+    stepRelease.current?.();
+    stepRelease.current = null;
+  }
   const [confirmAccountDeletion, setConfirmAccountDeletion] = useState(false);
+  const sessionNow = useRef(session);
+  sessionNow.current = session;
+  const invitationNow = useRef(invitationToken);
+  invitationNow.current = invitationToken;
   const navigate = useNavigate();
 
   /** Reads the session again for a profile the Google answer left incomplete (once, or when the family retries). */
@@ -207,6 +238,13 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
     clearOfflineData();
     setSession(null);
     setPreferredHouseholdId('');
+    setJoined(null);
+    setConfirmAccountDeletion(false);
+  }
+
+  /** The household open before is gone, another one or another role: what was bound to it goes too. */
+  function leftHousehold() {
+    setJoined(null);
     setConfirmAccountDeletion(false);
   }
 
@@ -220,14 +258,24 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
     return () => window.removeEventListener(UNAUTHORIZED_EVENT, expired);
   }, []);
 
-  /** AuthApp's own steps ask the household page first: unsaved edits are only dropped once the family agrees. */
-  function mayLeaveHousehold() {
+  /**
+   * AuthApp's own steps ask the household page first and take its operation lock: nothing else may hold it, unsaved
+   * edits (every section's) are only dropped once the family agrees, and claiming or joining (`household`) also needs
+   * the household list verified and current, with `still()` still true; all of it checked again once the discard is
+   * agreed. False when the step must not start.
+   */
+  function takeStep(household: boolean, still: () => boolean = () => true) {
     const guard = householdGuard.current;
-    return !guard || guard.leave();
+    if (!guard) return !household && !busyNow.current;
+    const allowed = () => !busyNow.current && still() && (!household || guard.ready());
+    if (!allowed() || !guard.leave() || !allowed()) return false;
+    // leave() found the lock free, and nothing ran since.
+    stepRelease.current = guard.take();
+    return true;
   }
 
   async function deleteAccount() {
-    if (!mayLeaveHousehold()) return;
+    if (!takeStep(false)) return;
     setBusy(true);
     setMessage('');
     try {
@@ -243,12 +291,13 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
     } catch {
       setMessage('無法刪除個人帳號，請再試一次。');
     } finally {
+      releaseStep();
       setBusy(false);
     }
   }
 
   async function signOut() {
-    if (!mayLeaveHousehold()) return false;
+    if (!takeStep(false)) return false;
     setBusy(true);
     setMessage('');
     try {
@@ -260,15 +309,20 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
       setMessage('登出失敗，請再試一次。');
       return false;
     } finally {
+      releaseStep();
       setBusy(false);
     }
   }
 
-  /** Shows what AuthApp is doing in the shared notice and moves focus there, since the pressed button is now disabled. */
+  /**
+   * Shows what AuthApp is doing in the shared notice and moves focus there, since the pressed button is now disabled:
+   * after the text is in the DOM, as an empty notice is not displayed and could not take focus.
+   */
   function progress(text: string) {
     setBusy(true);
     setMessage(text);
-    noticeRef.current!.focus();
+    setJoined(null);
+    setFocusNotice((value) => value + 1);
   }
 
   /**
@@ -290,6 +344,7 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
   function finish(step: { id: number }) {
     if (step.id !== operation.current) return;
     waiting.current = false;
+    releaseStep();
     setBusy(false);
   }
   /** Bumped by going offline (or stale): a profile refusal answered after that checks nothing again. */
@@ -298,29 +353,38 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
   function dropPrivate() {
     away.current++;
     setMessage('');
+    setJoined(null);
+    setConfirmAccountDeletion(false);
     if (!waiting.current) return;
     waiting.current = false;
     operation.current++;
+    releaseStep();
     setBusy(false);
   }
 
   async function acceptInvitation(token: string) {
-    if (!mayLeaveHousehold()) return;
+    if (!takeStep(true, () => invitationNow.current === token)) return;
+    const userId = sessionNow.current!.userId;
     const step = begin('加入家庭中…');
     try {
-      const response = await fetch('/api/households/invitations/redeem', {
+      // Signed out, another account or offline meanwhile: its 401 or lost connection says nothing about the app now.
+      const response = await currentFetch(() => current(step), '/api/households/invitations/redeem', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ token }),
       });
-      const household: { id: string; name: string } = await checked(response).json();
+      // 201 Created is the only success; a household it does not name properly is not one joined.
+      if (response.status !== 201) throw new Error(`HTTP ${response.status}`);
+      const household: unknown = await response.json();
+      if (!isJoinedHousehold(household)) throw new Error('invalid household');
       // Signed out, another account or offline meanwhile: the answer must not use up the link or move anyone.
       if (!current(step)) return;
       navigate({ search: location.search }, { replace: true });
       setInvitationToken(null);
       setPreferredHouseholdId(household.id);
       setHouseholdVersion((version) => version + 1);
-      setMessage(`已加入${household.name}。`);
+      setMessage('');
+      setJoined({ generation: step.started, userId, householdId: household.id, name: household.name });
     } catch {
       if (current(step)) setMessage('無法接受家庭邀請，請確認連結與登入的 Google 帳號。');
     } finally {
@@ -332,22 +396,20 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
   const closeClaim = () => setSession((current) => ({ ...current!, canClaimLegacy: false }));
 
   async function claim() {
-    if (!mayLeaveHousehold()) return;
+    // The entry may already be gone (another claim answered): nothing is sent, before or after the discard.
+    if (!takeStep(true, () => sessionNow.current?.canClaimLegacy === true)) return;
     const step = begin('認領中…');
     try {
-      const response = await fetch('/api/households/legacy/claim', { method: 'POST' });
+      // A 401 signs out through the app's event, and only while this claim is still current.
+      const response = await currentFetch(() => current(step), '/api/households/legacy/claim', { method: 'POST' });
       if (!current(step)) return;
-      if (response.status === 401) {
-        clearSession();
-        setMessage(SESSION_EXPIRED);
-        return;
-      }
       if (response.status === 403 || response.status === 409) {
         closeClaim();
         setMessage(response.status === 403 ? '這個 Google 帳號無法認領舊家庭。' : '舊家庭已被認領。');
         return;
       }
-      checked(response);
+      // 201 Created is the only success.
+      if (response.status !== 201) throw new Error(`HTTP ${response.status}`);
       closeClaim();
       setMessage('已認領舊家庭。');
       setHouseholdVersion((version) => version + 1);
@@ -383,7 +445,13 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
       // §403: the profile belongs to the signed-in account, so the sign-in is checked again; a 401 there signs out.
       void recheckSignIn(stillCurrent);
       return 'failed';
-    }, sameAccount);
+    }, sameAccount,
+    // No clear answer: the session shows whether this profile landed, for this account with exactly these values.
+    () => readBack('/api/auth/session', stillCurrent, (data) => {
+      const read = data as Partial<Session> | null;
+      return read?.userId === userId && read.displayName === profile.displayName && read.avatarId === profile.avatarId
+        ? { id: userId, displayName: profile.displayName, avatarId: profile.avatarId } : undefined;
+    }));
   }
 
   /**
@@ -411,13 +479,15 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
   return <HouseholdApp key={`${session.userId}:${householdVersion}`} preferredHouseholdId={preferredHouseholdId} email={session.email}
     userId={session.userId} offlineHousehold={offlineHousehold} startOffline={offline}
     revalidate={offline ? () => recheck!(session.userId) : undefined}
-    guard={householdGuard} authBusy={busy} onWriting={setHouseholdWriting} onOffline={dropPrivate}
-    notice={(ready) => <>
+    guard={householdGuard} authBusy={busy} onWriting={setHouseholdWriting} onOffline={dropPrivate} onLeftHousehold={leftHousehold}
+    notice={({ ready, householdId }) => <>
       {ready && invitationToken && <section className="card invite-card" aria-label="家庭邀請">
         <p><strong>收到家庭邀請</strong></p>
         <button className="btn primary" disabled={locked} onClick={() => void acceptInvitation(invitationToken)}>接受家庭邀請</button>
       </section>}
-      <p ref={noticeRef} className="notice" role="status" tabIndex={-1}>{message}</p>
+      <p ref={noticeRef} className="notice" role="status" tabIndex={-1}>{message || (ready && joined
+        && joined.generation === generation.current && joined.userId === session.userId && joined.householdId === householdId
+        ? `已加入${joined.name}。` : '')}</p>
     </>}
     account={{
       profile: {

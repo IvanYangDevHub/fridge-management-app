@@ -1,21 +1,29 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode, type RefObject } from 'react';
 import { Link, useBlocker } from 'react-router';
 import { FoodAvatar } from './FoodAvatar';
-import { DISCARD_PROMPT, HouseholdNameEditor, ProfileEditor, saveJson, type ProfileBase, type SaveResult } from './HouseholdEditors';
+import { DISCARD_PROMPT, HouseholdNameEditor, ProfileEditor, readBack, saveJson, type ProfileBase, type SaveResult } from './HouseholdEditors';
 import HouseholdInvitations from './HouseholdInvitations';
 import HouseholdMembership, { useFocusLater, type EditorKind, type HouseholdPage, type Member, type RosterState } from './HouseholdMembership';
 import HouseholdLineBinding from './HouseholdLineBinding';
 import HouseholdMcpTokens from './HouseholdMcpTokens';
 import HouseholdOAuthGrants from './HouseholdOAuthGrants';
-import { appFetch, isNetworkError, NETWORK_ERROR_EVENT } from './network';
+import { createOperationLock, HouseholdScopeContext, type Draft, type HouseholdScope, type Release } from './householdScope';
+import { currentFetch, isNetworkError, NETWORK_ERROR_EVENT } from './network';
 import { OfflineRetry } from './offline';
 import { clearListCaches, clearOfflineData, readOfflineHint, writeOfflineHint } from './offlineData';
-import { HOUSEHOLD_NAME, isAvatarId, isDisplayName, isHouseholdName, textError, utf16Room, type AvatarId } from './profile';
+import { HOUSEHOLD_NAME, isAvatarId, isDisplayName, isHouseholdName, isRole, textError, utf16Room, type AvatarId } from './profile';
 import { onPage, Shell, useLists } from './Shell';
 import { Banner, Empty, icons, Section, Skeleton } from './ui';
 import { LeaveContext } from './UpdatePrompt';
 
 type Household = { id: string; name: string; role: 'owner' | 'member' };
+/** A household as the backend must answer it: an id, a name it would keep and a role (§家庭摘要 4). */
+const isHousehold = (value: unknown): value is Household => typeof value === 'object' && value !== null
+  && typeof (value as Household).id === 'string' && (value as Household).id !== ''
+  && isHouseholdName((value as Household).name) && isRole((value as Household).role);
+/** A household list that can be applied: an array of valid households, each listed once. */
+const isSummary = (value: unknown): value is Household[] => Array.isArray(value) && value.every(isHousehold)
+  && new Set(value.map((household) => household.id)).size === value.length;
 
 /** The account's global profile as AuthApp knows it (§登入與個人資料就緒條件). */
 export type AccountProfile = {
@@ -29,18 +37,33 @@ export type AccountProfile = {
 
 /** What AuthApp asks the household page before claiming, joining, signing out or deleting the account. */
 export type HouseholdGuard = {
-  /** Unsaved edits are discarded (asking first); false when the family keeps them or a household write is in flight. */
+  /**
+   * Every draft the step would lose (every section's included) is discarded, asking once; false when the family keeps
+   * them or something holds the page's operation lock.
+   */
   leave: () => boolean;
+  /** The household list is read, verified and current (online, not being read again or checked). */
+  ready: () => boolean;
+  /** Takes the page's operation lock for AuthApp's own step; null when something else holds it. */
+  take: () => Release | null;
+};
+
+/** What Shell notices may know about the household page right now. */
+export type NoticeState = {
+  /** The household list is verified and current; private notices and invitations show only then. */
+  ready: boolean;
+  /** The open household while `ready`. */
+  householdId?: string;
 };
 
 const PERMISSION_CHANGED = '權限已變更，請重新載入家庭。';
 
 /** Phase-two app shell for a signed-in account and its households. */
 export default function HouseholdApp({ preferredHouseholdId, email, notice, account, legacy, userId, offlineHousehold, startOffline = false, revalidate,
-  guard, authBusy = false, onOffline, onWriting }: {
+  guard, authBusy = false, onOffline, onWriting, onLeftHousehold }: {
   preferredHouseholdId: string; email?: string; legacy?: ReactNode;
-  /** Shell notices; `ready` is false while the household list is not current (offline, loading or failed). */
-  notice?: (ready: boolean) => ReactNode;
+  /** Shell notices; not `ready` while the household list is not current (offline, loading or failed). */
+  notice?: (state: NoticeState) => ReactNode;
   /** The account card: the global profile and AuthApp's sign-out and deletion controls. */
   account?: { profile: AccountProfile; actions: ReactNode };
   /** The signed-in account: its lists are cached for opening offline, and the offline hint follows the open household. */
@@ -57,8 +80,13 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
   authBusy?: boolean;
   /** The household page went offline: private notices that may name a household are cleared. */
   onOffline?: () => void;
-  /** A household write starts or ends: AuthApp's claim, join, sign-out and deletion wait meanwhile. */
+  /** Something takes or gives back the page's operation lock: AuthApp's claim, join, sign-out and deletion wait meanwhile. */
   onWriting?: (writing: boolean) => void;
+  /**
+   * The household open before is no longer the one open as it was: another one, none, or the same one with another
+   * role (switching, leaving, deleting, a transfer). Notices and confirmations bound to it go (§Shell 家庭邀請).
+   */
+  onLeftHousehold?: () => void;
 }) {
   const [households, setHouseholds] = useState<Household[]>([]);
   const [selectedId, setSelectedId] = useState('');
@@ -94,17 +122,37 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
   editingNow.current = editing;
   const [success, setSuccess] = useState<HouseholdPage['success']>(null);
   const [permission, setPermission] = useState('');
-  const [writing, setWriting] = useState(false);
+  /**
+   * The household whose permissions are still unresolved after the roster kept contradicting them (§403): its owner
+   * controls stay away until a roster agrees, and the family can ask for another check.
+   */
+  const [suspectId, setSuspectId] = useState('');
+  /** The one operation lock for this page, shared with every section and with AuthApp (§互斥). */
+  const [lock] = useState(createOperationLock);
+  const lockState = useSyncExternalStore(lock.subscribe, lock.state);
+  const writing = lockState !== 'free';
   const [roster, setRoster] = useState<{ state: RosterState; mine?: Member }>({ state: 'loading' });
   /** Bumped when a member write lands after its roster left with the household page: the roster now shown is read again. */
   const [membersReread, setMembersReread] = useState(0);
-  const writingNow = useRef(false);
+  /** The lock held by this page's own write (creating, a #64 PUT, a member write). */
+  const ownRelease = useRef<Release | null>(null);
   const dirty = useRef(false);
   const lastField = useRef<HTMLElement | null>(null);
   const nameNow = useRef(name);
   nameNow.current = name;
   const focusLater = useFocusLater();
   const byId = (id: string) => () => document.getElementById(id);
+
+  // The page goes with the account (AuthApp keys it by user): a save answered after that belongs to nobody here, and a
+  // household list read still in flight is aborted.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      summaryAbort.current?.abort();
+    };
+  }, []);
 
   /** Bumped by every write that changes the household list here, so an older read of it cannot undo the write. */
   const summaryRevision = useRef(0);
@@ -115,19 +163,41 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
     setHouseholds(update);
   }
 
+  /** Numbers every household list read: only the latest one may apply, fail, unlock or tell the app anything. */
+  const summaryRequest = useRef(0);
+  const summaryLatest = useRef<Promise<boolean> | null>(null);
+  const summaryAbort = useRef<AbortController | null>(null);
+
   /**
-   * Reads the household list. Resolves to false only when the network could not be reached; a server error shows
-   * the "無法載入家庭" banner instead.
+   * Reads the household list, replacing (and aborting) any read still in flight. Resolves to true only once the list is
+   * read and verified; a read replaced meanwhile resolves as the newer one does, so a reconnect waiting on an older
+   * read never counts as done before the list is. A server error, or a list that is not valid, shows the "無法載入家庭"
+   * banner and leaves the page unverified.
    */
-  async function loadHouseholds(signal?: AbortSignal): Promise<boolean> {
+  function loadHouseholds(signal?: AbortSignal): Promise<boolean> {
+    const id = ++summaryRequest.current;
+    summaryAbort.current?.abort();
+    const controller = new AbortController();
+    summaryAbort.current = controller;
+    signal?.addEventListener('abort', () => controller.abort());
+    const promise = readHouseholds(id, controller.signal);
+    summaryLatest.current = promise;
+    return promise;
+  }
+
+  async function readHouseholds(id: number, signal: AbortSignal): Promise<boolean> {
     const revision = summaryRevision.current;
+    /** Still the latest read of a page still mounted, and not aborted. */
+    const latest = () => id === summaryRequest.current && mounted.current && !signal.aborted;
+    const replaced = async () => mounted.current && id !== summaryRequest.current ? summaryLatest.current! : false;
     try {
-      const response = await appFetch('/api/households', { signal });
+      const response = await currentFetch(latest, '/api/households', { signal });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const result: Household[] = await response.json();
-      if (signal?.aborted) return false;
+      const result: unknown = await response.json();
+      if (!latest()) return await replaced();
+      if (!isSummary(result)) throw new Error('invalid household list');
       // A household was created, renamed, transferred or left meanwhile: this answer may predate it, so read again.
-      if (revision !== summaryRevision.current) return await loadHouseholds(signal);
+      if (revision !== summaryRevision.current) return await loadHouseholds();
       const hint = userId ? readOfflineHint() : null;
       // No longer in the hinted household: nothing of it stays on this device (§3.3).
       if (hint && !result.some((household) => household.id === hint.householdId)) clearOfflineData();
@@ -143,17 +213,20 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
       setLoadFailed(false);
       return true;
     } catch (error) {
-      if (signal?.aborted) return false;
+      if (!latest()) return await replaced();
       if (!isNetworkError(error)) {
+        // The server answered, so the failure banner replaces the offline guide; but the list is not verified: the page
+        // stays unverified (the next reconnect reads it first) and a reconnect waiting here has failed.
         setLoadFailed(true);
-        setStale(false);
-        return true;
+        staleNow.current = true;
+        setStaleState(false);
+        return false;
       }
       setStale(true);
       setUseHint(true);
       return false;
     } finally {
-      if (!signal?.aborted) {
+      if (latest()) {
         setLoading(false);
         setChecking(false);
       }
@@ -168,13 +241,35 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
     return () => controller.abort();
   }, [attempt, preferredHouseholdId]);
 
-  /** Unsaved work that the next step would throw away; `keepCreate` when the household name being created stays. */
-  function confirmDiscard(keepCreate: boolean) {
-    if (!dirty.current && (keepCreate || !nameNow.current.trim())) return true;
+  /** Every section's unsaved input (an invitation e-mail, a token name), registered by each section instance. */
+  const drafts = useRef(new Set<Draft>());
+  const sectionDrafts = () => [...drafts.current].filter((draft) => draft.dirty());
+  /** The sections go (switching, reading the household list again, leaving): their drafts go with them. */
+  const clearSections = () => drafts.current.forEach((draft) => draft.clear());
+
+  /**
+   * Unsaved work that the next step would throw away, asked about once for all of it; `keepCreate` when the household
+   * name being created stays, `sections` when the sections' drafts go too, `keepEditor` when the open editor stays.
+   * Asking clears nothing: the caller does, once it is agreed.
+   */
+  function confirmDiscard(keepCreate: boolean, sections = false, keepEditor = false) {
+    const lost = sections ? sectionDrafts() : [];
+    if ((keepEditor || !dirty.current) && (keepCreate || !nameNow.current.trim()) && !lost.length) return true;
     if (window.confirm(DISCARD_PROMPT)) return true;
     // Kept: back to the control edited last, with its value, caret and selection untouched.
-    lastField.current?.focus();
+    const back = lastField.current?.isConnected ? lastField.current : lost.map((draft) => draft.field()).find(Boolean);
+    back?.focus();
     return false;
+  }
+  const unlocked = () => lock.state() === 'free';
+  /** Only a cancellable write (an MCP token being generated) holds the page, which switching households may abort. */
+  const unblocked = () => lock.state() !== 'blocking';
+  /**
+   * The one gate before a step that may lose drafts (§草稿的生命週期): `allowed()` is checked before asking and again
+   * once the discard is agreed, since the lock may have been taken meanwhile.
+   */
+  function discardWhile(allowed: () => boolean, keepCreate: boolean, sections = false, keepEditor = false) {
+    return allowed() && confirmDiscard(keepCreate, sections, keepEditor) && allowed();
   }
 
   /** Puts every editor away; the name being created goes too unless there is no household (its form always shows). */
@@ -192,11 +287,22 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
   const away = useRef(0);
   /** The value of `away` when the write holding the page began. */
   const writeAway = useRef(0);
-  /** Household writes hold the page one at a time; their controls are disabled meanwhile. */
+  /**
+   * Household writes hold the page one at a time through the operation lock; their controls are disabled meanwhile.
+   * False when the lock is already held: the write is then not sent.
+   */
   function setWritingNow(value: boolean) {
-    if (value) writeAway.current = away.current;
-    writingNow.current = value;
-    setWriting(value);
+    if (!value) {
+      ownRelease.current?.();
+      ownRelease.current = null;
+      return true;
+    }
+    // Offline already (before React renders the guide): nothing is sent.
+    const release = staleNow.current ? null : lock.take();
+    if (!release) return false;
+    ownRelease.current = release;
+    writeAway.current = away.current;
+    return true;
   }
   useEffect(() => onWriting?.(writing), [writing]);
 
@@ -219,18 +325,47 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
     setSuccess(null);
     setPermission(PERMISSION_CHANGED);
     focusLater(byId('household-permission'));
-    if (cause === 'read' && recheckedPermission.current) return 'gone';
+    // Already read again and the roster still disagrees: no automatic read in a loop, and the owner controls the
+    // household list still offers stay away until a roster agrees or the family asks for another check.
+    if (cause === 'read' && recheckedPermission.current) {
+      setSuspectId(selectedNow.current!);
+      return 'gone';
+    }
     recheckedPermission.current = true;
+    readyNow.current = false;
     setChecking(true);
     setAttempt((value) => value + 1);
     return 'gone';
   }
 
+  /** A roster of `id` agrees with the household list: a later 403 is a new change, and that household is trusted again. */
+  function agreed(id: string) {
+    recheckedPermission.current = false;
+    setSuspectId((current) => current === id ? '' : current);
+  }
+
+  /**
+   * The family asks to check permissions again after they stayed unresolved: the household list is read once more,
+   * and a roster that still disagrees keeps the owner controls away without reading again by itself.
+   */
+  function recheckPermission() {
+    // Neither renaming nor the role label can be open meanwhile; the profile and a household being created stay, and
+    // only the sections, which go with the check, may lose a draft.
+    if (!discardWhile(unlocked, true, true, true)) return;
+    clearSections();
+    recheckedPermission.current = true;
+    readyNow.current = false;
+    setChecking(true);
+    setAttempt((value) => value + 1);
+  }
+
   /** The OAuth or MCP card asked for the household list again: unsaved edits are only dropped once confirmed. */
   function reloadHouseholds() {
-    if (writingNow.current || !confirmDiscard(false)) return;
+    if (!discardWhile(unlocked, false, true)) return;
     closeEditors(true);
+    clearSections();
     recheckedPermission.current = false;
+    readyNow.current = false;
     setLoading(true);
     setAttempt((value) => value + 1);
     setMcpReload((value) => value + 1);
@@ -246,18 +381,20 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
       focusLater(byId('household-create-name'));
       return;
     }
-    // Without a household the form stays beside the profile editor, whose draft creating would close.
-    if (editing === 'profile' && !confirmDiscard(true)) return;
-    setWritingNow(true);
+    // Without a household the form stays beside the profile editor, whose draft creating would close; with one, the
+    // new household opens and every section's draft goes.
+    if (!discardWhile(unlocked, true, true) || !setWritingNow(true)) return;
+    clearSections();
     setCreateError('');
     try {
-      const response = await appFetch('/api/households', {
+      const response = await currentFetch(page.current, '/api/households', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: name.trim() }),
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const household: Household = await response.json();
+      const household: unknown = await response.json();
+      if (!isHousehold(household)) throw new Error('invalid household');
       // A household list read meanwhile may already have it: it is listed once, as the server answered it.
       changeHouseholds((current) => current.some((entry) => entry.id === household.id)
         ? current.map((entry) => entry.id === household.id ? household : entry) : [...current, household]);
@@ -276,6 +413,9 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
   }
 
   const selected = households.find((household) => household.id === selectedId) ?? households[0];
+  const selectedNow = useRef(selected?.id);
+  selectedNow.current = selected?.id;
+  const restricted = Boolean(selected) && suspectId === selected.id;
   const listHousehold = loaded ? selected : useHint ? offlineHousehold : undefined;
   const listHouseholdNow = useRef(listHousehold?.id);
   listHouseholdNow.current = listHousehold?.id;
@@ -322,18 +462,17 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
     onOffline?.();
   }, [offline]);
 
-  // The page goes with the account (AuthApp keys it by user): a save answered after that belongs to nobody here.
-  const mounted = useRef(true);
+  // The household list failed: the page, the account card and claiming are hidden, so every editor goes with them
+  // (its draft cannot be kept on a page that is not shown, §強制失效).
   useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
+    if (loadFailed) closeEditors(true);
+  }, [loadFailed]);
 
   const locked = writing || authBusy;
   const page: HouseholdPage = {
     editing, locked, success, lastField,
     open(kind) {
-      if (writingNow.current || !confirmDiscard(!selected)) return false;
+      if (!discardWhile(unlocked, !selected)) return false;
       closeEditors(Boolean(selected));
       setEditing(kind);
       setSuccess(null);
@@ -350,18 +489,44 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
     current: () => mounted.current,
     onSaving: setWritingNow,
     manage() {
-      if (!confirmDiscard(!selected)) return false;
+      if (!discardWhile(unlocked, !selected)) return false;
       closeEditors(Boolean(selected));
       return true;
     },
     onWriting: setWritingNow,
   };
 
-  const hasDraft = () => dirty.current || nameNow.current.trim() !== '';
-  /** Leaving the household page, reloading for an update or AuthApp's own writes: drafts are kept unless discarded. */
+  /** What every section inside the page borrows: the lock, the page's scope for requests and the draft registry. */
+  const scope: HouseholdScope = {
+    locked,
+    // The household list verified, and not gone offline since (known before React renders the guide).
+    begin: (cancellable) => readyNow.current && !staleNow.current ? lock.take(cancellable) : null,
+    current: page.current,
+    register(draft) {
+      drafts.current.add(draft);
+      return () => { drafts.current.delete(draft); };
+    },
+    edited(field) { lastField.current = field; },
+  };
+
+  // The household open before changed (another one, none, or another role): notices bound to it go before paint.
+  const shownHousehold = useRef<string>(undefined);
+  useLayoutEffect(() => {
+    if (!loaded) return;
+    const shown = selected ? `${selected.id}:${selected.role}` : '';
+    if (shownHousehold.current !== undefined && shownHousehold.current !== shown) onLeftHousehold?.();
+    shownHousehold.current = shown;
+  }, [loaded, selected?.id, selected?.role]);
+
+  const hasDraft = () => dirty.current || nameNow.current.trim() !== '' || sectionDrafts().length > 0;
+  /**
+   * Leaving the household page, reloading for an update or AuthApp's own writes: every draft is kept unless discarded,
+   * and nothing may hold the operation lock, checked again once the discard is agreed.
+   */
   function leave() {
-    if (writingNow.current || !confirmDiscard(false)) return false;
+    if (!discardWhile(unlocked, false, true)) return false;
     closeEditors(true);
+    clearSections();
     return true;
   }
   /**
@@ -371,14 +536,17 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
    */
   function leavePage() {
     if (hasDraft()) return leave();
-    if (!writingNow.current) closeEditors(true);
+    if (lock.state() === 'free') closeEditors(true);
     return true;
   }
   const summaryReady = loaded && !loading && !checking && !loadFailed && !offline;
+  /** The same, known at once: a read starting (a reload, a permission check) closes it before React renders again. */
+  const readyNow = useRef(summaryReady);
+  readyNow.current = summaryReady;
   const ownGuard = useRef<HouseholdGuard>(null);
   const guardRef = guard ?? ownGuard;
   useLayoutEffect(() => {
-    guardRef.current = { leave };
+    guardRef.current = { leave, ready: () => readyNow.current && !staleNow.current, take: () => lock.take() };
   });
   useLayoutEffect(() => () => { guardRef.current = null; }, []);
 
@@ -396,10 +564,14 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
 
   const status = loading ? <Skeleton rows={2} label="正在載入家庭…" />
     : loadFailed && <Banner className="banner" title="無法載入家庭" text="請確認網路連線後再試一次。">
-      <button type="button" className="btn danger" onClick={() => {
+      {/* Announced as unavailable while a write holds the page; the click itself is ignored then (§互斥). */}
+      <button type="button" className="btn danger" aria-disabled={locked} onClick={() => {
+        if (lock.state() !== 'free') return;
         setLoadFailed(false);
         setLoading(true);
-        setAttempt(attempt + 1);
+        // A reconnect that failed on this list reads it again itself, and only then counts as done.
+        if (connection.status === 'failed') void connection.reconnect();
+        else setAttempt(attempt + 1);
       }}>重試</button>
     </Banner>;
 
@@ -411,12 +583,19 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
 
   const renameHousehold = (household: Household) => (newName: string) => saveJson<Household>(`/api/households/${household.id}`, { name: newName },
     (saved) => {
-      // Another household's row, or a name the backend would not keep, is not this one renamed: the draft stays.
-      if (saved.id !== household.id || !isHouseholdName(saved.name)) return 'failed';
-      changeHouseholds((current) => current.map((entry) => entry.id === saved.id ? { ...entry, name: saved.name } : entry));
+      // Another household's row, or a name or role the backend would not answer, is not this one renamed: the draft stays.
+      if (saved.id !== household.id || !isHouseholdName(saved.name) || !isRole(saved.role)) return 'failed';
+      changeHouseholds((current) => current.map((entry) => entry.id === saved.id ? { ...entry, name: saved.name, role: saved.role } : entry));
+      // Saved, but this account's role changed meanwhile: the new role shows at once and permissions are checked again.
+      if (saved.role !== household.role) return permissionChanged('write');
       page.saved('rename', '家庭名稱已儲存。');
       focusLater(byId('household-rename-entry'));
-    }, () => permissionChanged('write'), page.current);
+    }, () => permissionChanged('write'), page.current,
+    // No clear answer: the household list shows whether the name landed.
+    () => readBack('/api/households', page.current, (data) => {
+      const row = Array.isArray(data) ? data.find((entry) => isHousehold(entry) && entry.id === household.id) as Household | undefined : undefined;
+      return row?.name === newName ? row : undefined;
+    }));
 
   const createForm = <form className="stack inline-form create-form" onSubmit={(event) => void create(event)}>
     <label htmlFor="household-create-name">家庭名稱</label>
@@ -443,8 +622,11 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
         ? <>
           {/* Checking permissions: the switcher and owner controls wait, while a household being created keeps its form. */}
           {checking ? <Skeleton rows={2} label="正在載入家庭…" /> : <label><span className="sr-only">目前家庭</span>
-            <select id="household-switcher" className="field" value={selected.id} disabled={locked} onChange={(event) => {
-              if (!leave()) return;
+            <select id="household-switcher" className="field" value={selected.id} disabled={lockState === 'blocking' || authBusy} onChange={(event) => {
+              // Only an MCP token being generated may be cut short by switching (it aborts and its secret goes).
+              if (!discardWhile(unblocked, false, true)) return;
+              closeEditors(true);
+              clearSections();
               setSuccess(null);
               setPermission('');
               recheckedPermission.current = false;
@@ -464,10 +646,14 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
             : <div className="wrap split">
               <strong className="home">{selected.name}</strong>
               {selected.role === 'owner'
-                ? <button id="household-rename-entry" type="button" className="btn secondary" disabled={locked}
+                ? !restricted && <button id="household-rename-entry" type="button" className="btn secondary" disabled={locked}
                   onClick={() => page.open('rename')}>編輯家庭名稱</button>
                 : <span className="badge">成員</span>}
             </div>}
+          {restricted && !checking && <div className="wrap">
+            <p className="hint">無法確認你在這個家庭的權限，管理功能已暫停。</p>
+            <button type="button" className="btn secondary" disabled={locked} onClick={recheckPermission}>重新驗證權限</button>
+          </div>}
           {success?.kind === 'rename' && <p className="hint">{success.message}</p>}
           {editing === 'create' ? createForm
             : <div><button id="household-create-entry" type="button" className="disclosure link" disabled={locked || checking} onClick={() => {
@@ -484,8 +670,8 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
         <HouseholdMembership key={'members-' + selected.id} userId={userId} page={page}
           householdId={selected.id} householdName={selected.name} role={selected.role}
           self={account?.profile.status === 'ready' ? globalProfile(account.profile) : {}}
-          onForbidden={permissionChanged}
-          onAgreed={() => { recheckedPermission.current = false; }}
+          onForbidden={permissionChanged} restricted={restricted}
+          onAgreed={() => agreed(selected.id)}
           onRoster={(state, mine) => setRoster({ state, mine })}
           reread={membersReread} onMissed={() => setMembersReread((value) => value + 1)}
           onRemove={(id) => {
@@ -500,7 +686,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
           onTransfer={(id) => changeHouseholds((current) => current.map((household) =>
             household.id === id ? { ...household, role: 'member' } : household))} />
       </Section>
-      {selected.role === 'owner' && <Section title="邀請家人" className="card">
+      {selected.role === 'owner' && !restricted && <Section title="邀請家人" className="card">
         <HouseholdInvitations key={'invitations-' + selected.id} householdId={selected.id} householdName={selected.name} />
       </Section>}
       <Section title="LINE 到期提醒" className="card">
@@ -518,17 +704,15 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
   </>;
 
   /**
-   * The open household's roster as the account card sees it: until the household list has been read it is not known
-   * whether there is a household at all, so its own row is still on the way; only a household list read without
-   * households means there is no roster. Once reading the household list fails (before it was ever read, or read
-   * again for a permission check, a reload or the connection returning) the roster is not shown, so a row still on
-   * the way never arrives: it is unknown until the list is read again.
+   * The open household's roster as the account card sees it: the card only shows once the household list is read, and
+   * only a household list read without households means there is no roster.
    */
-  const accountRoster: { state: RosterState; mine?: Member } = loaded && !selected ? { state: 'empty' }
-    : loadFailed && roster.state === 'loading' ? { state: 'failed' } : roster;
+  const accountRoster: { state: RosterState; mine?: Member } = !selected ? { state: 'empty' } : roster;
 
   // Before the household list is read, no household is not yet known: the chip names none rather than "none yet".
-  return <LeaveContext.Provider value={leave}><Shell lists={lists} householdName={listHousehold?.name ?? (loaded ? '尚未建立家庭' : '家庭')} email={email} notice={notice?.(summaryReady)}
+  return <LeaveContext.Provider value={leave}><HouseholdScopeContext.Provider value={scope}><Shell lists={lists}
+    householdName={listHousehold?.name ?? (loaded ? '尚未建立家庭' : '家庭')} email={email}
+    notice={notice?.({ ready: summaryReady, householdId: summaryReady ? selected?.id : undefined })}
     unset={status || (loaded ? <Empty icon={icons.household} title="還沒有家庭" text="到家庭頁建立家庭，或接受家人的邀請。">
       <Link className="btn primary" to="/household">前往家庭頁</Link>
     </Empty> : <OfflineRetry icon={icons.wifiOff} title="目前沒有網路" text="本機還沒有可以瀏覽的清單資料。連線後會自動載入。" retry={connection.reconnect} />)}
@@ -537,10 +721,11 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
       {/* One polite region for every saved message, outside the busy forms; opening an editor empties it first. */}
       <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">{success?.message}</p>
       {content}
-      {account && <AccountCard account={account} email={email!} page={page} roster={accountRoster}
+      {/* The account and claiming wait with the household list: hidden while it is read or after it failed (§互斥). */}
+      {!status && account && <AccountCard account={account} email={email!} page={page} roster={accountRoster}
         focusLater={focusLater} />}
-      {legacy && <Section title="舊版家庭（配對碼）" className="card legacy">{legacy}</Section>}
-    </>}</div>} /></LeaveContext.Provider>;
+      {!status && legacy && <Section title="舊版家庭（配對碼）" className="card legacy">{legacy}</Section>}
+    </>}</div>} /></HouseholdScopeContext.Provider></LeaveContext.Provider>;
 }
 
 /** The fields of the global profile the backend would accept as they are. */

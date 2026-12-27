@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { FoodAvatar } from './FoodAvatar';
-import { RoleLabelEditor, saveJson, type ProfileBase, type SaveResult } from './HouseholdEditors';
-import { appFetch } from './network';
+import { readBack, RoleLabelEditor, saveJson, type ProfileBase, type SaveResult } from './HouseholdEditors';
+import { currentFetch } from './network';
 import { isRole, isRoleLabel } from './profile';
 
 export type Member = {
@@ -25,12 +25,13 @@ export type HouseholdPage = {
   saved: (kind: EditorKind, message: string) => void;
   success: { kind: EditorKind; message: string } | null;
   onDirty: (dirty: boolean) => void;
-  onSaving: (saving: boolean) => void;
+  /** A save starts (false when the page's operation lock is already held: nothing is sent) or ends. */
+  onSaving: (saving: boolean) => boolean;
   lastField: RefObject<HTMLElement | null>;
   /** Before a confirmation: unsaved changes are discarded (or kept, returning false) and editors close. */
   manage: () => boolean;
-  /** A management write starts or ends: the page's other writes and editors wait meanwhile. */
-  onWriting: (writing: boolean) => void;
+  /** A management write starts (false when the page's operation lock is already held) or ends. */
+  onWriting: (writing: boolean) => boolean;
   /** Still the page of the account that opened it: a save's late 401 or lost connection speaks for the app only then. */
   current: () => boolean;
 };
@@ -58,11 +59,24 @@ export function useFocusLater() {
   return (find: () => HTMLElement | null) => setTarget({ find });
 }
 
+/**
+ * The rows that are this account's own: only a valid userId matched by exactly one row identifies it (§成員讀取); two
+ * rows claiming it identify nobody, and neither may say "你" or decide what this account may do.
+ */
+export function ownRows<T extends Pick<Member, 'userId'>>(members: T[], userId: string | undefined): T[] {
+  return userId ? members.filter((member) => member.userId === userId) : [];
+}
+
 export default function HouseholdMembership({ householdId, householdName, role, userId, self, page, reread, onRemove, onTransfer, onForbidden,
-  onAgreed, onRoster, onMissed }: {
+  onAgreed, onRoster, onMissed, restricted = false }: {
   householdId: string;
   householdName: string;
   role: Member['role'];
+  /**
+   * This account's permissions are still being checked again after the roster kept contradicting them (§403): the
+   * household-level controls (deleting or leaving it, managing members) wait until the roster agrees.
+   */
+  restricted?: boolean;
   userId?: string;
   /** The account's confirmed global name and portrait: they replace the own row's copy. */
   self: ProfileBase;
@@ -97,7 +111,6 @@ export default function HouseholdMembership({ householdId, householdName, role, 
   const roleNow = useRef(role);
   roleNow.current = role;
   const focusLater = useFocusLater();
-  const status = useRef<HTMLParagraphElement>(null);
   const roleEntry = useRef<HTMLButtonElement>(null);
   const leave = useRef<HTMLButtonElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
@@ -127,7 +140,8 @@ export default function HouseholdMembership({ householdId, householdName, role, 
     }, ROSTER_TIMEOUT);
     void (async () => {
       try {
-        const response = await appFetch(path, { signal: abort.signal });
+        // Replaced, abandoned or gone with the page: its 401 or lost connection says nothing about the app now.
+        const response = await currentFetch(() => id === request.current && alive.current && page.current(), path, { signal: abort.signal });
         if (response.status === 403) {
           if (id !== request.current) return;
           onForbidden('read');
@@ -140,7 +154,7 @@ export default function HouseholdMembership({ householdId, householdName, role, 
         if (id !== request.current) return;
         setMembers(roster);
         setLoadState('loaded');
-        checkRole(roster.find((member) => member.userId === userId)?.role, 'read');
+        checkRole(roster, 'read');
       } catch {
         // A replaced or abandoned read says nothing; only the latest one fails, and a timeout counts as a failure.
         if (id === request.current && (timedOut || !abort.signal.aborted)) setLoadState('failed');
@@ -157,13 +171,15 @@ export default function HouseholdMembership({ householdId, householdName, role, 
   }, [attempt, reread]);
 
   /**
-   * The roster disagrees with the household list about this account's role: permissions are checked again as for a
-   * household 403 (§成員讀取). The list is read again only once, so a disagreement still unresolved after that leaves a
-   * roster that can be retried, never one whose rows carry the old permission. True when the roles disagree.
+   * The roster disagrees with the household list about this account's role, or more than one row claims to be this
+   * account: permissions are checked again as for a household 403 (§成員讀取). The list is read again only once, so a
+   * disagreement still unresolved after that leaves a roster that can be retried, never one whose rows carry the old
+   * permission. True when the rows disagree.
    */
-  function checkRole(own: Member['role'] | undefined, cause: 'read' | 'write') {
-    if (!own) return false;
-    if (own === roleNow.current) {
+  function checkRole(roster: Pick<Member, 'userId' | 'role'>[], cause: 'read' | 'write') {
+    const own = ownRows(roster, userId);
+    if (!own.length) return false;
+    if (own.length === 1 && own[0].role === roleNow.current) {
       onAgreed();
       return false;
     }
@@ -186,7 +202,8 @@ export default function HouseholdMembership({ householdId, householdName, role, 
   }
 
   const state: RosterState = loadState === 'loaded' ? (members.length ? 'ready' : 'empty') : loadState;
-  const mine = members.find((member) => member.userId === userId);
+  const own = ownRows(members, userId);
+  const mine = own.length === 1 ? own[0] : undefined;
   // Only a roster read as it is now confirms the own row for the account card (§個人資料逐欄合併): a row kept from before
   // a failed, refused or pending read is not a base the profile may be saved with, nor one still on screen while it is
   // read again after a transfer. Reported before paint, so the card never draws with a row this roster no longer vouches
@@ -202,17 +219,21 @@ export default function HouseholdMembership({ householdId, householdName, role, 
     if (page.editing) setConfirmation(null);
   }, [page.editing]);
 
+  /**
+   * The family retries the roster: its button goes with the failure, so focus moves to the members heading, which
+   * stays through the read (never to the loading status, which goes when the read ends).
+   */
   function reload() {
     setLoadState('loading');
     setAttempt((value) => value + 1);
-    focusLater(() => status.current);
+    focusLater(() => document.getElementById('household-members-title'));
   }
 
   async function apply(change: MembershipChange) {
-    page.onWriting(true);
+    if (!page.onWriting(true)) return;
     setError('');
     try {
-      const response = await appFetch(change.path, { method: change.method });
+      const response = await currentFetch(page.current, change.path, { method: change.method });
       // The household refused: the permission the controls were drawn with is gone, so it is checked again (§403).
       if (response.status === 403) {
         setConfirmation(null);
@@ -243,17 +264,22 @@ export default function HouseholdMembership({ householdId, householdName, role, 
     settle((current) => current.map((member) => member.userId === saved.userId
       ? { ...member, role: saved.role, roleLabel: saved.roleLabel } : member));
     // Ownership changed while the label was being edited: the saved row's role wins over the household list's.
-    if (checkRole(saved.role, 'write')) return 'gone';
+    if (checkRole([saved], 'write')) return 'gone';
     page.saved('role', '角色標籤已儲存。');
     focusLater(() => roleEntry.current);
-  }, () => onForbidden('write'), page.current);
+  }, () => onForbidden('write'), page.current,
+  // No clear answer: the roster shows whether the label landed, as this account's one row with exactly that label.
+  () => readBack(path, page.current, (data) => {
+    const own = Array.isArray(data) ? ownRows(data as Member[], userId) : [];
+    return own.length === 1 && (own[0].roleLabel ?? null) === (label || null) ? own[0] : undefined;
+  }));
 
   const owner = role === 'owner';
   /** Member management needs the household list and the own row to agree that this account owns the household. */
-  const manages = owner && mine?.role === 'owner';
+  const manages = owner && mine?.role === 'owner' && !restricted;
   const rows = <ul className="member-list">
     {members.map((member) => {
-      const me = member.userId === userId;
+      const me = member === mine;
       return <li className="item member-row" key={member.userId}>
         <div className="identity">
           <FoodAvatar id={me && self.avatarId || member.avatarId} />
@@ -321,13 +347,13 @@ export default function HouseholdMembership({ householdId, householdName, role, 
 
   return <div className="stack">
     {state === 'loading' ? <>
-      <p ref={status} role="status" tabIndex={-1}>正在載入家庭成員…</p>
+      <p role="status">正在載入家庭成員…</p>
       <div className="sk member-skeleton" aria-hidden="true" /><div className="sk member-skeleton" aria-hidden="true" />
     </> : state === 'ready' ? <>{rows}{roleLabel}</> : <>
       {state === 'failed' ? <p role="alert">無法載入家庭成員，請再試一次。</p> : <p>尚未取得成員資料。</p>}
       <div><button type="button" className="btn secondary" disabled={page.locked} onClick={reload}>重新載入成員</button></div>
     </>}
-    <div className="cut wrap">
+    {!restricted && <div className="cut wrap">
       {owner
         ? <button ref={leave} className="secondary" disabled={page.locked} onClick={(event) => choose({
           path: householdPath + '?confirm=true',
@@ -345,7 +371,7 @@ export default function HouseholdMembership({ householdId, householdName, role, 
           trigger: event.currentTarget,
           onSuccess: () => onRemove(householdId),
         })}>退出家庭</button>}
-    </div>
+    </div>}
     {confirmation && <div className="confirm-block">
       <p>{confirmation.prompt}</p>
       <div className="confirm-actions">
