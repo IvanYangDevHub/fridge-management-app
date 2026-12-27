@@ -1,110 +1,359 @@
-import { useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { FoodAvatar } from './FoodAvatar';
+import { RoleLabelEditor, saveJson, type ProfileBase, type SaveResult } from './HouseholdEditors';
 import { appFetch } from './network';
+import { isRole, isRoleLabel } from './profile';
 
-type Member = { userId: string; email: string; role: 'owner' | 'member' };
+export type Member = {
+  userId: string; email: string; role: 'owner' | 'member';
+  displayName?: string; avatarId?: string; roleLabel?: string | null;
+};
+/** The roster on its own (§成員讀取): it never blocks household-level actions such as leaving or deleting. */
+export type RosterState = 'loading' | 'ready' | 'empty' | 'failed';
+export type EditorKind = 'create' | 'rename' | 'role' | 'profile';
+
+/** What the household page shares with each section that edits or writes. */
+export type HouseholdPage = {
+  editing: EditorKind | null;
+  /** A write, a save, claiming or joining is in flight: other writes and editors wait. */
+  locked: boolean;
+  /** Opens an editor once unsaved changes elsewhere are discarded; false when the user keeps them. */
+  open: (kind: EditorKind) => boolean;
+  /** Closes the open editor without saving. */
+  close: () => void;
+  /** Closes the editor after a 200 and shows the saved message until the next edit. */
+  saved: (kind: EditorKind, message: string) => void;
+  success: { kind: EditorKind; message: string } | null;
+  onDirty: (dirty: boolean) => void;
+  onSaving: (saving: boolean) => void;
+  lastField: RefObject<HTMLElement | null>;
+  /** Before a confirmation: unsaved changes are discarded (or kept, returning false) and editors close. */
+  manage: () => boolean;
+  /** A management write starts or ends: the page's other writes and editors wait meanwhile. */
+  onWriting: (writing: boolean) => void;
+  /** Still the page of the account that opened it: a save's late 401 or lost connection speaks for the app only then. */
+  current: () => boolean;
+};
+
 type MembershipChange = {
   path: string;
   method: 'DELETE' | 'POST';
   label: string;
   prompt: string;
+  trigger: HTMLElement;
   onSuccess: () => void;
 };
 
-export default function HouseholdMembership({ householdId, householdName, role, onRemove, onTransfer }: {
+/** A roster read never hangs on "正在載入家庭成員…": after this long it fails and can be retried. */
+export const ROSTER_TIMEOUT = 15_000;
+
+/** Moves focus to an element once it is rendered (after a confirmation or an editor closes). */
+export function useFocusLater() {
+  const [target, setTarget] = useState<{ find: () => HTMLElement | null } | null>(null);
+  useLayoutEffect(() => {
+    if (!target) return;
+    setTarget(null);
+    target.find()?.focus();
+  }, [target]);
+  return (find: () => HTMLElement | null) => setTarget({ find });
+}
+
+export default function HouseholdMembership({ householdId, householdName, role, userId, self, page, reread, onRemove, onTransfer, onForbidden,
+  onAgreed, onRoster, onMissed }: {
   householdId: string;
   householdName: string;
   role: Member['role'];
+  userId?: string;
+  /** The account's confirmed global name and portrait: they replace the own row's copy. */
+  self: ProfileBase;
+  page: HouseholdPage;
   onRemove: (id: string) => void;
   onTransfer: (id: string) => void;
+  /**
+   * The household answered 403, or the roster contradicts the household list: permissions are checked again. `read`
+   * when the roster's own read found it, `write` when the family's write did.
+   */
+  onForbidden: (cause: 'read' | 'write') => SaveResult;
+  /** The own row agrees with the household list about this account's role: a later 403 is a new permission change. */
+  onAgreed: () => void;
+  onRoster: (state: RosterState, mine: Member | undefined) => void;
+  /** Bumped by the page when a roster read may predate a write: the roster on screen is read again. */
+  reread: number;
+  /**
+   * A write this roster sent landed after it was gone (the family left the household page meanwhile): a roster
+   * mounted since may have been read before the write, so the page has it read again.
+   */
+  onMissed: () => void;
 }) {
-  const [members, setMembers] = useState<Member[] | null>(null);
+  const [members, setMembers] = useState<Member[]>([]);
+  const [loadState, setLoadState] = useState<'loading' | 'loaded' | 'failed'>('loading');
+  const [attempt, setAttempt] = useState(0);
+  /** The roster on screen is being read again after a transfer: it stays visible but cannot be edited until the read ends. */
+  const [rereading, setRereading] = useState(false);
   const [confirmation, setConfirmation] = useState<MembershipChange | null>(null);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const request = useRef(0);
+  const controller = useRef<AbortController>(null);
+  const roleNow = useRef(role);
+  roleNow.current = role;
+  const focusLater = useFocusLater();
+  const status = useRef<HTMLParagraphElement>(null);
+  const roleEntry = useRef<HTMLButtonElement>(null);
+  const leave = useRef<HTMLButtonElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
   const householdPath = '/api/households/' + householdId;
   const path = householdPath + '/members';
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; };
+  }, []);
 
-  async function loadMembers() {
-    setBusy(true);
-    setError('');
-    try {
-      const response = await appFetch(path);
-      if (!response.ok) throw new Error('HTTP ' + response.status);
-      setMembers(await response.json() as Member[]);
-    } catch {
-      setError('無法載入家庭成員，請再試一次。');
-    } finally {
-      setBusy(false);
+  // A write answered for a roster that is gone: this one, perhaps read before it, waits for a read that follows it.
+  const [seenReread, setSeenReread] = useState(reread);
+  if (seenReread !== reread) {
+    setSeenReread(reread);
+    setLoadState('loading');
+  }
+
+  useEffect(() => {
+    const id = ++request.current;
+    const abort = new AbortController();
+    controller.current = abort;
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      abort.abort();
+    }, ROSTER_TIMEOUT);
+    void (async () => {
+      try {
+        const response = await appFetch(path, { signal: abort.signal });
+        if (response.status === 403) {
+          if (id !== request.current) return;
+          onForbidden('read');
+          // The household list is read again only once: if it still shows this household, the roster can be retried.
+          setLoadState('failed');
+          return;
+        }
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        const roster = await response.json() as Member[];
+        if (id !== request.current) return;
+        setMembers(roster);
+        setLoadState('loaded');
+        checkRole(roster.find((member) => member.userId === userId)?.role, 'read');
+      } catch {
+        // A replaced or abandoned read says nothing; only the latest one fails, and a timeout counts as a failure.
+        if (id === request.current && (timedOut || !abort.signal.aborted)) setLoadState('failed');
+      } finally {
+        clearTimeout(timer);
+        if (id === request.current) setRereading(false);
+      }
+    })();
+    return () => {
+      request.current++;
+      abort.abort();
+      clearTimeout(timer);
+    };
+  }, [attempt, reread]);
+
+  /**
+   * The roster disagrees with the household list about this account's role: permissions are checked again as for a
+   * household 403 (§成員讀取). The list is read again only once, so a disagreement still unresolved after that leaves a
+   * roster that can be retried, never one whose rows carry the old permission. True when the roles disagree.
+   */
+  function checkRole(own: Member['role'] | undefined, cause: 'read' | 'write') {
+    if (!own) return false;
+    if (own === roleNow.current) {
+      onAgreed();
+      return false;
     }
+    onForbidden(cause);
+    setLoadState('failed');
+    return true;
+  }
+
+  /** Replaces the roster after a write and drops any read still in flight, so a late answer cannot undo it. */
+  function settle(update: (current: Member[]) => Member[]) {
+    // Gone with the household page: the roster shown now is another one, which is read again instead.
+    if (!alive.current) {
+      onMissed();
+      return;
+    }
+    request.current++;
+    controller.current!.abort();
+    setMembers(update);
+    setLoadState('loaded');
+  }
+
+  const state: RosterState = loadState === 'loaded' ? (members.length ? 'ready' : 'empty') : loadState;
+  const mine = members.find((member) => member.userId === userId);
+  // Only a roster read as it is now confirms the own row for the account card (§個人資料逐欄合併): a row kept from before
+  // a failed, refused or pending read is not a base the profile may be saved with, nor one still on screen while it is
+  // read again after a transfer. Reported before paint, so the card never draws with a row this roster no longer vouches
+  // for; once this roster is gone (leaving the page, a permission check, going offline) its row is unknown again.
+  const reported: RosterState = rereading ? 'loading' : state;
+  const onRosterNow = useRef(onRoster);
+  onRosterNow.current = onRoster;
+  useLayoutEffect(() => onRoster(reported, reported === 'ready' ? mine : undefined), [reported, mine]);
+  useLayoutEffect(() => () => onRosterNow.current('loading', undefined), []);
+
+  // Opening an editor puts any pending management confirmation away.
+  useEffect(() => {
+    if (page.editing) setConfirmation(null);
+  }, [page.editing]);
+
+  function reload() {
+    setLoadState('loading');
+    setAttempt((value) => value + 1);
+    focusLater(() => status.current);
   }
 
   async function apply(change: MembershipChange) {
-    setBusy(true);
+    page.onWriting(true);
     setError('');
     try {
       const response = await appFetch(change.path, { method: change.method });
+      // The household refused: the permission the controls were drawn with is gone, so it is checked again (§403).
+      if (response.status === 403) {
+        setConfirmation(null);
+        onForbidden('write');
+        return;
+      }
       if (!response.ok) throw new Error('HTTP ' + response.status);
       setConfirmation(null);
       change.onSuccess();
     } catch {
       setError('無法' + change.label + '，請再試一次。');
     } finally {
-      setBusy(false);
+      page.onWriting(false);
     }
   }
 
   function choose(change: MembershipChange) {
+    if (!page.manage()) return;
     setError('');
     setConfirmation(change);
+    focusLater(() => cancel.current);
   }
 
-  return <div className="stack">
-    {role === 'owner'
-      ? <div className="item-actions">
-        <button className="secondary" disabled={busy} onClick={() => void loadMembers()}>管理家庭成員</button>
-        <button className="secondary" disabled={busy} onClick={() => choose({
-          path: householdPath + '?confirm=true',
-          method: 'DELETE',
-          label: '刪除家庭',
-          prompt: '刪除「' + householdName + '」會移除線上家庭資料及所有成員的存取權。資料在受管資料庫的備份保留期內仍可能留在備份中。',
-          onSuccess: () => onRemove(householdId),
-        })}>刪除家庭</button>
-      </div>
-      : <button className="secondary" disabled={busy} onClick={() => choose({
-        path: path + '/me',
-        method: 'DELETE',
-        label: '退出家庭',
-        prompt: '退出後將失去此家庭的存取權，已新增的食材與採買項目會保留。',
-        onSuccess: () => onRemove(householdId),
-      })}>退出家庭</button>}
-    {role === 'owner' && members !== null && <ul>
-      {members.map((member) => <li className="item member-row" key={member.userId}>
-        <strong>{member.email}</strong>
-        {member.role === 'owner' ? <span>擁有者</span> : <div className="member-actions">
-          <button className="secondary" disabled={busy} onClick={() => choose({
+  const saveLabel = (label: string) => saveJson<Member>(path + '/me', { roleLabel: label || null }, (saved) => {
+    // Another member's row, or a role or label the backend would not answer, is not this account's label saved: the
+    // draft stays for another try.
+    if (saved.userId !== userId || !isRole(saved.role) || !isRoleLabel(saved.roleLabel)) return 'failed';
+    settle((current) => current.map((member) => member.userId === saved.userId
+      ? { ...member, role: saved.role, roleLabel: saved.roleLabel } : member));
+    // Ownership changed while the label was being edited: the saved row's role wins over the household list's.
+    if (checkRole(saved.role, 'write')) return 'gone';
+    page.saved('role', '角色標籤已儲存。');
+    focusLater(() => roleEntry.current);
+  }, () => onForbidden('write'), page.current);
+
+  const owner = role === 'owner';
+  /** Member management needs the household list and the own row to agree that this account owns the household. */
+  const manages = owner && mine?.role === 'owner';
+  const rows = <ul className="member-list">
+    {members.map((member) => {
+      const me = member.userId === userId;
+      return <li className="item member-row" key={member.userId}>
+        <div className="identity">
+          <FoodAvatar id={me && self.avatarId || member.avatarId} />
+          <div className="bio">
+            <div className="wrap">
+              <strong>{me && self.displayName || member.displayName || member.email}</strong>
+              {me && <span className="badge self">你</span>}
+              {member.roleLabel && <span className="badge label"><span className="sr-only">角色標籤：</span>{member.roleLabel}</span>}
+              {member.role === 'owner' && <span className="badge own">擁有者</span>}
+            </div>
+            <p>{member.email}</p>
+          </div>
+        </div>
+        {manages && member.role === 'member' && <div className="member-actions">
+          <button className="secondary" disabled={page.locked} onClick={(event) => choose({
             path: path + '/' + member.userId,
             method: 'DELETE',
             label: '移除成員',
             prompt: '要移除 ' + member.email + ' 的家庭存取權嗎？',
-            onSuccess: () => setMembers((current) => current!.filter((entry) => entry.userId !== member.userId)),
+            trigger: event.currentTarget,
+            onSuccess: () => {
+              settle((current) => current.filter((entry) => entry.userId !== member.userId));
+              focusLater(() => document.getElementById('household-members-title'));
+            },
           })}>移除成員</button>
-          <button className="secondary" disabled={busy} onClick={() => choose({
+          <button className="secondary" disabled={page.locked} onClick={(event) => choose({
             path: path + '/' + member.userId + '/transfer',
             method: 'POST',
             label: '轉移擁有權',
             prompt: '要將擁有權轉移給 ' + member.email + ' 嗎？轉移後你將成為一般成員。',
-            onSuccess: () => onTransfer(householdId),
+            trigger: event.currentTarget,
+            onSuccess: () => {
+              settle((current) => current.map((entry) => entry.userId === member.userId ? { ...entry, role: 'owner' }
+                : entry.userId === userId ? { ...entry, role: 'member' } : entry));
+              onTransfer(householdId);
+              // The list stays on screen while it is read again with the new roles; the role label waits for that read, so
+              // a draft is never started on a list a failed read would take away.
+              setRereading(true);
+              setAttempt((value) => value + 1);
+              focusLater(() => leave.current);
+            },
           })}>轉移擁有權</button>
         </div>}
-      </li>)}
-    </ul>}
+      </li>;
+    })}
+  </ul>;
+
+  const roleLabel = mine ? <div className="cut stack role-label">
+    {page.editing === 'role' ? <RoleLabelEditor label={mine.roleLabel ?? ''} onSave={saveLabel} onDirty={page.onDirty} locked={page.locked}
+      lastField={page.lastField} onSaving={page.onSaving} onCancel={() => {
+        page.close();
+        focusLater(() => roleEntry.current);
+      }} /> : <>
+      <div className="wrap split">
+        <div><h3>我的角色標籤</h3>{mine.roleLabel ? <span className="badge label">{mine.roleLabel}</span> : <span className="muted">尚未設定</span>}</div>
+        <button ref={roleEntry} type="button" className="btn secondary" disabled={page.locked || rereading} onClick={() => page.open('role')}>編輯角色標籤</button>
+      </div>
+      <p className="hint">只顯示在這個家庭，不影響管理權限。</p>
+    </>}
+    {page.success?.kind === 'role' && <p className="hint">{page.success.message}</p>}
+  </div> : <div className="cut stack role-label">
+    <p className="hint">找不到你的成員資料，請重新載入成員。</p>
+    <div><button type="button" className="btn secondary" disabled={page.locked} onClick={reload}>重新載入成員</button></div>
+  </div>;
+
+  return <div className="stack">
+    {state === 'loading' ? <>
+      <p ref={status} role="status" tabIndex={-1}>正在載入家庭成員…</p>
+      <div className="sk member-skeleton" aria-hidden="true" /><div className="sk member-skeleton" aria-hidden="true" />
+    </> : state === 'ready' ? <>{rows}{roleLabel}</> : <>
+      {state === 'failed' ? <p role="alert">無法載入家庭成員，請再試一次。</p> : <p>尚未取得成員資料。</p>}
+      <div><button type="button" className="btn secondary" disabled={page.locked} onClick={reload}>重新載入成員</button></div>
+    </>}
+    <div className="cut wrap">
+      {owner
+        ? <button ref={leave} className="secondary" disabled={page.locked} onClick={(event) => choose({
+          path: householdPath + '?confirm=true',
+          method: 'DELETE',
+          label: '刪除家庭',
+          prompt: '刪除「' + householdName + '」會移除線上家庭資料及所有成員的存取權。資料在受管資料庫的備份保留期內仍可能留在備份中。',
+          trigger: event.currentTarget,
+          onSuccess: () => onRemove(householdId),
+        })}>刪除家庭</button>
+        : <button ref={leave} className="secondary" disabled={page.locked} onClick={(event) => choose({
+          path: path + '/me',
+          method: 'DELETE',
+          label: '退出家庭',
+          prompt: '退出後將失去此家庭的存取權，已新增的食材與採買項目會保留。',
+          trigger: event.currentTarget,
+          onSuccess: () => onRemove(householdId),
+        })}>退出家庭</button>}
+    </div>
     {confirmation && <div className="confirm-block">
       <p>{confirmation.prompt}</p>
       <div className="confirm-actions">
-        <button className="primary" disabled={busy} onClick={() => void apply(confirmation)}>確認{confirmation.label}</button>
-        <button className="secondary" disabled={busy} onClick={() => {
+        <button className="primary" disabled={page.locked} onClick={() => void apply(confirmation)}>確認{confirmation.label}</button>
+        <button ref={cancel} className="secondary" disabled={page.locked} onClick={() => {
           setConfirmation(null);
           setError('');
+          focusLater(() => confirmation.trigger);
         }}>取消</button>
       </div>
     </div>}

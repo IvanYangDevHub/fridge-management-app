@@ -7,7 +7,8 @@ import AuthApp from './AuthApp';
 
 const home = { id: 'home', name: '台中家', role: 'owner' };
 const cottage = { id: 'cottage', name: '台北家', role: 'member' };
-const session = { userId: 'alice', email: 'alice@gmail.com', canClaimLegacy: false };
+const session = { userId: 'alice', email: 'alice@gmail.com', canClaimLegacy: false, displayName: '小葵', avatarId: 'milk' };
+const own = (role: string) => [{ userId: 'alice', email: 'alice@gmail.com', role, displayName: '小葵', avatarId: 'milk', roleLabel: null }];
 const invitation = { id: 'invite-id', email: 'family@gmail.com', expiresAt: '2030-01-08T08:00:00Z', token: 'invitation-token' };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 const config = () => json({ mode: 'phase-two', googleClientId: 'test-google-client' });
@@ -29,7 +30,13 @@ test('an owner creates a shareable invitation and can revoke it after reopening 
       case '/api/households/home/inventory':
       case '/api/households/home/shopping':
       case '/api/households/cottage/inventory':
-      case '/api/households/cottage/shopping': return json([]);
+      case '/api/households/cottage/shopping':
+      case '/api/households/home/oauth-grants':
+      case '/api/households/home/mcp-tokens':
+      case '/api/households/cottage/oauth-grants':
+      case '/api/households/cottage/mcp-tokens': return json([]);
+      case '/api/households/home/members': return json(own('owner'));
+      case '/api/households/cottage/members': return json(own('member'));
       case '/api/households/home/invitations':
         if (options?.method === 'POST') {
           pending = true;
@@ -85,7 +92,8 @@ test('an invite survives Google sign-in and opens the newly joined household', a
   const fetcher = vi.fn(async (path: string, options?: RequestInit) => {
     switch (path) {
       case '/api/auth/config': return config();
-      case '/api/auth/session': return json({}, 401);
+      // 401 before signing in; afterwards the same account answers the OAuth card's own check.
+      case '/api/auth/session': return fetcher.mock.calls.some(([called]) => called === '/api/auth/google') ? json(session) : json({}, 401);
       case '/api/auth/google': return json(session);
       case '/api/households': return json(joined ? [home, cottage] : [home]);
       case '/api/households/invitations/redeem':
@@ -94,7 +102,14 @@ test('an invite survives Google sign-in and opens the newly joined household', a
       case '/api/households/home/inventory':
       case '/api/households/home/shopping':
       case '/api/households/cottage/inventory':
-      case '/api/households/cottage/shopping': return json([]);
+      case '/api/households/cottage/shopping':
+      case '/api/households/home/invitations':
+      case '/api/households/home/oauth-grants':
+      case '/api/households/home/mcp-tokens':
+      case '/api/households/cottage/oauth-grants':
+      case '/api/households/cottage/mcp-tokens': return json([]);
+      case '/api/households/home/members': return json(own('owner'));
+      case '/api/households/cottage/members': return json(own('member'));
       default: throw new Error(`${path} ${options?.method}`);
     }
   });
@@ -115,6 +130,7 @@ test('an invite survives Google sign-in and opens the newly joined household', a
   expect(screen.queryByRole('button', { name: '接受家庭邀請' })).toBeNull();
   await user.click(screen.getByRole('link', { name: '家庭' }));
   expect(await screen.findByLabelText('目前家庭')).toHaveValue(cottage.id);
+  expect(fetcher).toHaveBeenCalledWith('/api/households/cottage/members', expect.anything());
 });
 
 test('an owner can retry failed invitation actions and revoke the active share link', async () => {
@@ -133,6 +149,7 @@ test('an owner can retry failed invitation actions and revoke the active share l
       case '/api/households/home/mcp-tokens':
       case '/api/households/home/inventory':
       case '/api/households/home/shopping': return json([]);
+      case '/api/households/home/members': return json(own('owner'));
       case '/api/households/home/invitations':
         if (options?.method === 'POST') return createCount++ === 0 ? createRequest : json(invitation, 201);
         return loadCount++ === 0 ? json({}, 503) : json([existing]);

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import AuthApp from './AuthApp';
@@ -79,8 +79,12 @@ test('retry reloads Google sign-in when the Google global lacks the identity API
   render(<AuthApp />);
   await screen.findByRole('heading', { name: '登入' });
   const selector = 'script[src="https://accounts.google.com/gsi/client"]';
-  const first = document.querySelector(selector);
-  expect(first).toBeInTheDocument();
+  // The script is added once the sign-in card mounts, which may be a moment after its heading under load.
+  const first = await waitFor(() => {
+    const element = document.querySelector(selector);
+    expect(element).toBeInTheDocument();
+    return element;
+  });
   await act(async () => first!.dispatchEvent(new Event('load')));
   expect(await screen.findByRole('alert')).toHaveTextContent('無法載入 Google 登入，請再試一次。');
 
@@ -141,7 +145,8 @@ test('logout can retry after a service failure and clears an already expired ses
   render(<AuthApp />);
   await userEvent.click(await screen.findByRole('button', { name: '登出' }));
   expect(await screen.findByText('登出失敗，請再試一次。')).toBeInTheDocument();
-  expect(screen.getByText('owner@gmail.com', { selector: 'strong' })).toBeInTheDocument();
+  const account = screen.getByRole('heading', { name: '帳號' }).closest('section')!;
+  expect(within(account).getByText('owner@gmail.com')).toBeInTheDocument();
   await userEvent.click(screen.getByRole('button', { name: '登出' }));
   expect(await screen.findByRole('button', { name: '使用 Google 登入' })).toBeInTheDocument();
 });

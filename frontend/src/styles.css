@@ -927,3 +927,89 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; a
 }
 @keyframes landing-memo-settle { from { transform: translateY(-12px) rotate(-4deg); } to { transform: rotate(-1.2deg); } }
 @media (prefers-reduced-motion: reduce) { .landing-gis { transition: none; } }
+
+/* #65 家庭與帳號設定：只作用在 .household-settings（家庭頁內容）與 Shell 的通知、邀請卡、側欄與頂部家庭名 */
+.shell { --text-muted: #526459; --tabbar-h: max(64px, calc(36px + 1.6rem)); }
+.shell .sidebar { overflow-y: auto; }
+.shell .tabbar { line-height: 1.5; }
+.shell .tab { text-align: center; }
+.shell h1, .shell h2, .shell .tab { line-height: 1.55; }
+.household-settings { overflow-wrap: anywhere; }
+.shell .notice, .shell .invite-card, .shell .invite-card > *,
+.shell .side-foot, .shell .household-chip { min-width: 0; overflow-wrap: anywhere; }
+.shell .invite-card > .btn.primary {
+  max-width: 100%; min-width: var(--touch); min-height: var(--touch);
+  white-space: normal; line-height: 1.5; padding: 8px 12px;
+}
+/* 寫入鎖定時用原生 disabled，但不沿用全域的半透明：停用文字合成後仍維持 4.5:1 以上 */
+.household-settings button:disabled { opacity: 1; cursor: wait; }
+.shell .invite-card > button:disabled,
+.household-settings :is(select, input).field:disabled,
+.household-settings textarea:disabled,
+.household-settings .btn.primary:disabled {
+  opacity: 1; background: var(--surface-2); color: #526459;
+  -webkit-text-fill-color: currentColor; cursor: wait;
+}
+.household-settings * { min-width: 0; overflow-wrap: anywhere; }
+.shell .household-chip { min-width: var(--touch); min-height: var(--touch); max-width: 100%; overflow-wrap: anywhere; }
+.shell .household-chip svg, .household-settings .portrait { flex: none; }
+.household-settings :is(button, select, textarea) {
+  min-height: var(--touch); min-width: var(--touch); max-width: 100%;
+  line-height: 1.5; white-space: normal; padding-block: var(--s2);
+}
+.household-settings [tabindex="-1"]:focus { outline: none; }
+.household-settings .wrap { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; }
+.household-settings .split { justify-content: space-between; }
+.household-settings .cut { border-top: 1px solid var(--border); padding-top: var(--s3); }
+.household-settings .hint { color: var(--text-muted); font-size: var(--fs-sm); }
+.household-settings .home { font-size: var(--fs-lg); }
+.household-settings .identity { display: flex; flex: 1 1 16rem; gap: var(--s3); align-items: center; }
+.household-settings .bio { flex: 1; }
+.household-settings .bio strong { font-size: var(--fs-lg); }
+.household-settings .bio p { color: var(--text-muted); font-size: var(--fs-sm); }
+.household-settings .member-row:first-child { padding-top: 0; }
+.household-settings .member-actions > button { white-space: normal; flex-shrink: 1; }
+.household-settings .badge {
+  display: inline-block; padding: 3px 9px; border-radius: var(--r-pill);
+  background: var(--surface-2); color: var(--text); font-size: var(--fs-xs); font-weight: 700; line-height: 1.5;
+}
+.household-settings .badge.self { border: 1px solid currentColor; background: var(--primary-soft); color: var(--primary); }
+.household-settings .badge.own { background: var(--warn-bg); color: #794d0b; }
+.household-settings .portrait { width: 48px; height: auto; display: block; }
+.household-settings .account .portrait { width: 64px; }
+.household-settings .field-head { flex-wrap: wrap; justify-content: space-between; font-variant-numeric: tabular-nums; }
+.household-settings .editor-extra { display: grid; gap: var(--s3); min-width: 0; margin: 0; padding: 0; border: 0; }
+.household-settings .choices {
+  display: grid; gap: var(--s2);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(76px, 4.6rem)), 1fr));
+}
+.household-settings .choices button {
+  display: block; position: relative; padding: 8px 2px; border-radius: var(--r-md);
+  border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); font: inherit; font-size: var(--fs-sm);
+}
+.household-settings .choices .portrait { width: 56px; height: 56px; margin: 0 auto 4px; }
+.household-settings [role=radio][aria-checked=true] {
+  background: var(--primary-soft); border: 3px solid var(--primary); padding: 6px 0; font-weight: 700;
+}
+.household-settings .tick { position: absolute; top: 2px; right: 2px; width: 20px; height: 20px; border-radius: 50%; background: var(--primary); color: #fff; }
+.household-settings [aria-checked=false] .tick { display: none; }
+.household-settings textarea {
+  display: block; width: 100%; padding-inline: var(--s3); border: 1px solid var(--border-strong); border-radius: var(--r-sm);
+  color: var(--text); background: #fff; field-sizing: content; resize: none; white-space: pre-wrap; font: inherit; caret-color: var(--primary);
+}
+.household-settings [aria-invalid=true] { border: 2px solid var(--danger); }
+.household-settings [role=alert] { color: var(--danger-text); }
+.household-settings .member-skeleton { height: 48px; border-radius: var(--r-sm); }
+.shell :focus { scroll-margin-block: 20px calc(var(--tabbar-h) + 24px); }
+.household-settings button:hover:enabled { box-shadow: inset 0 0 0 2px currentColor; }
+.household-settings button:active:enabled { transform: translateY(1px); }
+@supports (appearance: base-select) {
+  .household-settings select, .household-settings select::picker(select) { appearance: base-select; }
+  .household-settings option { min-height: 44px; white-space: normal; overflow-wrap: anywhere; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .household-settings .choices button { transition: background-color .16s ease-out; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .household-settings .choices button, .household-settings .sk { animation: none; transition: none; }
+}

@@ -112,8 +112,10 @@ test('failed household reads and creation can be retried safely', async () => {
         return getCount++ === 0 ? json({}, 503) : json([]);
       case '/api/households/home/oauth-grants':
       case '/api/households/home/mcp-tokens':
+      case '/api/households/home/invitations':
       case '/api/households/home/inventory':
       case '/api/households/home/shopping': return json([]);
+      case '/api/households/home/members': return json([{ ...session, role: 'owner', displayName: '小葵', avatarId: 'milk', roleLabel: null }]);
       default: throw new Error(path);
     }
   });

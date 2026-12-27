@@ -77,7 +77,8 @@ describe('copying the LINE command', () => {
     Object.defineProperty(document, 'execCommand', { value: execCommand, configurable: true });
   const copyButton = () => screen.getByRole('button', { name: '複製 LINE 綁定指令' });
   const shownLabel = () => copyButton().querySelector('.copy-label')!.textContent;
-  const liveRegion = () => document.querySelector('[aria-live="polite"]')!;
+  // The LINE section's own region: the household page also keeps one for saved names and labels.
+  const liveRegion = () => screen.getByRole('heading', { name: 'LINE 到期提醒' }).closest('section')!.querySelector('[aria-live="polite"]')!;
 
   async function generateCommand() {
     const user = userEvent.setup();

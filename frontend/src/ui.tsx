@@ -121,9 +121,13 @@ export function Skeleton({ rows, label }: { rows: number; label: string }) {
   </>;
 }
 
-export function Section({ title, className, children }: { title: string; className: string; children: ReactNode }) {
+export function Section({ title, className, children, headingId }: {
+  title: string; className: string; children: ReactNode;
+  /** The heading can take focus (for example after a row it followed is removed). */
+  headingId?: string;
+}) {
   return <section className="section">
-    <h2 className="section-title">{title}</h2>
+    <h2 className="section-title" id={headingId} tabIndex={headingId ? -1 : undefined}>{title}</h2>
     <div className={className}>{children}</div>
   </section>;
 }
