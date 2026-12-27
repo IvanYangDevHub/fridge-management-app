@@ -18,6 +18,24 @@ internal static class HouseholdEndpoints
         });
 
         routes.MapHouseholdMembership();
+        routes.MapPut("/{householdId:guid}", [RequestSizeLimit(4_096)] (Guid householdId, HouseholdName request,
+            HttpContext context, NpgsqlDataSource source) =>
+            MembershipEndpoints.ChangeMembership(householdId, context, source, async (transaction, _, role, ct) =>
+            {
+                if (role != "owner")
+                    return Results.Forbid();
+                var name = request.ValidName();
+                if (name is null)
+                    return Results.BadRequest();
+
+                using var command = new NpgsqlCommand("UPDATE households SET name = @name WHERE id = @id",
+                    transaction.Connection, transaction);
+                command.Parameters.AddWithValue("id", householdId);
+                command.Parameters.AddWithValue("name", name);
+                await command.ExecuteNonQueryAsync(ct);
+                return Results.Ok(new Household(householdId, name, role));
+            }));
+
         routes.MapDelete("/{householdId:guid}", (Guid householdId, bool? confirm, HttpContext context, NpgsqlDataSource source) =>
             MembershipEndpoints.ChangeMembership(householdId, context, source, async (transaction, _, role, ct) =>
             {
@@ -38,8 +56,8 @@ internal static class HouseholdEndpoints
 
         routes.MapPost("", [RequestSizeLimit(4_096)] async (HouseholdName request, HttpContext context, HouseholdStore store) =>
         {
-            var name = request.Name?.Trim();
-            if (string.IsNullOrEmpty(name) || name.Length > 100 || name.Contains('\0'))
+            var name = request.ValidName();
+            if (name is null)
                 return Results.BadRequest();
 
             var household = await store.Create(AppSessions.UserId(context.User), name, context.RequestAborted);
@@ -58,5 +76,12 @@ internal static class HouseholdEndpoints
         routes.MapOAuthGrants();
     }
 
-    private sealed record HouseholdName(string? Name);
+    private sealed record HouseholdName(string? Name)
+    {
+        public string? ValidName()
+        {
+            var name = Name?.Trim();
+            return string.IsNullOrEmpty(name) || UnicodeText.Exceeds(name, 100) || name.Contains('\0') ? null : name;
+        }
+    }
 }

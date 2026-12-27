@@ -52,6 +52,25 @@ internal static class AuthEndpoints
         routes.MapGet("/session", async (HttpContext context, LegacyClaim legacy) =>
             Results.Ok(await Describe(AppSessions.User(context.User), context, legacy)))
             .RequireAuthorization();
+
+        routes.MapPut("/profile", [RequestSizeLimit(4_096)] async (Profile request, HttpContext context, NpgsqlDataSource source) =>
+        {
+            var displayName = request.DisplayName?.Trim();
+            if (string.IsNullOrEmpty(displayName) || UnicodeText.Exceeds(displayName, 40) || displayName.Contains('\0') ||
+                request.AvatarId is not ("onigiri" or "milk" or "egg" or "tomato" or "cabbage"))
+                return Results.BadRequest();
+
+            var id = AppSessions.UserId(context.User);
+            using var command = source.CreateCommand("""
+                UPDATE users SET display_name = @name, avatar_id = @avatar WHERE id = @id RETURNING email;
+                """);
+            command.Parameters.AddWithValue("id", id);
+            command.Parameters.AddWithValue("name", displayName);
+            command.Parameters.AddWithValue("avatar", request.AvatarId);
+            var email = await command.ExecuteScalarAsync(context.RequestAborted);
+            return email is null ? Results.Unauthorized() : Results.Ok(new { id, email, displayName, request.AvatarId });
+        }).RequireAuthorization();
+
         routes.MapPost("/logout", async (HttpContext context, AppSessions sessions) =>
         {
             await sessions.End(context);
@@ -83,7 +102,9 @@ internal static class AuthEndpoints
     }
 
     private static async Task<object> Describe(SessionUser user, HttpContext context, LegacyClaim legacy) =>
-        new { user.UserId, user.Email, CanClaimLegacy = await legacy.IsAvailable(user.UserId, context.RequestAborted) };
+        new { user.UserId, user.Email, user.DisplayName, user.AvatarId,
+            CanClaimLegacy = await legacy.IsAvailable(user.UserId, context.RequestAborted) };
 
+    private sealed record Profile(string? DisplayName, string? AvatarId);
     private sealed record GoogleCredential(string? Credential);
 }

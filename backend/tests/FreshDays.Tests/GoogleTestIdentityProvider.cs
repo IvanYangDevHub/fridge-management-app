@@ -39,12 +39,12 @@ internal sealed class GoogleTestIdentityProvider : HttpMessageHandler
 
     public string Credential(string? subject, string? email = "owner@gmail.com", bool? verified = true,
         string audience = Audience, string issuer = Issuer, DateTimeOffset? expires = null, bool forged = false,
-        string? domain = null)
+        string? domain = null, string? name = null)
     {
         var header = EncodeJson(new { alg = "RS256", kid = KeyId, typ = "JWT" });
         var payload = EncodeJson(new
         {
-            sub = subject, email, email_verified = verified, aud = audience, iss = issuer, hd = domain,
+            sub = subject, email, name, email_verified = verified, aud = audience, iss = issuer, hd = domain,
             iat = DateTimeOffset.UtcNow.AddMinutes(-10).ToUnixTimeSeconds(),
             exp = (expires ?? DateTimeOffset.UtcNow.AddHours(1)).ToUnixTimeSeconds(),
         });

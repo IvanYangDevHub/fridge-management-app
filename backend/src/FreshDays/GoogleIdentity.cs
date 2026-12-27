@@ -5,7 +5,7 @@ using Microsoft.IdentityModel.Tokens;
 
 namespace FreshDays;
 
-internal sealed record GoogleAccount(string Subject, string Email, bool EmailAuthoritative);
+internal sealed record GoogleAccount(string Subject, string Email, bool EmailAuthoritative, string? Name);
 
 internal sealed class GoogleIdentity
 {
@@ -48,6 +48,7 @@ internal sealed class GoogleIdentity
         email = email.Trim().ToLowerInvariant();
         var authoritative = email.EndsWith("@gmail.com", StringComparison.Ordinal) ||
             (token.TryGetPayloadValue<string>("hd", out var hostedDomain) && !string.IsNullOrWhiteSpace(hostedDomain));
-        return new GoogleAccount(token.Subject, email, authoritative);
+        token.TryGetPayloadValue<string>("name", out var name);
+        return new GoogleAccount(token.Subject, email, authoritative, name);
     }
 }
