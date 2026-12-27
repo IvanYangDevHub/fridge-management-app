@@ -160,8 +160,14 @@ export default function HouseholdMembership({ householdId, householdName, role, 
   const state: RosterState = loadState === 'loaded' ? (members.length ? 'ready' : 'empty') : loadState;
   const mine = members.find((member) => member.userId === userId);
   // Only a roster read as it is now confirms the own row for the account card (§個人資料逐欄合併): a row kept from before
-  // a failed, refused or pending read is not a base the profile may be saved with.
-  useEffect(() => onRoster(state, state === 'ready' ? mine : undefined), [state, mine]);
+  // a failed, refused or pending read is not a base the profile may be saved with, nor one still on screen while it is
+  // read again after a transfer. Reported before paint, so the card never draws with a row this roster no longer vouches
+  // for; once this roster is gone (leaving the page, a permission check, going offline) its row is unknown again.
+  const reported: RosterState = rereading ? 'loading' : state;
+  const onRosterNow = useRef(onRoster);
+  onRosterNow.current = onRoster;
+  useLayoutEffect(() => onRoster(reported, reported === 'ready' ? mine : undefined), [reported, mine]);
+  useLayoutEffect(() => () => onRosterNow.current('loading', undefined), []);
 
   // Opening an editor puts any pending management confirmation away.
   useEffect(() => {

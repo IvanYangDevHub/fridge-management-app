@@ -712,3 +712,94 @@ test('the name field grows itself where field-sizing is missing, and leaves it t
   fireEvent.keyDown(field, { key: 'Enter', isComposing: true });
   expect(within(account).queryByText('個人資料已儲存，已套用到所有家庭。')).toBeNull();
 });
+
+test('while the roster is read again after a transfer it stays on screen, but its kept row confirms no profile', async () => {
+  const server = serve();
+  server.session = { userId: 'aoi', email: 'aoi.k@example.com', canClaimLegacy: false };
+  let transferred = false;
+  let next: ((response: Response) => void) | undefined;
+  server.handle = (call) => {
+    if (call.method === 'POST' && call.path === '/api/households/home/members/kazu/transfer') {
+      transferred = true;
+      return empty(204);
+    }
+    if (call.path === '/api/households/home/members' && transferred) return new Promise<Response>((resolve) => { next = resolve; });
+  };
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  const account = await accountCard();
+  await waitFor(() => expect(within(account).getByText('小葵', { selector: 'strong' })).toBeInTheDocument());
+  confirmAnswer(true);
+  await user.click(screen.getByRole('button', { name: '轉移擁有權' }));
+  await user.click(screen.getByRole('button', { name: '確認轉移擁有權' }));
+  await waitFor(() => expect(next).toBeDefined());
+
+  // The list stays, the account card waits for the read under way.
+  expect(await ownListItem()).toBeInTheDocument();
+  expect(within(account).queryByText('小葵', { selector: 'strong' })).toBeNull();
+  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  expect(within(account).getByText('正在確認個人資料…')).toBeInTheDocument();
+  expect(within(account).getByRole('button', { name: '儲存' })).toBeDisabled();
+
+  await act(async () => next!(json([ownRow('member', { displayName: '小葵新', avatarId: 'egg' }), { ...kazu, role: 'owner' }])));
+  await waitFor(() => expect(within(account).queryByText('正在確認個人資料…')).toBeNull());
+  expect(within(account).getByLabelText('顯示名稱')).toHaveValue('小葵新');
+  await user.click(within(account).getByRole('button', { name: '儲存' }));
+  expect(await within(account).findByText('個人資料已儲存，已套用到所有家庭。')).toBeInTheDocument();
+  expect(puts(server).map((call) => call.body)).toEqual([{ displayName: '小葵新', avatarId: 'egg' }]);
+});
+
+test('coming back to the household page never draws the account card with the row read before leaving', async () => {
+  const server = serve();
+  server.session = { userId: 'aoi', email: 'aoi.k@example.com', canClaimLegacy: false };
+  let away = false;
+  server.handle = (call) => call.path === '/api/households/home/members' && away ? new Promise<Response>(() => {}) : undefined;
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  const account = await accountCard();
+  await waitFor(() => expect(within(account).getByText('小葵', { selector: 'strong' })).toBeInTheDocument());
+  await user.click(screen.getByRole('link', { name: '庫存' }));
+  expect(location.pathname).toBe('/inventory');
+  away = true;
+
+  // Every text drawn on the way back is recorded, even one replaced before the next paint, so a stale row is caught.
+  const drawn: string[] = [];
+  const record = (records: MutationRecord[]) => records.forEach((entry) => {
+    if (entry.oldValue) drawn.push(entry.oldValue);
+    [...entry.addedNodes, ...entry.removedNodes].forEach((node) => drawn.push(node.textContent ?? ''));
+  });
+  const observer = new MutationObserver(record);
+  observer.observe(document.body, { childList: true, subtree: true, characterData: true, characterDataOldValue: true });
+  await user.click(screen.getByRole('link', { name: '家庭' }));
+  const back = await accountCard();
+  record(observer.takeRecords());
+  observer.disconnect();
+  expect(drawn.some((text) => text.includes('小葵'))).toBe(false);
+  expect(within(back).getByText('aoi.k', { selector: 'strong' })).toBeInTheDocument();
+  await user.click(within(back).getByRole('button', { name: '編輯個人資料' }));
+  expect(within(back).getByText('正在確認個人資料…')).toBeInTheDocument();
+});
+
+test('while permissions are checked after a refused write, the row read before confirms no profile', async () => {
+  const server = serve();
+  server.session = { userId: 'aoi', email: 'aoi.k@example.com', canClaimLegacy: false };
+  let refused = false;
+  server.handle = (call) => {
+    if (call.method === 'DELETE' && call.path === '/api/households/home/members/kazu') {
+      refused = true;
+      return empty(403);
+    }
+    if (call.path === '/api/households' && refused) return new Promise<Response>(() => {});
+  };
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  const account = await accountCard();
+  await waitFor(() => expect(within(account).getByText('小葵', { selector: 'strong' })).toBeInTheDocument());
+  confirmAnswer(true);
+  await user.click(screen.getByRole('button', { name: '移除成員' }));
+  await user.click(screen.getByRole('button', { name: '確認移除成員' }));
+  expect(await screen.findByText('正在載入家庭…')).toBeInTheDocument();
+  expect(within(account).queryByText('小葵', { selector: 'strong' })).toBeNull();
+  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  expect(within(account).getByText('正在確認個人資料…')).toBeInTheDocument();
+});
