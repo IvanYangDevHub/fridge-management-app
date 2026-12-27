@@ -370,7 +370,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
   function permissionChanged(cause: 'read' | 'write'): SaveResult {
     // A write the page went offline during: its refusal lands nowhere, neither the cleared notice nor another read.
     if (cause === 'write' && writeAway.current !== away.current) return 'gone';
-    if (editingNow.current === 'rename' || editingNow.current === 'role') closeEditors(false);
+    closeHouseholdEditors();
     setSuccess(null);
     setPermission(PERMISSION_CHANGED);
     focusLater(byId('household-permission'));
@@ -382,10 +382,23 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
       return 'gone';
     }
     recheckedPermission.current = true;
+    checkHouseholds();
+    return 'gone';
+  }
+
+  /**
+   * Reads the household list again behind the permission check's skeleton (§強制失效): the open household's controls, its
+   * switcher and its editors wait, and nothing is written to it, until the list is read and verified.
+   */
+  function checkHouseholds() {
     readyNow.current = false;
     setChecking(true);
     setAttempt((value) => value + 1);
-    return 'gone';
+  }
+
+  /** This household's own editors (its name, the role label) close; the profile and a household being created stay. */
+  function closeHouseholdEditors() {
+    if (editingNow.current === 'rename' || editingNow.current === 'role') closeEditors(false);
   }
 
   /** A roster of `id` agrees with the household list: a later 403 is a new change, and that household is trusted again. */
@@ -409,9 +422,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
     if (!discardWhile(unlocked, true, [...drafts.current], true)) return;
     clearSections();
     recheckedPermission.current = true;
-    readyNow.current = false;
-    setChecking(true);
-    setAttempt((value) => value + 1);
+    checkHouseholds();
   }
 
   /** The OAuth or MCP card asked for the household list again: unsaved edits are only dropped once confirmed. */
@@ -474,6 +485,14 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
   // left, deleted or removed): what was checked for the household before says nothing about this one, whose first
   // contradiction reads the household list again.
   useEffect(() => { recheckedPermission.current = false; }, [selected?.id]);
+  // Another household opened by itself, or this one with another role: an editor opened for the one before (its name,
+  // the role label) goes before paint, so neither its draft nor its save reaches the household open now.
+  const editedHousehold = useRef<string>(undefined);
+  useLayoutEffect(() => {
+    const shown = selected ? `${selected.id}:${selected.role}` : '';
+    if (editedHousehold.current !== undefined && editedHousehold.current !== shown) closeHouseholdEditors();
+    editedHousehold.current = shown;
+  }, [selected?.id, selected?.role]);
   const restricted = Boolean(selected) && suspects.has(selected.id);
   const listHousehold = loaded ? selected : useHint ? offlineHousehold : undefined;
   const listHouseholdNow = useRef(listHousehold?.id);
@@ -658,7 +677,12 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
       // that list's, so the list is read again rather than given a role, or permissions, it may no longer hold. Still
       // offline, the reconnect reads it anyway.
       if (listRead.current !== read) {
-        if (mounted.current && !staleNow.current) void loadHouseholds();
+        // Read behind the permission check's skeleton, as a permission check is: until it is verified no editor of this
+        // household opens and nothing is written to it.
+        if (mounted.current && !staleNow.current) {
+          closeHouseholdEditors();
+          checkHouseholds();
+        }
         return 'gone';
       }
       changeHouseholds((current) => current.map((entry) => entry.id === saved.id ? { ...entry, name: saved.name, role: saved.role } : entry));
@@ -715,7 +739,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
             </select>
           </label>}
           {checking ? null : editing === 'rename'
-            ? <HouseholdNameEditor name={selected.name} onSave={renameHousehold(selected)} onDirty={page.onDirty} locked={locked}
+            ? <HouseholdNameEditor key={'rename-' + selected.id} name={selected.name} onSave={renameHousehold(selected)} onDirty={page.onDirty} locked={locked}
               onEdit={onEdit} onSaving={(saving) => page.onSaving(saving, true)} onCancel={() => {
                 page.close();
                 focusLater(byId('household-rename-entry'));

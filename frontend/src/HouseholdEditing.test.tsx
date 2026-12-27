@@ -1670,3 +1670,55 @@ test('a rename answered offline again after a household list was read leaves the
   expect(sent(server, 'GET', '/api/households')).toHaveLength(reads + 1);
   expect(screen.queryByRole('button', { name: '編輯家庭名稱' })).toBeNull();
 });
+
+test('a late rename reads the household list behind the check, so no editor of the household opens before it is verified', async () => {
+  const server = serve();
+  let finish!: () => void;
+  let answer: ((response: Response) => void) | undefined;
+  let hold = false;
+  server.handle = (call) => {
+    if (call.method === 'PUT' && call.path === '/api/households/home') {
+      return new Promise<Response>((resolve) => { finish = () => resolve(json({ id: 'home', name: '木村家', role: 'owner' })); });
+    }
+    if (hold && call.method === 'GET' && call.path === '/api/households') {
+      return new Promise<Response>((resolve) => { answer = resolve; });
+    }
+    return undefined;
+  };
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await ready();
+  await user.click(screen.getByRole('button', { name: '編輯家庭名稱' }));
+  fireEvent.change(screen.getByLabelText('家庭名稱'), { target: { value: '木村家' } });
+  await user.click(screen.getByRole('button', { name: '儲存' }));
+  await waitFor(() => expect(finish).toBeDefined());
+  await act(async () => { window.dispatchEvent(new Event('offline')); });
+  expect(await screen.findByRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
+  await act(async () => { window.dispatchEvent(new Event('online')); });
+  await screen.findByText('kazu@example.com');
+  hold = true;
+
+  // The old PUT lands and gives the lock back: the household list is read again behind the check's skeleton, as a
+  // permission check is, so neither the name nor the role label can be edited meanwhile.
+  await act(async () => finish());
+  await waitFor(() => expect(answer).toBeDefined());
+  const current = await section('目前家庭');
+  expect(within(current).getByRole('status')).toHaveTextContent('正在載入家庭…');
+  expect(screen.queryByLabelText('目前家庭')).toBeNull();
+  expect(screen.queryByRole('button', { name: '編輯家庭名稱' })).toBeNull();
+  expect(screen.queryByRole('heading', { name: '成員' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '編輯角色標籤' })).toBeNull();
+  expect(within(current).getByRole('button', { name: '建立新家庭' })).toBeDisabled();
+  // The profile belongs to the account, not the household: it may be edited meanwhile, and stays.
+  await user.click(screen.getByRole('button', { name: '編輯個人資料' }));
+  fireEvent.change(screen.getByLabelText('顯示名稱'), { target: { value: '葵' } });
+
+  // That read no longer lists the household: the next one opens, without any editor of the one before.
+  await act(async () => answer!(json([server.households[1]])));
+  expect(await screen.findByRole('option', { name: '台中小屋（成員）' })).toBeInTheDocument();
+  await screen.findByText('kazu@example.com');
+  expect(screen.queryByLabelText('家庭名稱')).toBeNull();
+  expect(screen.queryByText('家庭名稱已儲存。')).toBeNull();
+  expect(screen.getByLabelText('顯示名稱')).toHaveValue('葵');
+  expect(sent(server, 'PUT', '/api/households/cottage')).toHaveLength(0);
+});
