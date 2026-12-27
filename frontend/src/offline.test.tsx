@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
 import { useRef, useState } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { NETWORK_ERROR_EVENT } from './network';
@@ -390,4 +390,51 @@ test('a notice replacing focused content takes focus on its heading; otherwise f
   cleanup();
   render(<OfflineRetry icon={icons.household} title="家庭設定需要網路連線" text="說明" retry={retry} />);
   expect(document.body).toHaveFocus();
+});
+
+function Reconnecting({ sync }: { sync: () => Promise<boolean> }) {
+  const connection = useConnection(sync, true);
+  return <main><h1 tabIndex={-1}>庫存</h1><OfflineBar connection={connection} updatedAt={at} silent={false} />
+    <OfflineRetry icon={icons.wifiOff} title="目前沒有網路" text="本機還沒有可以瀏覽的清單資料。" retry={connection.reconnect} /></main>;
+}
+
+test('a reconnect the network dropped during ends at once for its retry buttons, even with its requests unanswered', async () => {
+  vi.useFakeTimers();
+  const runs: ReturnType<typeof deferred>[] = [];
+  const sync = vi.fn(() => {
+    runs.push(deferred());
+    return runs[runs.length - 1].promise;
+  });
+  render(<Reconnecting sync={sync} />);
+  const notice = () => document.querySelector('.offline-empty .btn')!;
+  // The notice's retry starts a run whose requests never answer.
+  fireEvent.click(notice());
+  expect(notice()).toHaveTextContent('重試中…');
+  fire('offline');
+  await act(async () => vi.advanceTimersByTimeAsync(600));
+  expect(notice()).toHaveTextContent(/^重試$/);
+  expect(notice()).not.toHaveAttribute('aria-disabled');
+  await act(async () => vi.advanceTimersByTimeAsync(50));
+  expect(screen.getByText('仍然沒有網路，請連線後再試。')).toBeInTheDocument();
+  // Pressed again, it starts the new connection's own run.
+  fireEvent.click(notice());
+  expect(sync).toHaveBeenCalledTimes(2);
+  await act(async () => runs[1].resolve(false));
+  await act(async () => vi.advanceTimersByTimeAsync(600));
+  expect(bar()).toHaveTextContent('已恢復連線，但無法更新資料');
+
+  // The bar's retry starts a run that never answers either; the network drops and the next run fails again.
+  const barButton = () => within(bar()).getByRole('button');
+  fireEvent.click(barButton());
+  expect(barButton()).toHaveAttribute('aria-disabled', 'true');
+  fire('offline');
+  await act(async () => vi.advanceTimersByTimeAsync(0));
+  expect(within(bar()).queryByRole('button')).toBeNull();
+  fire('online');
+  expect(sync).toHaveBeenCalledTimes(4);
+  await act(async () => runs[3].resolve(false));
+  expect(barButton()).toHaveTextContent(/^重試$/);
+  expect(barButton()).not.toHaveAttribute('aria-disabled');
+  fireEvent.click(barButton());
+  expect(sync).toHaveBeenCalledTimes(5);
 });

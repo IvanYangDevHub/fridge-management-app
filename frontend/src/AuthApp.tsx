@@ -149,10 +149,11 @@ function Startup() {
     if (startup.mode === 'offline') return <OAuthNotice kind="offline" retry={() => recheck(startup.session.userId)} />;
   }
   if (startup.mode === 'phase-one') return <LegacyApp />;
-  // Signing in replaces every session read still in flight.
-  const signedIn = () => { sessionRead.current++; };
-  if (startup.mode === 'phase-two') return <GoogleSignIn clientId={startup.googleClientId} initialSession={startup.session} onSignedIn={signedIn} />;
-  if (startup.mode === 'offline') return <GoogleSignIn clientId="" initialSession={startup.session} offline recheck={recheck} onSignedIn={signedIn} />;
+  // Signing in, signing out, deleting the account or a 401 replaces every session read still in flight: a start-up
+  // read or a reconnect's check answering later may no longer bring back the session that ended.
+  const sessionChanged = () => { sessionRead.current++; };
+  if (startup.mode === 'phase-two') return <GoogleSignIn clientId={startup.googleClientId} initialSession={startup.session} onSessionChanged={sessionChanged} />;
+  if (startup.mode === 'offline') return <GoogleSignIn clientId="" initialSession={startup.session} offline recheck={recheck} onSessionChanged={sessionChanged} />;
 
   return <main className="app-shell startup"><section className="card">
     <h1 className="brand">鮮日子</h1>
@@ -164,10 +165,10 @@ function Startup() {
   </section></main>;
 }
 
-function GoogleSignIn({ clientId, initialSession, offline = false, recheck, onSignedIn }: {
+function GoogleSignIn({ clientId, initialSession, offline = false, recheck, onSessionChanged }: {
   clientId: string; initialSession: Session | null; offline?: boolean; recheck?: (userId: string, live: () => boolean) => Promise<boolean>;
-  /** A sign-in succeeded: a start-up session read still in flight may no longer replace it. */
-  onSignedIn: () => void;
+  /** A sign-in succeeded or the session ended: a start-up read or reconnect check still in flight may no longer replace it. */
+  onSessionChanged: () => void;
 }) {
   const [session, setSession] = useState(initialSession);
   /** A session read at start-up is the profile's first reading already; only a Google answer may need another (§64). */
@@ -270,7 +271,7 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck, onSi
       });
       const signedIn = await checked(response).json() as Session;
       // A new sign-in, the same account's too: everything begun before belongs to the sign-in it replaced.
-      onSignedIn();
+      onSessionChanged();
       clearOtherAccountData(signedIn.userId);
       generation.current++;
       dropStep();
@@ -286,6 +287,7 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck, onSi
   }, []);
 
   function clearSession() {
+    onSessionChanged();
     generation.current++;
     profileRequest.current++;
     clearOfflineData();

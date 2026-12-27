@@ -3,6 +3,7 @@ import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import AuthApp from './AuthApp';
+import { UNAUTHORIZED_EVENT } from './network';
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
 const empty = (status: number) => new Response(null, { status });
@@ -633,4 +634,52 @@ test('opened offline on the household page, the page opens only after the sessio
   await settle();
   expect(server.calls.slice(0, 3)).toEqual(['GET /api/auth/config', 'GET /api/auth/session', 'GET /api/households']);
   expect(screen.getByLabelText('目前家庭')).toHaveValue('home');
+});
+
+test('a session that expires while a reconnect checks it stays signed out, whatever that check answers later', async () => {
+  const server = await openOffline();
+  server.offline = false;
+  let answer!: () => void;
+  server.handle = (path) => path === '/api/auth/session'
+    ? new Promise<Response>((resolve) => { answer = () => resolve(json({ userId: 'alice', email: 'alice@gmail.com', canClaimLegacy: false })); })
+    : undefined;
+  await act(async () => { window.dispatchEvent(new Event('online')); });
+  await settle();
+  // Another app request is answered 401 before the reconnect's session read.
+  act(() => { window.dispatchEvent(new Event(UNAUTHORIZED_EVENT)); });
+  await settle();
+  expect(screen.getByRole('heading', { name: '登入' })).toBeInTheDocument();
+  server.handle = undefined;
+  await act(async () => answer());
+  await settle();
+  expect(screen.getByRole('heading', { name: '登入' })).toBeInTheDocument();
+  expect(screen.getByText('登入已過期，請重新登入。')).toBeInTheDocument();
+  expect(localStorage.length).toBe(0);
+  expect(server.calls).not.toContain('GET /api/households');
+});
+
+test('a session that expires after a slow start opened offline stays signed out when the start answers late', async () => {
+  localStorage.setItem(HINT, hint());
+  localStorage.setItem(cacheKey('alice', 'home'), cache([milk], [salt]));
+  const server = serve();
+  let answer!: () => void;
+  server.handle = (path) => path === '/api/auth/session'
+    ? new Promise<Response>((resolve) => {
+      const previous = answer;
+      answer = () => { previous?.(); resolve(json({ userId: 'alice', email: 'alice@gmail.com', canClaimLegacy: false })); };
+    })
+    : undefined;
+  render(<AuthApp />);
+  // Still unanswered after 10 s: the app opens offline, and its reconnect's session read waits as well.
+  await tick(10_000);
+  await settle();
+  expect(screen.getByText('鮮奶', { selector: 'strong' })).toBeInTheDocument();
+  act(() => { window.dispatchEvent(new Event(UNAUTHORIZED_EVENT)); });
+  await settle();
+  expect(screen.getByRole('heading', { name: '登入' })).toBeInTheDocument();
+  server.handle = undefined;
+  await act(async () => answer());
+  await settle();
+  expect(screen.getByRole('heading', { name: '登入' })).toBeInTheDocument();
+  expect(localStorage.length).toBe(0);
 });
