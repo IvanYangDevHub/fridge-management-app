@@ -5,7 +5,7 @@ import { OAuthAuthorize, OAuthNotice } from './OAuthAuthorize';
 import LegacyApp from './App';
 import HouseholdApp, { type AccountProfile, type HouseholdGuard } from './HouseholdApp';
 import { saveJson } from './HouseholdEditors';
-import { appFetch, isNetworkError, UNAUTHORIZED_EVENT } from './network';
+import { appFetch, isNetworkError, NETWORK_ERROR_EVENT, UNAUTHORIZED_EVENT } from './network';
 import { isAvatarId, isDisplayName } from './profile';
 import { clearOfflineData, clearOtherAccountData, readOfflineHint, type OfflineHint } from './offlineData';
 import { UpdateContext, useServiceWorkerUpdate } from './UpdatePrompt';
@@ -290,8 +290,11 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
     waiting.current = false;
     setBusy(false);
   }
+  /** Bumped by going offline (or stale): a profile refusal answered after that checks nothing again. */
+  const away = useRef(0);
   /** Offline or stale: notices that may name a household go, and a join or claim in flight is dropped (§提示). */
   function dropPrivate() {
+    away.current++;
     setMessage('');
     if (!waiting.current) return;
     waiting.current = false;
@@ -356,6 +359,9 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
   /** The one PUT for the global profile; its 200 is merged here, so it lands even if the editor is gone by then. */
   function saveProfile(profile: { displayName: string; avatarId: string }) {
     const started = generation.current;
+    const startedAway = away.current;
+    /** Still the account that saved, and not offline since: only then may its refusal check the sign-in again. */
+    const stillCurrent = () => started === generation.current && startedAway === away.current;
     const userId = session!.userId;
     return saveJson<{ id: string; displayName: string; avatarId: string }>('/api/auth/profile', profile, (saved) => {
       // Signed out or another account meanwhile: this editor is gone with the account it belonged to.
@@ -367,10 +373,25 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
       setProfileStatus('ready');
       setSession((current) => ({ ...current!, displayName: saved.displayName, avatarId: saved.avatarId }));
     }, () => {
+      // Signed out, another account or offline meanwhile: the editor is gone, and nothing is asked again.
+      if (!stillCurrent()) return 'gone';
       // §403: the profile belongs to the signed-in account, so the sign-in is checked again; a 401 there signs out.
-      appFetch('/api/auth/session', { cache: 'no-store' }).catch(() => undefined);
+      void recheckSignIn(stillCurrent);
       return 'failed';
     });
+  }
+
+  /**
+   * Reads the session after a profile refusal. Like appFetch, a 401 signs out and an unreachable server goes offline,
+   * but only while the refused save is still current: an answer arriving after that tells the newer app nothing.
+   */
+  async function recheckSignIn(stillCurrent: () => boolean) {
+    try {
+      const response = await fetch('/api/auth/session', { cache: 'no-store' });
+      if (response.status === 401 && stillCurrent()) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+    } catch (error) {
+      if (isNetworkError(error) && stillCurrent()) window.dispatchEvent(new Event(NETWORK_ERROR_EVENT));
+    }
   }
 
   if (location.pathname === OAUTH_AUTHORIZE_PATH) return <OAuthAuthorize session={session} updateSession={setSession}

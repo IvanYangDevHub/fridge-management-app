@@ -2,9 +2,9 @@
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 import AuthApp from './AuthApp';
-import { UNAUTHORIZED_EVENT } from './network';
+import { NETWORK_ERROR_EVENT, UNAUTHORIZED_EVENT } from './network';
 
 type Call = { method: string; path: string; body?: Record<string, unknown>; init?: RequestInit };
 type Row = { userId: string; email: string; role: string; displayName?: string; avatarId?: string; roleLabel?: string | null };
@@ -260,6 +260,128 @@ test('a profile 403 whose sign-in check cannot reach the server takes the page o
   await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
   await user.click(within(account).getByRole('button', { name: '儲存' }));
   expect(await screen.findByRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
+});
+
+/** Counts the app-wide events fired from now on. */
+function countEvents() {
+  const counts = { unauthorized: 0, networkError: 0 };
+  const unauthorized = () => { counts.unauthorized++; };
+  const networkError = () => { counts.networkError++; };
+  window.addEventListener(UNAUTHORIZED_EVENT, unauthorized);
+  window.addEventListener(NETWORK_ERROR_EVENT, networkError);
+  onTestFinished(() => {
+    window.removeEventListener(UNAUTHORIZED_EVENT, unauthorized);
+    window.removeEventListener(NETWORK_ERROR_EVENT, networkError);
+  });
+  return counts;
+}
+
+/** Opens the profile editor, types into the name and sends it; the PUT waits for `answer`. */
+async function sendProfile(server: ReturnType<typeof serve>) {
+  let answer!: (response: Response) => void;
+  const pending = server.handle;
+  server.handle = (call) => call.method === 'PUT' && call.path === '/api/auth/profile'
+    ? new Promise<Response>((resolve) => { answer = resolve; }) : pending?.(call);
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  const account = await accountCard();
+  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  await user.type(within(account).getByLabelText('顯示名稱'), '!');
+  await user.click(within(account).getByRole('button', { name: '儲存' }));
+  await waitFor(() => expect(answer).toBeDefined());
+  return (response: Response) => answer(response);
+}
+
+test.each(['offline', 'online'])('a profile 403 answered after going offline (%s by then) checks no sign-in and shows nothing', async (when) => {
+  const server = serve();
+  const refuse = await sendProfile(server);
+  const events = countEvents();
+  await act(async () => { window.dispatchEvent(new Event('offline')); });
+  expect(await screen.findByRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
+  if (when === 'online') {
+    await act(async () => { window.dispatchEvent(new Event('online')); });
+    await accountCard();
+  }
+  const reads = profileReads(server).length;
+  await act(async () => refuse(empty(403)));
+
+  if (when === 'offline') {
+    await act(async () => { window.dispatchEvent(new Event('online')); });
+    await accountCard();
+  }
+  const account = await accountCard();
+  await waitFor(() => expect(within(account).getByRole('button', { name: '編輯個人資料' })).toBeEnabled());
+  expect(within(account).queryByText('無法儲存個人資料，請再試一次。')).toBeNull();
+  expect(profileReads(server)).toHaveLength(reads);
+  expect(events).toEqual({ unauthorized: 0, networkError: 0 });
+});
+
+test('a profile 403 answered after signing out checks no sign-in', async () => {
+  const server = serve();
+  const refuse = await sendProfile(server);
+  act(() => { window.dispatchEvent(new Event(UNAUTHORIZED_EVENT)); });
+  expect(await screen.findByRole('heading', { name: '登入' })).toBeInTheDocument();
+  const reads = profileReads(server).length;
+  await act(async () => refuse(empty(403)));
+  expect(profileReads(server)).toHaveLength(reads);
+  expect(screen.getByText('登入已過期，請重新登入。')).toBeInTheDocument();
+});
+
+test('a sign-in check answered 401 after going offline does not sign the app out', async () => {
+  const server = serve();
+  let answerCheck!: (response: Response) => void;
+  server.handle = (call) => isProfileRead(call) ? new Promise<Response>((resolve) => { answerCheck = resolve; }) : undefined;
+  const refuse = await sendProfile(server);
+  await act(async () => refuse(empty(403)));
+  await waitFor(() => expect(answerCheck).toBeDefined());
+  const events = countEvents();
+  await act(async () => { window.dispatchEvent(new Event('offline')); });
+  expect(await screen.findByRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
+  await act(async () => answerCheck(empty(401)));
+  expect(events.unauthorized).toBe(0);
+  await act(async () => { window.dispatchEvent(new Event('online')); });
+  expect(await accountCard()).toBeInTheDocument();
+  expect(screen.queryByRole('heading', { name: '登入' })).toBeNull();
+});
+
+test('a profile 403 whose sign-in check is answered 401 signs out', async () => {
+  const server = serve();
+  server.handle = (call) => isProfileRead(call) ? empty(401) : undefined;
+  const refuse = await sendProfile(server);
+  await act(async () => refuse(empty(403)));
+  expect(await screen.findByRole('heading', { name: '登入' })).toBeInTheDocument();
+  expect(screen.getByText('登入已過期，請重新登入。')).toBeInTheDocument();
+});
+
+test('a sign-in check that cannot reach the server after signing out takes nothing offline', async () => {
+  const server = serve();
+  let failCheck!: () => void;
+  server.handle = (call) => isProfileRead(call)
+    ? new Promise<Response>((_, reject) => { failCheck = () => reject(new TypeError('Failed to fetch')); }) : undefined;
+  const refuse = await sendProfile(server);
+  await act(async () => refuse(empty(403)));
+  await waitFor(() => expect(failCheck).toBeDefined());
+  act(() => { window.dispatchEvent(new Event(UNAUTHORIZED_EVENT)); });
+  expect(await screen.findByRole('heading', { name: '登入' })).toBeInTheDocument();
+  const events = countEvents();
+  await act(async () => failCheck());
+  expect(events).toEqual({ unauthorized: 0, networkError: 0 });
+});
+
+test('a sign-in check that fails without a network error changes nothing', async () => {
+  const server = serve();
+  server.handle = (call) => {
+    if (isProfileRead(call)) throw new DOMException('aborted', 'AbortError');
+    return undefined;
+  };
+  const refuse = await sendProfile(server);
+  const events = countEvents();
+  await act(async () => refuse(empty(403)));
+  const account = await accountCard();
+  expect(await within(account).findByText('無法儲存個人資料，請再試一次。')).toBeInTheDocument();
+  await waitFor(() => expect(profileReads(server)).toHaveLength(1));
+  expect(events).toEqual({ unauthorized: 0, networkError: 0 });
+  expect(screen.queryByRole('heading', { name: '家庭設定需要網路連線' })).toBeNull();
 });
 
 test('a profile save that cannot reach the server takes the household page offline without an inline error', async () => {
