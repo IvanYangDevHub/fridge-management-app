@@ -8,7 +8,7 @@ import HouseholdLineBinding from './HouseholdLineBinding';
 import HouseholdMcpTokens from './HouseholdMcpTokens';
 import HouseholdOAuthGrants from './HouseholdOAuthGrants';
 import { createOperationLock, HouseholdScopeContext, type Draft, type HouseholdScope, type Release } from './householdScope';
-import { currentFetch, isNetworkError, NETWORK_ERROR_EVENT } from './network';
+import { currentFetch, forRun, isNetworkError, NETWORK_ERROR_EVENT } from './network';
 import { OfflineRetry } from './offline';
 import { clearListCaches, clearOfflineData, readOfflineHint, writeOfflineHint } from './offlineData';
 import { HOUSEHOLD_NAME, isAvatarId, isDisplayName, isHouseholdName, isRole, textError, utf16Room, type AvatarId } from './profile';
@@ -262,8 +262,9 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
      * Still the latest read of a page still mounted, on the connection it began on, and neither cancelled nor gone with
      * its reconnect; one that timed out is still the latest, to fail.
      */
-    const latest = () => id === summaryRequest.current && mounted.current && connection === disconnects.current && valid()
-      && (!signal.aborted || timedOut());
+    // Marked as the reconnect's own (`valid`), so its network error fails that reconnect rather than ending it offline.
+    const latest = forRun(valid, () => id === summaryRequest.current && mounted.current && connection === disconnects.current && valid()
+      && (!signal.aborted || timedOut()));
     const replaced = async () => mounted.current && id !== summaryRequest.current ? summaryLatest.current! : false;
     try {
       const response = await currentFetch(latest, '/api/households', { signal });
@@ -579,7 +580,8 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
       // The check is bound to this reconnect: once the network drops again it says nothing, and the household list read
       // (bound to it too) is not even sent; the sync itself stops there (Shell checks live() again).
       if (revalidate && !await revalidate(live)) return false;
-      return !staleNow.current || loadHouseholds(undefined, live);
+      // A request that could not reach the server since the check ended this reconnect: no household list is read for it.
+      return live() && (!staleNow.current || loadHouseholds(undefined, live));
     },
   });
   const { connection } = lists;

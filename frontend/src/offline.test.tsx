@@ -59,30 +59,50 @@ test('coming back online syncs once, says so for 2 s, fades out and unlocks writ
   expect(sync).toHaveBeenCalledTimes(1);
 });
 
-test('a request failing during a sync waits for it: a failed sync reports it, one that succeeds still ends offline', async () => {
-  const runs = [deferred(), deferred(), deferred()];
-  const sync = vi.fn(() => runs[sync.mock.calls.length - 1].promise);
+test('a request failing during a sync ends it at once: its own fails it, with a retry, any other one is offline', async () => {
+  const runs = [deferred(), deferred(), deferred(), deferred()];
+  const lives: (() => boolean)[] = [];
+  const sync = vi.fn((live: () => boolean) => {
+    lives.push(live);
+    return runs[sync.mock.calls.length - 1].promise;
+  });
   const { result } = renderHook(() => useConnection(sync, true));
-  // The sync's own failed requests do not turn it back to offline; its result reports them.
+  const failed = (detail?: unknown) => act(() => { window.dispatchEvent(new CustomEvent(NETWORK_ERROR_EVENT, { detail })); });
+
+  // The sync's own request (the event names its run) fails it, as its result would, without waiting for that result.
   let outcome!: Promise<boolean>;
   act(() => { outcome = result.current.reconnect(); });
-  fire(NETWORK_ERROR_EVENT);
-  expect(result.current.status).toBe('syncing');
-  await act(async () => runs[0].resolve(false));
+  await failed(lives[0]);
+  expect(lives[0]()).toBe(false);
   expect(await outcome).toBe(false);
   expect(result.current.status).toBe('failed');
+  await act(async () => runs[0].resolve(true));
+  expect(result.current.status).toBe('failed');
 
-  // A sync that succeeds cannot have failed itself: another request missed the server, so the connection is not back.
+  // Another request: the network is gone, and the next run starts at once.
   act(() => { outcome = result.current.reconnect(); });
-  fire(NETWORK_ERROR_EVENT);
-  expect(result.current.status).toBe('syncing');
-  await act(async () => runs[1].resolve(true));
+  expect(sync).toHaveBeenCalledTimes(2);
+  await failed();
+  expect(lives[1]()).toBe(false);
   expect(await outcome).toBe(false);
   expect(result.current).toMatchObject({ status: 'offline', readOnly: true });
-
-  // The next sync starts clean.
   act(() => { outcome = result.current.reconnect(); });
-  await act(async () => runs[2].resolve(true));
+  expect(sync).toHaveBeenCalledTimes(3);
+
+  // Its own request failing with the device offline is offline too.
+  setOnline(false);
+  await failed(lives[2]);
+  expect(await outcome).toBe(false);
+  expect(result.current.status).toBe('offline');
+  setOnline(true);
+
+  // The next sync starts clean, and the ended ones answering late change nothing.
+  act(() => { outcome = result.current.reconnect(); });
+  await act(async () => {
+    runs[1].resolve(true);
+    runs[2].resolve(true);
+    runs[3].resolve(true);
+  });
   expect(await outcome).toBe(true);
   expect(result.current.status).toBe('done');
 });

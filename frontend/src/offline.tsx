@@ -30,15 +30,10 @@ export function useConnection(sync: (live: () => boolean) => Promise<boolean>, s
   const [status, setStatus] = useState<ConnectionStatus>(() => startOffline || !navigator.onLine ? 'offline' : 'online');
   const current = useRef(status);
   /** The run in flight, shared by every trigger; let go once the network drops, so it only ever belongs to the connection now. */
-  const running = useRef<{ promise: Promise<boolean>; abandon: () => void } | null>(null);
-  // Bumped when the network drops, so a sync that started before cannot report the connection as back.
+  const running = useRef<{ promise: Promise<boolean>; abandon: () => void; live: () => boolean } | null>(null);
+  // Bumped when the network drops (an `offline` event or a request that could not reach the server), so a sync that
+  // started before can neither report the connection as back nor apply what it still reads (its session check).
   const generation = useRef(0);
-  /**
-   * A request outside the sync (a household section, a background read) could not reach the server while it ran: the
-   * sync cannot tell it from its own failures, so it is held until the sync ends, and a sync that succeeds still ends
-   * offline (§1.4), leaving a retry that reads everything again.
-   */
-  const missed = useRef(false);
   const syncNow = useRef(sync);
   syncNow.current = sync;
 
@@ -47,45 +42,50 @@ export function useConnection(sync: (live: () => boolean) => Promise<boolean>, s
     setStatus(next);
   }, []);
 
+  /**
+   * The run in flight is over: its `live()` turns false at once, so nothing it still reads applies, and whoever waits
+   * on it (a retry button) is free for the next run, which starts at once rather than after the old one's requests.
+   */
+  const drop = useCallback((next: ConnectionStatus) => {
+    generation.current++;
+    running.current?.abandon();
+    running.current = null;
+    change(next);
+  }, [change]);
+
   const reconnect = useCallback(() => {
-    // A run begun before the network dropped again belongs to a connection that is gone: lost() let it go, so it never
+    // A run begun before the network dropped again belongs to a connection that is gone: drop() let it go, so it never
     // stands in for a new one.
     if (running.current) return running.current.promise;
     if (current.current !== 'offline' && current.current !== 'failed') return Promise.resolve(true);
     const run = generation.current;
     const live = () => generation.current === run;
-    missed.current = false;
     change('syncing');
-    // Once the network drops again the run is over for whoever waits on it, even with its requests still unanswered: a
-    // retry button pressed for it is free again for the next connection's run.
     let abandon = () => {};
     const superseded = new Promise<boolean>((resolve) => { abandon = () => resolve(false); });
     // A sync that throws or rejects counts as failed, so the bar leaves "syncing" and retrying starts a new run.
     const synced = new Promise<boolean>((resolve) => resolve(syncNow.current(live))).catch(() => false);
     const promise = Promise.race([synced, superseded]).then((ok) => {
-      // A run the network dropped during was already let go by lost(); otherwise it is still the one running.
+      // A run the network dropped during was already let go by drop(); otherwise it is still the one running.
       if (!live()) return false;
       running.current = null;
-      // Every failed request of the sync itself makes it fail; one that succeeds missed another request's failure.
-      const reached = ok && !missed.current;
-      change(reached ? 'done' : ok || !navigator.onLine ? 'offline' : 'failed');
-      return reached;
+      change(ok ? 'done' : navigator.onLine ? 'failed' : 'offline');
+      return ok;
     });
-    running.current = { promise, abandon };
+    running.current = { promise, abandon, live };
     return promise;
   }, [change]);
 
   useEffect(() => {
-    function lost() {
-      generation.current++;
-      running.current?.abandon();
-      running.current = null;
-      change('offline');
-    }
-    // A sync reads through the same requests; its own failures are reported by its result instead.
-    const failedRequest = () => {
-      if (current.current === 'syncing') missed.current = true;
-      else change('offline');
+    const lost = () => drop('offline');
+    /**
+     * A request that could not reach the server ends the run in flight as the `offline` event does (§其他掛載邊界): its
+     * session check, still unanswered, may no longer apply. One the run sent itself (the event names the run) fails it,
+     * with its retry, as its result would have; any other request means the network is gone.
+     */
+    const failedRequest = (event: Event) => {
+      const own = running.current !== null && (event as CustomEvent<unknown>).detail === running.current.live;
+      drop(own && navigator.onLine ? 'failed' : 'offline');
     };
     const back = () => void reconnect();
     const visible = () => { if (document.visibilityState === 'visible') void reconnect(); };
@@ -99,7 +99,7 @@ export function useConnection(sync: (live: () => boolean) => Promise<boolean>, s
       window.removeEventListener(NETWORK_ERROR_EVENT, failedRequest);
       document.removeEventListener('visibilitychange', visible);
     };
-  }, [change, reconnect]);
+  }, [drop, reconnect]);
 
   useEffect(() => {
     if (status !== 'done' && status !== 'leaving') return;

@@ -135,6 +135,9 @@ function Startup() {
     try {
       // readStartup checks this last, right before it returns, so the session is set in the same turn it was checked.
       const signed = await readStartup(() => latest() && live());
+      // The network dropped (an `offline` event or a request that could not reach the server) in the turn since: the
+      // session it read is not applied, and the next reconnect checks again.
+      if (!latest() || !live()) return false;
       setStartup(signed);
       return signed.mode === 'phase-two' && signed.session?.userId === userId;
     } catch {
