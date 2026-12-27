@@ -11,14 +11,14 @@ export type SaveResult = 'saved' | 'invalid' | 'failed' | 'gone';
 
 export const DISCARD_PROMPT = '有尚未儲存的變更，要放棄嗎？';
 
-/** Sends one #64 PUT and hands a 200 body to `apply`; other answers become a SaveResult. */
-export async function saveJson<T>(path: string, body: unknown, apply: (saved: T) => void, forbidden: () => SaveResult): Promise<SaveResult> {
+/**
+ * Sends one #64 PUT and hands a 200 body to `apply`; other answers become a SaveResult. `apply` returns a result of
+ * its own when the 200 cannot count as saved (it names another account or household, or somebody else takes over).
+ */
+export async function saveJson<T>(path: string, body: unknown, apply: (saved: T) => SaveResult | void, forbidden: () => SaveResult): Promise<SaveResult> {
   try {
     const response = await appFetch(path, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    if (response.ok) {
-      apply(await response.json() as T);
-      return 'saved';
-    }
+    if (response.ok) return apply(await response.json() as T) ?? 'saved';
     if (response.status === 400) return 'invalid';
     if (response.status === 403) return forbidden();
     return response.status === 401 ? 'gone' : 'failed';

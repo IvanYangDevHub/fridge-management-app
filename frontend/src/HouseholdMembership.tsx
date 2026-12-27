@@ -201,10 +201,12 @@ export default function HouseholdMembership({ householdId, householdName, role, 
   }
 
   const saveLabel = (label: string) => saveJson<Member>(path + '/me', { roleLabel: label || null }, (saved) => {
+    // Another member's row is not this account's label saved: the draft stays for another try.
+    if (saved.userId !== userId) return 'failed';
     settle((current) => current.map((member) => member.userId === saved.userId
       ? { ...member, role: saved.role, roleLabel: saved.roleLabel } : member));
     // Ownership changed while the label was being edited: the saved row's role wins over the household list's.
-    if (checkRole(saved.role, 'write')) return;
+    if (checkRole(saved.role, 'write')) return 'gone';
     page.saved('role', '角色標籤已儲存。');
     focusLater(() => roleEntry.current);
   }, () => onForbidden('write'));

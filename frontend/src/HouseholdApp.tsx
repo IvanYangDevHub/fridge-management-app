@@ -104,23 +104,37 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
   const focusLater = useFocusLater();
   const byId = (id: string) => () => document.getElementById(id);
 
+  /** Bumped by every write that changes the household list here, so an older read of it cannot undo the write. */
+  const summaryRevision = useRef(0);
+  const consumedPreferred = useRef(false);
+  /** Applies a write to the household list. */
+  function changeHouseholds(update: (current: Household[]) => Household[]) {
+    summaryRevision.current++;
+    setHouseholds(update);
+  }
+
   /**
    * Reads the household list. Resolves to false only when the network could not be reached; a server error shows
    * the "無法載入家庭" banner instead.
    */
-  async function loadHouseholds(signal?: AbortSignal) {
+  async function loadHouseholds(signal?: AbortSignal): Promise<boolean> {
+    const revision = summaryRevision.current;
     try {
       const response = await appFetch('/api/households', { signal });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const result: Household[] = await response.json();
       if (signal?.aborted) return false;
+      // A household was created, renamed, transferred or left meanwhile: this answer may predate it, so read again.
+      if (revision !== summaryRevision.current) return await loadHouseholds(signal);
       const hint = userId ? readOfflineHint() : null;
       // No longer in the hinted household: nothing of it stays on this device (§3.3).
       if (hint && !result.some((household) => household.id === hint.householdId)) clearOfflineData();
       setHouseholds(result);
-      // The household open before going offline stays open when it is still there.
-      const initial = result.find((household) => household.id === preferredHouseholdId)
-        ?? result.find((household) => household.id === listHouseholdNow.current) ?? result[0];
+      // A household just joined opens once; after that the open household (or the one open before going offline)
+      // stays open while it is still there.
+      const preferred = consumedPreferred.current ? undefined : result.find((household) => household.id === preferredHouseholdId);
+      consumedPreferred.current = true;
+      const initial = preferred ?? result.find((household) => household.id === listHouseholdNow.current) ?? result[0];
       setSelectedId(initial?.id ?? '');
       setLoaded(true);
       setStale(false);
@@ -235,7 +249,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const household: Household = await response.json();
-      setHouseholds((current) => [...current, household]);
+      changeHouseholds((current) => [...current, household]);
       setSelectedId(household.id);
       setRoster({ state: 'loading' });
       closeEditors(true);
@@ -328,6 +342,15 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
     closeEditors(true);
     return true;
   }
+  /**
+   * Leaving the household page for another tab, which keeps this page mounted: like switching households, every
+   * editor goes, a clean one too. Without a draft nothing is asked, and a write in flight closes its own editor.
+   */
+  function leavePage() {
+    if (hasDraft()) return leave();
+    if (!writingNow.current) closeEditors(true);
+    return true;
+  }
   const summaryReady = loaded && !loading && !checking && !loadFailed && !offline;
   const ownGuard = useRef<HouseholdGuard>(null);
   const guardRef = guard ?? ownGuard;
@@ -338,7 +361,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
 
   // Links, the tab bar, back and forward: leaving the household page asks before unsaved edits are lost.
   const blocker = useBlocker(({ currentLocation, nextLocation }) => onPage(currentLocation.pathname, '/household')
-    && !onPage(nextLocation.pathname, '/household') && hasDraft() && !leave());
+    && !onPage(nextLocation.pathname, '/household') && !leavePage());
   useEffect(() => {
     if (blocker.state === 'blocked') blocker.reset();
   }, [blocker.state]);
@@ -365,7 +388,9 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
 
   const renameHousehold = (household: Household) => (newName: string) => saveJson<Household>(`/api/households/${household.id}`, { name: newName },
     (saved) => {
-      setHouseholds((current) => current.map((entry) => entry.id === saved.id ? { ...entry, name: saved.name } : entry));
+      // Another household's row is not this one renamed: the draft stays for another try.
+      if (saved.id !== household.id) return 'failed';
+      changeHouseholds((current) => current.map((entry) => entry.id === saved.id ? { ...entry, name: saved.name } : entry));
       page.saved('rename', '家庭名稱已儲存。');
       focusLater(byId('household-rename-entry'));
     }, () => permissionChanged('write'));
@@ -442,13 +467,13 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
           onRoster={(state, mine) => setRoster({ state, mine })}
           onRemove={(id) => {
             const rest = households.filter((household) => household.id !== id);
-            setHouseholds(rest);
+            changeHouseholds(() => rest);
             setSelectedId(rest[0]?.id ?? '');
             setRoster({ state: 'loading' });
             setSuccess(null);
             focusLater(byId(rest.length ? 'household-switcher' : 'household-create-name'));
           }}
-          onTransfer={(id) => setHouseholds((current) => current.map((household) =>
+          onTransfer={(id) => changeHouseholds((current) => current.map((household) =>
             household.id === id ? { ...household, role: 'member' } : household))} />
       </Section>
       {selected.role === 'owner' && <Section title="邀請家人" className="card">

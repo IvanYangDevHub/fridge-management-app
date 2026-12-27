@@ -328,13 +328,16 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
   /** The one PUT for the global profile; its 200 is merged here, so it lands even if the editor is gone by then. */
   function saveProfile(profile: { displayName: string; avatarId: string }) {
     const started = generation.current;
+    const userId = session!.userId;
     return saveJson<{ id: string; displayName: string; avatarId: string }>('/api/auth/profile', profile, (saved) => {
-      if (started !== generation.current) return;
+      // Signed out or another account meanwhile: this editor is gone with the account it belonged to.
+      if (started !== generation.current) return 'gone';
+      // Another account's profile is not this one saved: the draft stays for another try.
+      if (saved.id !== userId) return 'failed';
       // Newer than any session read still in flight.
       profileRequest.current++;
       setProfileStatus('ready');
-      setSession((current) => current!.userId === saved.id
-        ? { ...current!, displayName: saved.displayName, avatarId: saved.avatarId } : current);
+      setSession((current) => ({ ...current!, displayName: saved.displayName, avatarId: saved.avatarId }));
     }, () => {
       // §403: the profile belongs to the signed-in account, so the sign-in is checked again; a 401 there signs out.
       appFetch('/api/auth/session', { cache: 'no-store' }).catch(() => undefined);

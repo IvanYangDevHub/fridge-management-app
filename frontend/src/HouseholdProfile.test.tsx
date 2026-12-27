@@ -288,7 +288,7 @@ test('a body that is not JSON is a failure the family can retry', async () => {
   expect(await within(account).findByText('無法儲存個人資料，請再試一次。')).toBeInTheDocument();
 });
 
-test('a profile answer for another account or after signing out changes nothing', async () => {
+test('a profile answer for another account keeps the draft and fails, and one after signing out changes nothing', async () => {
   const server = serve();
   let finish!: (response: Response) => void;
   const answers: (Response | Promise<Response>)[] = [json({ id: 'someone-else', email: 'x@example.com', displayName: '別人', avatarId: 'egg' })];
@@ -300,13 +300,13 @@ test('a profile answer for another account or after signing out changes nothing'
   await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
   await user.type(within(account).getByLabelText('顯示名稱'), 'X');
   await user.click(within(account).getByRole('button', { name: '儲存' }));
-  account = await accountCard();
-  await within(account).findByRole('button', { name: '編輯個人資料' });
+  expect(await within(account).findByText('無法儲存個人資料，請再試一次。')).toBeInTheDocument();
+  expect(within(account).getByLabelText('顯示名稱')).toHaveValue('小葵X');
   expect(within(account).getByText('小葵', { selector: 'strong' })).toBeInTheDocument();
   expect(screen.queryByText('別人')).toBeNull();
+  expect(screen.queryByText('個人資料已儲存，已套用到所有家庭。')).toBeNull();
 
-  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
-  await user.click(within(account).getByRole('button', { name: '儲存' }));
+  await user.click(within(account).getByRole('button', { name: '重試' }));
   act(() => { window.dispatchEvent(new Event(UNAUTHORIZED_EVENT)); });
   expect(await screen.findByRole('heading', { name: '登入' })).toBeInTheDocument();
   await act(async () => finish(json({ id: 'aoi', email: 'aoi@example.com', displayName: '晚到', avatarId: 'egg' })));
