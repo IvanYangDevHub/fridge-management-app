@@ -474,6 +474,63 @@ test('with no household and no profile fields, the stand-ins are used only once 
   expect(screen.getByLabelText('家庭名稱')).toHaveValue('新家');
 });
 
+test('before the household list is read the own row is still on the way: no stand-in is offered until it arrives', async () => {
+  const server = serve();
+  server.session = { userId: 'aoi', email: 'aoi@example.com', canClaimLegacy: false };
+  let finishHouseholds!: (response: Response) => void;
+  let finishMembers!: (response: Response) => void;
+  server.handle = (call) => {
+    if (call.path === '/api/households' && call.method === 'GET' && !finishHouseholds)
+      return new Promise<Response>((resolve) => { finishHouseholds = resolve; });
+    if (call.path === '/api/households/home/members' && !finishMembers)
+      return new Promise<Response>((resolve) => { finishMembers = resolve; });
+  };
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  const account = await accountCard();
+  // Not knowing yet whether there is a household is not having none.
+  expect(document.querySelector('.household-chip')).not.toHaveTextContent('尚未建立家庭');
+  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  expect(within(account).getByText('正在確認個人資料…')).toBeInTheDocument();
+  expect(within(account).queryByText('無法確認原有資料，儲存後會套用到所有家庭。')).toBeNull();
+  expect(within(account).queryByRole('button', { name: '使用此名稱' })).toBeNull();
+  expect(within(account).queryByRole('button', { name: '使用飯糰' })).toBeNull();
+  expect(within(account).getByRole('button', { name: '儲存' })).toBeDisabled();
+
+  await act(async () => finishHouseholds(json(server.households)));
+  expect(document.querySelector('.household-chip')).toHaveTextContent('木村家的冰箱');
+  expect(within(account).getByText('正在確認個人資料…')).toBeInTheDocument();
+  expect(within(account).queryByRole('button', { name: '使用飯糰' })).toBeNull();
+  await act(async () => finishMembers(json([ownRow('owner'), kazu])));
+  await waitFor(() => expect(within(account).getByLabelText('顯示名稱')).toHaveValue('小葵'));
+  expect(within(account).getByRole('radio', { name: '鮮奶' })).toHaveAttribute('aria-checked', 'true');
+  expect(within(account).queryByText('正在確認個人資料…')).toBeNull();
+  expect(within(account).queryByRole('button', { name: '使用此名稱' })).toBeNull();
+  expect(within(account).queryByRole('button', { name: '使用飯糰' })).toBeNull();
+  await user.click(within(account).getByRole('button', { name: '儲存' }));
+  expect(await within(account).findByText('個人資料已儲存，已套用到所有家庭。')).toBeInTheDocument();
+  expect(puts(server)[0].body).toEqual({ displayName: '小葵', avatarId: 'milk' });
+});
+
+test('a household list that fails before it is ever read leaves the profile unconfirmed, field by field', async () => {
+  const server = serve();
+  server.session = { userId: 'aoi', email: 'aoi.k@example.com', canClaimLegacy: false };
+  server.handle = (call) => call.path === '/api/households' && call.method === 'GET' ? empty(500) : undefined;
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  expect(await screen.findByText('無法載入家庭')).toBeInTheDocument();
+  expect(document.querySelector('.household-chip')).not.toHaveTextContent('尚未建立家庭');
+  const account = await accountCard();
+  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  expect(within(account).queryByText('正在確認個人資料…')).toBeNull();
+  expect(within(account).getAllByText('無法確認原有資料，儲存後會套用到所有家庭。')).not.toHaveLength(0);
+  await user.click(within(account).getByRole('button', { name: '使用此名稱' }));
+  await user.click(within(account).getByRole('button', { name: '使用飯糰' }));
+  await user.click(within(account).getByRole('button', { name: '儲存' }));
+  expect(await within(account).findByText('個人資料已儲存，已套用到所有家庭。')).toBeInTheDocument();
+  expect(puts(server)[0].body).toEqual({ displayName: 'aoi.k', avatarId: 'onigiri' });
+});
+
 test('a portrait confirmed late moves the selection, and focus with it, unless the family already picked one', async () => {
   const server = serve();
   server.session = { userId: 'aoi', email: 'aoi@example.com', canClaimLegacy: false, displayName: '小葵' };

@@ -493,7 +493,16 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
     </>}
   </>;
 
-  return <LeaveContext.Provider value={leave}><Shell lists={lists} householdName={listHousehold?.name ?? '尚未建立家庭'} email={email} notice={notice?.(summaryReady)}
+  /**
+   * The open household's roster as the account card sees it: until the household list has been read it is not known
+   * whether there is a household at all, so its own row is still on the way (or, when that read failed, unknown);
+   * only a household list read without households means there is no roster.
+   */
+  const accountRoster: { state: RosterState; mine?: Member } = !loaded ? { state: loadFailed ? 'failed' : 'loading' }
+    : selected ? roster : { state: 'empty' };
+
+  // Before the household list is read, no household is not yet known: the chip names none rather than "none yet".
+  return <LeaveContext.Provider value={leave}><Shell lists={lists} householdName={listHousehold?.name ?? (loaded ? '尚未建立家庭' : '家庭')} email={email} notice={notice?.(summaryReady)}
     unset={status || (loaded ? <Empty icon={icons.household} title="還沒有家庭" text="到家庭頁建立家庭，或接受家人的邀請。">
       <Link className="btn primary" to="/household">前往家庭頁</Link>
     </Empty> : <OfflineRetry icon={icons.wifiOff} title="目前沒有網路" text="本機還沒有可以瀏覽的清單資料。連線後會自動載入。" retry={connection.reconnect} />)}
@@ -502,7 +511,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
       {/* One polite region for every saved message, outside the busy forms; opening an editor empties it first. */}
       <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">{success?.message}</p>
       {content}
-      {account && <AccountCard account={account} email={email!} page={page} roster={selected ? roster : { state: 'empty' }}
+      {account && <AccountCard account={account} email={email!} page={page} roster={accountRoster}
         focusLater={focusLater} />}
       {legacy && <Section title="舊版家庭（配對碼）" className="card legacy">{legacy}</Section>}
     </>}</div>} /></LeaveContext.Provider>;
