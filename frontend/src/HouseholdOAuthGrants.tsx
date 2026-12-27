@@ -87,7 +87,7 @@ export default function HouseholdOAuthGrants({ userId, householdId, householdNam
         const session = await scope.fetch('/api/auth/session', { method: 'GET', signal, cache: 'no-store' });
         if (!session.ok) throw new Error('Session check failed');
         const account = await session.json();
-        if (signal.aborted) return;
+        if (signal.aborted || !scope.alive.current) return;
         if (!userId || account.userId !== userId) {
           window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
           return;
@@ -99,7 +99,8 @@ export default function HouseholdOAuthGrants({ userId, householdId, householdNam
     } catch {
       // Network errors and unreadable lists use the same retry actions.
     }
-    if (signal.aborted) return;
+    // Aborted, or a revocation answered after this card went: only its lock is given back (by the caller).
+    if (signal.aborted || !scope.alive.current) return;
     setLock(null);
     if (code === 403) {
       clearTimeout(timer.current);
@@ -145,7 +146,8 @@ export default function HouseholdOAuthGrants({ userId, householdId, householdNam
     }
     window.addEventListener('pageshow', restore);
     return () => {
-      controller.current!.abort();
+      // A revocation already sent is not cut short by leaving the card (§互斥): it keeps the page's lock until answered.
+      if (lock.current !== 'revoke') controller.current!.abort();
       clearTimeout(timer.current);
       window.removeEventListener('pageshow', restore);
     };

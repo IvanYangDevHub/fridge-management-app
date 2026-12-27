@@ -1057,3 +1057,200 @@ test('MF-09: a 400 marks the field, and editing it clears the mark and the messa
   expect(screen.queryByText('請檢查輸入內容後再試一次。')).toBeNull();
   expect(field).not.toHaveAttribute('aria-invalid');
 });
+
+// ── Codex review round 16 ──────────────────────────────────────────────────────────────────────────────────────────
+
+const pendingInvite = { id: 'p1', email: 'kazu@example.com', expiresAt: '2030-01-08T08:00:00Z' };
+const reviewGrant = { grantId: 'g1', clientId: 'client-1234567', clientName: 'Claude', scopes: [], createdAt: '2026-12-01T00:00:00Z', lastUsedAt: null, expiresAt: '' };
+const reviewToken = { id: 't1', name: 'Bot', tokenPrefix: 'fd_mcp_1', createdAt: '2026-12-01T00:00:00Z', lastUsedAt: null };
+
+test('R16: reading pending invitations holds no page lock: a list that never answers leaves switching, saving, signing out and other writes free', async () => {
+  const server = serve();
+  server.handle = (call) => call.method === 'GET' && call.path === '/api/households/home/invitations' ? hang(call.init) : undefined;
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await ready();
+  const invites = await section('邀請家人');
+  await user.click(within(invites).getByRole('button', { name: '管理家庭邀請' }));
+  // Only this card waits for its own read.
+  expect(within(invites).getByRole('button', { name: '管理家庭邀請' })).toBeDisabled();
+  for (const name of ['登出', '刪除個人帳號', '編輯個人資料', '編輯家庭名稱', '產生 LINE 綁定指令']) {
+    expect(screen.getByRole('button', { name })).toBeEnabled();
+  }
+  expect(screen.getByLabelText('目前家庭')).toBeEnabled();
+  await user.click(screen.getByRole('button', { name: '產生 LINE 綁定指令' }));
+  expect(await screen.findByLabelText('LINE 綁定指令')).toHaveValue('綁定 code');
+  // Switching households drops the card with its read; the other household's card starts clean.
+  await user.selectOptions(screen.getByLabelText('目前家庭'), 'cottage');
+  expect(await screen.findByRole('button', { name: '退出家庭' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '登出' })).toBeEnabled();
+});
+
+test('R16: the invitation card runs one request at a time: a write reached while its read is still out is not sent', async () => {
+  const server = serve();
+  let finish!: (response: Response) => void;
+  let reads = 0;
+  server.handle = (call) => call.method === 'GET' && call.path === '/api/households/home/invitations' && ++reads === 2
+    ? new Promise<Response>((resolve) => { finish = resolve; }) : undefined;
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await ready();
+  const email = await openInvitations(user);
+  await user.type(email, 'mom@example.com');
+  const reload = screen.getByRole('button', { name: '重新載入待處理邀請' });
+  const invite = screen.getByRole('button', { name: '建立邀請' });
+  // Both reached in the same render: the read starts, the write waits for it.
+  act(() => {
+    reload.click();
+    invite.click();
+  });
+  expect(sent(server, 'GET', '/api/households/home/invitations')).toHaveLength(2);
+  expect(sent(server, 'POST', '/api/households/home/invitations')).toHaveLength(0);
+  expect(invite).toBeDisabled();
+  expect(screen.getByRole('button', { name: '登出' })).toBeEnabled();
+  await act(async () => finish(json([])));
+  expect(invite).toBeEnabled();
+  expect(email).toHaveValue('mom@example.com');
+  await user.click(invite);
+  expect(await screen.findByLabelText('邀請連結')).toBeInTheDocument();
+});
+
+test('R16: while joining holds the page after its discard was agreed, the invitation e-mail and token name take no new input', async () => {
+  const server = serve();
+  let finish!: (response: Response) => void;
+  server.handle = (call) => call.path === '/api/households/invitations/redeem'
+    ? new Promise<Response>((resolve) => { finish = resolve; }) : undefined;
+  history.replaceState(null, '', '/household#invite=token-1');
+  const confirm = confirmAnswer(true);
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await ready();
+  const email = await openInvitations(user);
+  await user.type(email, 'mom@example.com');
+  await user.click(screen.getByRole('button', { name: '接受家庭邀請' }));
+  expect(confirm).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(sent(server, 'POST', '/api/households/invitations/redeem')).toHaveLength(1));
+  const token = screen.getByPlaceholderText('例如 Grok Bot');
+  expect(email).toHaveAttribute('readonly');
+  expect(token).toHaveAttribute('readonly');
+  await user.type(email, 'dad@example.com');
+  await user.type(token, 'Bot');
+  expect(email).toHaveValue('');
+  expect(token).toHaveValue('');
+  expect(unload()).toBe(false);
+  await act(async () => finish(json(server.households[1], 201)));
+  expect(await screen.findByText(/已加入/)).toBeInTheDocument();
+});
+
+test('R16: another card\'s write keeps the e-mail and the token name read-only until it ends', async () => {
+  const server = serve();
+  let finish!: (response: Response) => void;
+  server.handle = (call) => call.path === '/api/households/home/line-binding'
+    ? new Promise<Response>((resolve) => { finish = resolve; }) : undefined;
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await ready();
+  const email = await openInvitations(user);
+  const token = screen.getByPlaceholderText('例如 Grok Bot');
+  expect(email).not.toHaveAttribute('readonly');
+  expect(token).not.toHaveAttribute('readonly');
+  await user.click(screen.getByRole('button', { name: '產生 LINE 綁定指令' }));
+  expect(email).toHaveAttribute('readonly');
+  expect(token).toHaveAttribute('readonly');
+  await act(async () => finish(json({ command: '綁定 code' })));
+  expect(email).not.toHaveAttribute('readonly');
+  expect(token).not.toHaveAttribute('readonly');
+  await user.type(email, 'mom@example.com');
+  expect(email).toHaveValue('mom@example.com');
+});
+
+test('R16: unresolved permissions are kept per household: another household found unresolved does not trust this one again', async () => {
+  const server = serve();
+  server.households[1].role = 'owner';
+  server.members.cottage = [ownRow('owner'), kazu];
+  let refuse = true;
+  let finishHome: ((response: Response) => void) | undefined;
+  let holdHome = false;
+  server.handle = (call) => {
+    const roster = /^\/api\/households\/(home|cottage)\/members$/.exec(call.path);
+    if (!roster || call.method !== 'GET') return undefined;
+    if (roster[1] === 'home' && holdHome) return new Promise<Response>((resolve) => { finishHome = resolve; });
+    return refuse ? empty(403) : undefined;
+  };
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await screen.findByRole('button', { name: '重新驗證權限' });
+  expect(sent(server, 'GET', '/api/households')).toHaveLength(2);
+  await user.selectOptions(screen.getByLabelText('目前家庭'), 'cottage');
+  // The other household's roster keeps contradicting too: checked once, then left unresolved.
+  await waitFor(() => expect(sent(server, 'GET', '/api/households')).toHaveLength(3));
+  expect(await screen.findByRole('button', { name: '重新驗證權限' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '編輯家庭名稱' })).toBeNull();
+
+  // Back to the first household, before any roster of it agrees: its owner controls stay away.
+  holdHome = true;
+  await user.selectOptions(screen.getByLabelText('目前家庭'), 'home');
+  await waitFor(() => expect(finishHome).toBeDefined());
+  expect(screen.getByLabelText('目前家庭')).toHaveValue('home');
+  expect(screen.getByRole('button', { name: '重新驗證權限' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '編輯家庭名稱' })).toBeNull();
+  expect(screen.queryByRole('heading', { name: '邀請家人' })).toBeNull();
+
+  // A roster of it that agrees trusts only it again; the other household stays unresolved.
+  refuse = false;
+  await act(async () => finishHome!(json(server.members.home)));
+  expect(await screen.findByRole('button', { name: '編輯家庭名稱' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '重新驗證權限' })).toBeNull();
+  holdHome = false;
+  let finishCottage!: (response: Response) => void;
+  server.handle = (call) => call.path === '/api/households/cottage/members'
+    ? new Promise<Response>((resolve) => { finishCottage = resolve; }) : undefined;
+  await user.selectOptions(screen.getByLabelText('目前家庭'), 'cottage');
+  expect(await screen.findByRole('button', { name: '重新驗證權限' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '編輯家庭名稱' })).toBeNull();
+  await act(async () => finishCottage(json(server.members.cottage)));
+  expect(await screen.findByRole('button', { name: '編輯家庭名稱' })).toBeInTheDocument();
+});
+
+test.each([
+  ['an invitation', 'DELETE /api/households/home/invitations/p1', 204],
+  ['an OAuth grant', 'DELETE /api/households/home/oauth-grants/g1', 204],
+  ['an OAuth grant gone meanwhile', 'DELETE /api/households/home/oauth-grants/g1', 404],
+  ['an MCP token', 'DELETE /api/households/home/mcp-tokens/t1', 204],
+] as const)('R16: revoking %s keeps the page\'s lock after leaving the household page, until it is answered', async (what, request, status) => {
+  const server = serve();
+  let finish!: (response: Response) => void;
+  server.handle = (call) => {
+    if (`${call.method} ${call.path}` === request) return new Promise<Response>((resolve) => { finish = resolve; });
+    if (call.method !== 'GET') return undefined;
+    if (call.path === '/api/households/home/invitations') return json([pendingInvite]);
+    if (call.path === '/api/households/home/oauth-grants') return json([reviewGrant]);
+    if (call.path === '/api/households/home/mcp-tokens') return json([reviewToken]);
+  };
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await ready();
+  if (what === 'an invitation') {
+    await openInvitations(user);
+    await user.click(screen.getByRole('button', { name: '撤銷邀請' }));
+  } else {
+    await user.click(await screen.findByRole('button', { name: what === 'an MCP token' ? /撤銷「Bot」的 Token/ : /撤銷「Claude」的授權/ }));
+    await user.click(screen.getByRole('button', { name: '確認撤銷' }));
+  }
+  await waitFor(() => expect(server.calls.filter((call) => `${call.method} ${call.path}` === request)).toHaveLength(1));
+  const events = countEvents();
+  // Nothing typed: leaving for another tab is allowed, and the cards go while the revocation is still out.
+  await user.click(screen.getByRole('link', { name: '庫存' }));
+  expect(location.pathname).toBe('/inventory');
+  await user.click(screen.getByRole('link', { name: '家庭' }));
+  await ready();
+  for (const name of ['登出', '編輯家庭名稱', '產生 LINE 綁定指令']) expect(screen.getByRole('button', { name })).toBeDisabled();
+  expect(screen.getByLabelText('目前家庭')).toBeDisabled();
+
+  await act(async () => finish(empty(status)));
+  await waitFor(() => expect(screen.getByRole('button', { name: '登出' })).toBeEnabled());
+  expect(screen.getByRole('button', { name: '產生 LINE 綁定指令' })).toBeEnabled();
+  expect(screen.getByLabelText('目前家庭')).toBeEnabled();
+  // Its answer lands nowhere: the card left behind tells the app nothing.
+  expect(events).toEqual({ unauthorized: 0, networkError: 0 });
+});

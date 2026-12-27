@@ -192,7 +192,8 @@ test('a late delete cannot affect the next household', async () => {
   fireEvent.click(button('確認撤銷'));
   rerender(<HouseholdOAuthGrants userId="me" key="other" householdId="other" householdName="別家" onForbidden={vi.fn()} />);
   await act(async () => finish(status(204)));
-  expect(fetcher.mock.calls[2][1].signal.aborted).toBe(true);
+  // A revocation already sent runs to its answer (it keeps the household page's lock meanwhile), which lands nowhere.
+  expect(fetcher.mock.calls[2][1].signal.aborted).toBe(false);
   expect(await screen.findByText('撤銷')).toBeVisible();
 });
 

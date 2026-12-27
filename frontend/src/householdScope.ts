@@ -51,6 +51,11 @@ export type Draft = { dirty: () => boolean; clear: () => void; field: () => HTML
 export type HouseholdScope = {
   /** Something holds the page (a write, claiming, joining): the section's writes and their controls wait. */
   locked: boolean;
+  /**
+   * The household list is verified and not gone offline since (known before React renders the guide): a read may be
+   * sent. A read holds no lock (§互斥), so one that never answers keeps only its own section waiting.
+   */
+  ready: () => boolean;
   /** Takes the operation lock for a write, or null when the household list is not ready or something else holds it. */
   begin: (cancellable?: boolean) => Release | null;
   /** Still the page of the account that opened it: a late 401 or lost connection speaks for the app only then. */
@@ -62,7 +67,7 @@ export type HouseholdScope = {
 };
 
 const standalone: HouseholdScope = {
-  locked: false, begin: () => () => {}, current: () => true, register: () => () => {}, edited: () => {},
+  locked: false, ready: () => true, begin: () => () => {}, current: () => true, register: () => () => {}, edited: () => {},
 };
 export const HouseholdScopeContext = createContext<HouseholdScope>(standalone);
 
@@ -76,7 +81,12 @@ export function useHouseholdScope() {
   const scopeNow = useRef(scope);
   scopeNow.current = scope;
   const alive = useRef(true);
-  /** The lock this instance holds: a section that goes gives it back, even while its request is still unanswered. */
+  /**
+   * The cancellable lock this instance took last (a LINE command or an MCP token being generated): switching households
+   * cuts that write short, so it goes with the section. A blocking write is never cut short by unmounting (an invitation,
+   * a revocation): its request still runs, so it keeps the page until its own handling gives the lock back. A release
+   * that is no longer the holder's does nothing, so the one kept here needs no clearing.
+   */
   const held = useRef<Release | null>(null);
   useEffect(() => {
     alive.current = true;
@@ -86,14 +96,11 @@ export function useHouseholdScope() {
     };
   }, []);
   const fetch = (input: string, init?: RequestInit) => currentFetch(() => alive.current && scopeNow.current.current(), input, init);
-  function begin(cancellable?: boolean): Release | null {
+  function begin(cancellable = false): Release | null {
     const release = scope.begin(cancellable);
     if (!release) return null;
-    held.current = release;
-    return () => {
-      release();
-      if (held.current === release) held.current = null;
-    };
+    held.current = cancellable ? release : null;
+    return release;
   }
   return { ...scope, begin, fetch, alive };
 }

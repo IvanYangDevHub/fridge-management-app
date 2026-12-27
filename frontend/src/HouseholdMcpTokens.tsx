@@ -219,7 +219,8 @@ export default function HouseholdMcpTokens({ householdId, householdName, onForbi
     } catch {
       // A missing or unreadable POST response leaves the outcome unknown.
     }
-    if (signal.aborted) return;
+    // Aborted, or a revocation answered after this card went: only its lock is given back (by the caller).
+    if (signal.aborted || !scope.alive.current) return;
     setLock(null);
     if (status === 403) {
       reset();
@@ -299,7 +300,9 @@ export default function HouseholdMcpTokens({ householdId, householdName, onForbi
     window.addEventListener('pagehide', leave);
     window.addEventListener('pageshow', restore);
     return () => {
-      invalidate();
+      // A revocation already sent is not cut short by leaving the card (§互斥): it keeps the page's lock until answered.
+      if (lock.current === 'revoke') window.clearTimeout(timer.current);
+      else invalidate();
       window.removeEventListener('pagehide', leave);
       window.removeEventListener('pageshow', restore);
     };
@@ -456,7 +459,7 @@ export default function HouseholdMcpTokens({ householdId, householdName, onForbi
         }}>我已複製，隱藏 Token</button>}
       </div> : list !== 'forbidden' && <form className="form-grid mcp-create" id="mcp-form" noValidate onSubmit={create}>
         <label className="full">Token 名稱<input ref={nameField} id="mcp-name" maxLength={MCP_TOKEN_NAME_MAX} placeholder="例如 Grok Bot"
-          autoComplete="off" enterKeyHint="done" value={name} disabled={disabled} readOnly={!!busy && !disabled}
+          autoComplete="off" enterKeyHint="done" value={name} disabled={disabled} readOnly={(!!busy || scope.locked) && !disabled}
           aria-describedby={['mcp-name-hint', full && 'mcp-limit', error && 'mcp-create-error'].filter(Boolean).join(' ')}
           aria-invalid={error === invalidName} onChange={(event) => {
             scope.edited(event.currentTarget);

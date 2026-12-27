@@ -123,10 +123,11 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
   const [success, setSuccess] = useState<HouseholdPage['success']>(null);
   const [permission, setPermission] = useState('');
   /**
-   * The household whose permissions are still unresolved after the roster kept contradicting them (§403): its owner
-   * controls stay away until a roster agrees, and the family can ask for another check.
+   * Every household whose permissions are still unresolved after its roster kept contradicting them (§403): its owner
+   * controls stay away until a roster of that household agrees, and the family can ask for another check. One per
+   * household, so another household found unresolved meanwhile does not make this one trusted again.
    */
-  const [suspectId, setSuspectId] = useState('');
+  const [suspects, setSuspects] = useState<ReadonlySet<string>>(() => new Set());
   /** The one operation lock for this page, shared with every section and with AuthApp (§互斥). */
   const [lock] = useState(createOperationLock);
   const lockState = useSyncExternalStore(lock.subscribe, lock.state);
@@ -328,7 +329,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
     // Already read again and the roster still disagrees: no automatic read in a loop, and the owner controls the
     // household list still offers stay away until a roster agrees or the family asks for another check.
     if (cause === 'read' && recheckedPermission.current) {
-      setSuspectId(selectedNow.current!);
+      setSuspects((current) => new Set(current).add(selectedNow.current!));
       return 'gone';
     }
     recheckedPermission.current = true;
@@ -341,7 +342,12 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
   /** A roster of `id` agrees with the household list: a later 403 is a new change, and that household is trusted again. */
   function agreed(id: string) {
     recheckedPermission.current = false;
-    setSuspectId((current) => current === id ? '' : current);
+    setSuspects((current) => {
+      if (!current.has(id)) return current;
+      const next = new Set(current);
+      next.delete(id);
+      return next;
+    });
   }
 
   /**
@@ -415,7 +421,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
   const selected = households.find((household) => household.id === selectedId) ?? households[0];
   const selectedNow = useRef(selected?.id);
   selectedNow.current = selected?.id;
-  const restricted = Boolean(selected) && suspectId === selected.id;
+  const restricted = Boolean(selected) && suspects.has(selected.id);
   const listHousehold = loaded ? selected : useHint ? offlineHousehold : undefined;
   const listHouseholdNow = useRef(listHousehold?.id);
   listHouseholdNow.current = listHousehold?.id;
@@ -500,7 +506,8 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
   const scope: HouseholdScope = {
     locked,
     // The household list verified, and not gone offline since (known before React renders the guide).
-    begin: (cancellable) => readyNow.current && !staleNow.current ? lock.take(cancellable) : null,
+    ready: () => readyNow.current && !staleNow.current,
+    begin: (cancellable) => scope.ready() ? lock.take(cancellable) : null,
     current: page.current,
     register(draft) {
       drafts.current.add(draft);
@@ -546,7 +553,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
   const ownGuard = useRef<HouseholdGuard>(null);
   const guardRef = guard ?? ownGuard;
   useLayoutEffect(() => {
-    guardRef.current = { leave, ready: () => readyNow.current && !staleNow.current, take: () => lock.take() };
+    guardRef.current = { leave, ready: scope.ready, take: () => lock.take() };
   });
   useLayoutEffect(() => () => { guardRef.current = null; }, []);
 
