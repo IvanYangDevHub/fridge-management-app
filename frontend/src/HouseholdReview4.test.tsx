@@ -69,6 +69,24 @@ afterEach(() => {
 });
 
 /**
+ * Renders the app opened offline from the hint, then waits until its opening reads have gone out (`sent()`) and the
+ * network errors of those that failed have been handled. The guide can be found before the page's effects have run
+ * (they send those reads and listen for `online`), so going online any earlier could reach no listener, or have an
+ * opening read's network error end the reconnect it starts.
+ */
+async function openOffline(sent: () => boolean, failed: number) {
+  const networkErrors = vi.fn();
+  window.addEventListener(NETWORK_ERROR_EVENT, networkErrors);
+  render(<AuthApp />);
+  expect(await screen.findByRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
+  await waitFor(() => {
+    expect(sent()).toBe(true);
+    expect(networkErrors).toHaveBeenCalledTimes(failed);
+  });
+  window.removeEventListener(NETWORK_ERROR_EVENT, networkErrors);
+}
+
+/**
  * Opened offline from the hint, with the opening inventory read still unanswered; then back online, with the reconnect's
  * session check unanswered too.
  */
@@ -87,8 +105,7 @@ async function reconnectWithInventoryPending() {
     if (call.path === '/api/auth/session' && ++sessions === 1) return check.promise;
     return undefined;
   };
-  render(<AuthApp />);
-  expect(await screen.findByRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
+  await openOffline(() => inventories === 1 && shoppings === 1, 1);
   await fire('online');
   await waitFor(() => expect(sessions).toBe(1));
   return { server, inventory, check };
@@ -114,8 +131,7 @@ async function reconnectWithBodyPending() {
     }
     return undefined;
   };
-  render(<AuthApp />);
-  expect(await screen.findByRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
+  await openOffline(() => inventories === 1 && shoppings === 1, 1);
   await fire('online');
   await waitFor(() => expect(body).toBeDefined());
   return { server, inventory, body };
@@ -218,8 +234,7 @@ test('R4-01: a reconnect\'s own list read failing still ends it failed, with its
     return undefined;
   };
   const user = userEvent.setup();
-  render(<AuthApp />);
-  expect(await screen.findByRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
+  await openOffline(() => inventories === 1 && shoppings === 1, 2);
   await fire('online');
   await waitFor(() => expect(inventories).toBe(2));
   await user.click(screen.getByRole('link', { name: '庫存' }));
