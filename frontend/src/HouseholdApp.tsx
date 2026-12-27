@@ -26,6 +26,12 @@ const isHousehold = (value: unknown): value is Household => typeof value === 'ob
 const isSummary = (value: unknown): value is Household[] => Array.isArray(value) && value.every(isHousehold)
   && new Set(value.map((household) => household.id)).size === value.length;
 
+/**
+ * Focus is in an editor a permission check keeps open (the global profile, a household being created) and that is still
+ * on the page: not on the progress, a control that went, or the body.
+ */
+const inKeptEditor = () => document.activeElement!.closest('.account form, .create-form') !== null;
+
 /** The account's global profile as AuthApp knows it (§登入與個人資料就緒條件). */
 export type AccountProfile = {
   displayName?: string;
@@ -96,7 +102,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
   /** Opened offline from the offline hint (§3.3): the household list is only requested once the connection returns. */
   startOffline?: boolean;
   /** Checks the session again first when the connection returns to an app opened offline. */
-  revalidate?: () => Promise<boolean>;
+  revalidate?: (live: () => boolean) => Promise<boolean>;
   /** Filled in while this page is mounted, for AuthApp's own writes. */
   guard?: RefObject<HouseholdGuard | null>;
   /** AuthApp is claiming, joining, signing out or deleting the account: household writes wait. */
@@ -315,7 +321,11 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
     if (!focusRead.current) return;
     focusRead.current = false;
     focusLater(() => !onPage(location.pathname, '/household') ? document.querySelector<HTMLElement>('main h1')
-      : document.getElementById(id) ?? document.getElementById('household-create-name'));
+      // The family went back into an editor the check kept (the profile, a household being created) and is still there
+      // once React has drawn the result: focus stays with them (§家庭摘要 4). A failure takes those editors down with
+      // the page, so its banner always takes focus.
+      : id === 'household-switcher' && inKeptEditor() ? null
+        : document.getElementById(id) ?? document.getElementById('household-create-name'));
   }
   /** The family asked for the household list: its progress takes focus from the control that goes with the page. */
   function focusProgress() {
@@ -566,7 +576,9 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
   const lists = useLists({ householdId: listHousehold?.id, code: '' }, {
     userId, startOffline,
     async beforeSync(live) {
-      if (revalidate && !await revalidate()) return false;
+      // The check is bound to this reconnect: once the network drops again it says nothing, and the household list read
+      // (bound to it too) is not even sent; the sync itself stops there (Shell checks live() again).
+      if (revalidate && !await revalidate(live)) return false;
       return !staleNow.current || loadHouseholds(undefined, live);
     },
   });

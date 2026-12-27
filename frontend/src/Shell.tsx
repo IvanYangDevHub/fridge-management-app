@@ -58,7 +58,8 @@ export function useLists(scope: ListScope, options: ListsOptions = {}) {
   const beforeSync = useRef(options.beforeSync);
   beforeSync.current = options.beforeSync;
   const connection = useConnection(async (live) => {
-    if (beforeSync.current && !await beforeSync.current(live)) return false;
+    // Gone again while it ran: nothing is synced for a connection that dropped.
+    if (beforeSync.current && (!await beforeSync.current(live) || !live())) return false;
     const [inventorySynced, shoppingSynced] = await Promise.all([inventory.sync(), shopping.sync()]);
     return inventorySynced && shoppingSynced;
   }, options.startOffline);

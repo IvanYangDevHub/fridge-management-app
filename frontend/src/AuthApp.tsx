@@ -125,10 +125,16 @@ function Startup() {
     };
   }, [attempt]);
 
-  /** The connection returned to an app opened offline: true when the same account is still signed in. */
-  const recheck = useCallback(async (userId: string) => {
+  /**
+   * The connection returned to an app opened offline: true when the same account is still signed in. `live()` is the
+   * reconnect's own lifetime: once the network drops again during the check, its answer (200, 401 or another account)
+   * neither clears data nor replaces the session, so the next reconnect checks again (§其他掛載邊界).
+   */
+  const recheck = useCallback(async (userId: string, live: () => boolean = () => true) => {
+    const latest = nextRead();
     try {
-      const signed = await readStartup(nextRead());
+      // readStartup checks this last, right before it returns, so the session is set in the same turn it was checked.
+      const signed = await readStartup(() => latest() && live());
       setStartup(signed);
       return signed.mode === 'phase-two' && signed.session?.userId === userId;
     } catch {
@@ -159,7 +165,7 @@ function Startup() {
 }
 
 function GoogleSignIn({ clientId, initialSession, offline = false, recheck, onSignedIn }: {
-  clientId: string; initialSession: Session | null; offline?: boolean; recheck?: (userId: string) => Promise<boolean>;
+  clientId: string; initialSession: Session | null; offline?: boolean; recheck?: (userId: string, live: () => boolean) => Promise<boolean>;
   /** A sign-in succeeded: a start-up session read still in flight may no longer replace it. */
   onSignedIn: () => void;
 }) {
@@ -497,13 +503,17 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck, onSi
     const startedAway = away.current;
     const userId = sessionNow.current!.userId;
     const write = ++profileWrite.current;
-    /** Still the sign-in and account that saved: only then may its answer be merged. */
+    /**
+     * Still the sign-in and account that saved: only then may its 200 count for the editor. The session itself takes it
+     * only while it is also the latest profile write (checked when React applies it).
+     */
     const sameAccount = () => started === generation.current && sessionNow.current?.userId === userId;
     /**
-     * ...and not offline since: only then may its 401 or lost connection speak for the app, or its refusal check the
-     * sign-in again.
+     * ...the latest profile write, and not offline since: only then may its 401 or lost connection speak for the app, its
+     * read-back be sent, or its refusal check the sign-in again. A newer save replaces all of that, the session read a
+     * 403 started included, so an older write's late 401 or failure never signs out or closes the app after it.
      */
-    const stillCurrent = () => sameAccount() && startedAway === away.current;
+    const stillCurrent = () => sameAccount() && write === profileWrite.current && startedAway === away.current;
     return saveJson<{ id: string; displayName: string; avatarId: string }>('/api/auth/profile', profile, (saved) => {
       // Signed out or another account meanwhile: this answer belongs to an editor that is gone.
       if (!sameAccount()) return 'gone';
@@ -560,7 +570,7 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck, onSi
   return <HouseholdApp key={`${session.userId}:${householdVersion}`} preferredHouseholdId={preferredHouseholdId} email={session.email}
     onPreferredUsed={() => setPreferredHouseholdId('')} focusOnMount={focusMount}
     userId={session.userId} offlineHousehold={offlineHousehold} startOffline={offline}
-    revalidate={offline ? () => recheck!(session.userId) : undefined}
+    revalidate={offline ? (live) => recheck!(session.userId, live) : undefined}
     guard={householdGuard} authBusy={busy} unresolved={accountUnresolved} onWriting={setHouseholdWriting} onOffline={dropPrivate} onLeftHousehold={leftHousehold}
     notice={({ ready, householdId }) => <>
       {ready && invitationToken && <section className="card invite-card" aria-label="家庭邀請">

@@ -255,14 +255,19 @@ export function OfflineRetry({ icon, title, text, retry, hint, takeFocus = false
   const [feedback, setFeedback] = useState('');
   const running = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const card = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   useEffect(() => () => clearTimeout(timer.current), []);
   useLayoutEffect(() => {
     // Replacing content that held focus leaves it on the body; it goes to this notice instead (§3.2).
     if (takeFocus && document.activeElement === document.body) heading.current!.focus();
-    // Once the connection is back this notice gives way to the content; focus on its button goes to the page heading.
-    return () => focusPageHeading(button.current);
+    // Once the connection is back this notice gives way to the content: focus that goes with it (on its heading or its
+    // button) moves to the page heading; focus the family put elsewhere stays there.
+    const notice = card.current!;
+    return () => {
+      if (notice.contains(document.activeElement)) document.querySelector<HTMLElement>('main h1')?.focus();
+    };
   }, []);
 
   async function press() {
@@ -281,7 +286,7 @@ export function OfflineRetry({ icon, title, text, retry, hint, takeFocus = false
     timer.current = setTimeout(() => setFeedback('仍然沒有網路，請連線後再試。'), 50);
   }
 
-  return <div className="card empty offline-empty">
+  return <div ref={card} className="card empty offline-empty">
     <div className="empty-icon">{icon}</div>
     <h2 ref={heading} tabIndex={-1}>{title}</h2>
     <p>{text}</p>
