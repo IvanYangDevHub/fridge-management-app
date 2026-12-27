@@ -45,7 +45,7 @@ export function createOperationLock(): OperationLock {
 }
 
 /** An unsaved input a section owns (an invitation e-mail, a token name): it goes when the section does. */
-export type Draft = { dirty: () => boolean; clear: () => void; field: () => HTMLElement | null };
+export type Draft = { section: 'invitation' | 'token'; dirty: () => boolean; clear: () => void; field: () => HTMLElement | null };
 
 /** What the household page lends the sections inside it (invitations, LINE, OAuth, MCP). */
 export type HouseholdScope = {
@@ -106,9 +106,9 @@ export function useHouseholdScope() {
 }
 
 /** Registers a section's unsaved input with the household page for as long as this instance is mounted. */
-export function useDraft(dirty: boolean, clear: () => void, field: RefObject<HTMLElement | null>) {
+export function useDraft(section: Draft['section'], dirty: boolean, clear: () => void, field: RefObject<HTMLElement | null>) {
   const scope = useContext(HouseholdScopeContext);
   const now = useRef({ dirty, clear });
   now.current = { dirty, clear };
-  useLayoutEffect(() => scope.register({ dirty: () => now.current.dirty, clear: () => now.current.clear(), field: () => field.current }), []);
+  useLayoutEffect(() => scope.register({ section, dirty: () => now.current.dirty, clear: () => now.current.clear(), field: () => field.current }), []);
 }

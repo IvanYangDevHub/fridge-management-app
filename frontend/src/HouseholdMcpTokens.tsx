@@ -155,7 +155,7 @@ export default function HouseholdMcpTokens({ householdId, householdName, onForbi
   const nameField = useRef<HTMLInputElement>(null);
   // A token name not sent yet goes with this card; once sent it is no longer a draft, so switching households while
   // the token is generated still aborts it without asking (§其他掛載邊界).
-  useDraft(name.trim() !== '' && !creating, () => setName(''), nameField);
+  useDraft('token', name.trim() !== '' && !creating, () => setName(''), nameField);
 
   useLayoutEffect(() => {
     if (!focus.current) return;

@@ -127,6 +127,66 @@ afterEach(() => {
 
 // ── MF-01 ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+test.each(['刪除家庭', '退出家庭'])('r18: %s checks section drafts together and again before sending', async (action) => {
+  const server = serve();
+  const confirm = confirmAnswer(false, true, false, true);
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await ready();
+  const deleting = action === '刪除家庭';
+  if (!deleting) await user.selectOptions(screen.getByLabelText('目前家庭'), 'cottage');
+  const email = deleting ? await openInvitations(user) : null;
+  if (email) await user.type(email, 'mom@example.com');
+  const token = await screen.findByPlaceholderText('例如 Grok Bot');
+  await user.type(token, 'Bot');
+  const start = screen.getByRole('button', { name: action });
+  await user.click(start);
+  expect(token).toHaveFocus();
+  expect(token).toHaveValue('Bot');
+  expect(screen.queryByText('確認' + action)).toBeNull();
+  await user.click(start);
+  expect(token).toHaveValue('');
+  if (email) expect(email).toHaveValue('');
+  const send = screen.getByRole('button', { name: '確認' + action });
+  await user.type(token, 'New');
+  await user.click(send);
+  expect(token).toHaveFocus();
+  expect(token).toHaveValue('New');
+  expect(server.calls.filter((call) => call.method === 'DELETE')).toHaveLength(0);
+  server.handle = (call) => call.method === 'DELETE' ? empty(204) : undefined;
+  await user.click(send);
+  expect(server.calls.filter((call) => call.method === 'DELETE')).toHaveLength(1);
+  expect(confirm).toHaveBeenCalledTimes(4);
+});
+
+test('r18: transfer discards only the invitation, even when the token was edited last', async () => {
+  const server = serve();
+  const confirm = confirmAnswer(false, true);
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await ready();
+  const email = await openInvitations(user);
+  await user.type(email, 'mom@example.com');
+  const token = await screen.findByPlaceholderText('例如 Grok Bot');
+  await user.type(token, 'Bot');
+  const start = screen.getByRole('button', { name: '轉移擁有權' });
+  await user.click(start);
+  expect(email).toHaveFocus();
+  expect(email).toHaveValue('mom@example.com');
+  await user.click(start);
+  expect(email).toHaveValue('');
+  server.handle = (call) => {
+    if (call.path.endsWith('/transfer')) {
+      server.members.home = server.members.cottage;
+      return empty(204);
+    }
+  };
+  await user.click(screen.getByRole('button', { name: '確認轉移擁有權' }));
+  expect(await screen.findByText('退出家庭')).toBeInTheDocument();
+  expect(token).toHaveValue('Bot');
+  expect(confirm).toHaveBeenCalledTimes(2);
+});
+
 test('MF-01: an invitation e-mail not sent is asked about once before switching households; kept, the same field keeps it and focus', async () => {
   const server = serve();
   const confirm = confirmAnswer(false, true);
@@ -839,12 +899,14 @@ test('MF-06: a profile read back as another account, or as nothing, confirms not
   expect(await screen.findByText('無法儲存個人資料，請再試一次。')).toBeInTheDocument();
 });
 
-test('MF-06: a label cleared and answered 202 is saved once the roster shows it cleared', async () => {
+test.each(['null', 'omitted', '200'])('MF-06: a cleared label is saved with %s in the roster or PUT response', async (result) => {
   const server = serve();
   server.members.home = [ownRow('owner', { roleLabel: '媽媽' }), kazu];
   server.handle = (call) => {
     if (call.method !== 'PUT' || call.path !== '/api/households/home/members/me') return undefined;
-    server.members.home[0].roleLabel = call.body!.roleLabel as null;
+    if (result === 'null') server.members.home[0].roleLabel = null;
+    else delete server.members.home[0].roleLabel;
+    if (result === '200') return json(server.members.home[0]);
     return empty(202);
   };
   const user = userEvent.setup();

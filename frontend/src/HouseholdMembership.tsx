@@ -29,7 +29,7 @@ export type HouseholdPage = {
   onSaving: (saving: boolean) => boolean;
   lastField: RefObject<HTMLElement | null>;
   /** Before a confirmation: unsaved changes are discarded (or kept, returning false) and editors close. */
-  manage: () => boolean;
+  manage: (sections: MembershipChange['sections']) => boolean;
   /** A management write starts (false when the page's operation lock is already held) or ends. */
   onWriting: (writing: boolean) => boolean;
   /** Still the page of the account that opened it: a save's late 401 or lost connection speaks for the app only then. */
@@ -37,6 +37,7 @@ export type HouseholdPage = {
 };
 
 type MembershipChange = {
+  sections: 'none' | 'invitation' | 'all';
   path: string;
   method: 'DELETE' | 'POST';
   label: string;
@@ -249,7 +250,8 @@ export default function HouseholdMembership({ householdId, householdName, role, 
   }
 
   async function apply(change: MembershipChange) {
-    if (!page.onWriting(true)) return;
+    // Section inputs remain editable while the confirmation is open.
+    if (!page.manage(change.sections) || !page.onWriting(true)) return;
     setError('');
     try {
       const response = await currentFetch(page.current, change.path, { method: change.method });
@@ -270,7 +272,7 @@ export default function HouseholdMembership({ householdId, householdName, role, 
   }
 
   function choose(change: MembershipChange) {
-    if (!page.manage()) return;
+    if (!page.manage(change.sections)) return;
     setError('');
     setConfirmation(change);
     focusLater(() => cancel.current);
@@ -279,9 +281,11 @@ export default function HouseholdMembership({ householdId, householdName, role, 
   const saveLabel = (label: string) => saveJson<Member>(path + '/me', { roleLabel: label || null }, (saved) => {
     // Another member's row, or a role or label the backend would not answer, is not this account's label saved: the
     // draft stays for another try.
-    if (saved.userId !== userId || !isRole(saved.role) || !isRoleLabel(saved.roleLabel)) return 'failed';
+    // Only a clear can be confirmed by an omitted optional label (PUT or roster read-back).
+    const roleLabel = label ? saved.roleLabel : saved.roleLabel ?? null;
+    if (saved.userId !== userId || !isRole(saved.role) || !isRoleLabel(roleLabel)) return 'failed';
     settle((current) => current.map((member) => member.userId === saved.userId
-      ? { ...member, role: saved.role, roleLabel: saved.roleLabel } : member));
+      ? { ...member, role: saved.role, roleLabel } : member));
     // Ownership changed while the label was being edited: the saved row's role wins over the household list's.
     if (checkRole([saved], 'write')) return 'gone';
     page.saved('role', '角色標籤已儲存。');
@@ -317,6 +321,7 @@ export default function HouseholdMembership({ householdId, householdName, role, 
           <button className="secondary" disabled={page.locked} onClick={(event) => choose({
             path: path + '/' + member.userId,
             method: 'DELETE',
+            sections: 'none',
             label: '移除成員',
             prompt: '要移除 ' + member.email + ' 的家庭存取權嗎？',
             trigger: event.currentTarget,
@@ -328,6 +333,7 @@ export default function HouseholdMembership({ householdId, householdName, role, 
           <button className="secondary" disabled={page.locked} onClick={(event) => choose({
             path: path + '/' + member.userId + '/transfer',
             method: 'POST',
+            sections: 'invitation',
             label: '轉移擁有權',
             prompt: '要將擁有權轉移給 ' + member.email + ' 嗎？轉移後你將成為一般成員。',
             trigger: event.currentTarget,
@@ -378,6 +384,7 @@ export default function HouseholdMembership({ householdId, householdName, role, 
         ? <button ref={leave} className="secondary" disabled={page.locked} onClick={(event) => choose({
           path: householdPath + '?confirm=true',
           method: 'DELETE',
+          sections: 'all',
           label: '刪除家庭',
           prompt: '刪除「' + householdName + '」會移除線上家庭資料及所有成員的存取權。資料在受管資料庫的備份保留期內仍可能留在備份中。',
           trigger: event.currentTarget,
@@ -386,6 +393,7 @@ export default function HouseholdMembership({ householdId, householdName, role, 
         : <button ref={leave} className="secondary" disabled={page.locked} onClick={(event) => choose({
           path: path + '/me',
           method: 'DELETE',
+          sections: 'all',
           label: '退出家庭',
           prompt: '退出後將失去此家庭的存取權，已新增的食材與採買項目會保留。',
           trigger: event.currentTarget,

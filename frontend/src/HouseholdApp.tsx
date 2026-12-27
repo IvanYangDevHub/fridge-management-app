@@ -244,7 +244,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
 
   /** Every section's unsaved input (an invitation e-mail, a token name), registered by each section instance. */
   const drafts = useRef(new Set<Draft>());
-  const sectionDrafts = () => [...drafts.current].filter((draft) => draft.dirty());
+  const sectionDrafts = (sections = [...drafts.current]) => sections.filter((draft) => draft.dirty());
   /** The sections go (switching, reading the household list again, leaving): their drafts go with them. */
   const clearSections = () => drafts.current.forEach((draft) => draft.clear());
 
@@ -253,12 +253,14 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
    * name being created stays, `sections` when the sections' drafts go too, `keepEditor` when the open editor stays.
    * Asking clears nothing: the caller does, once it is agreed.
    */
-  function confirmDiscard(keepCreate: boolean, sections = false, keepEditor = false) {
-    const lost = sections ? sectionDrafts() : [];
+  function confirmDiscard(keepCreate: boolean, sections: Draft[], keepEditor: boolean) {
+    const lost = sectionDrafts(sections);
     if ((keepEditor || !dirty.current) && (keepCreate || !nameNow.current.trim()) && !lost.length) return true;
     if (window.confirm(DISCARD_PROMPT)) return true;
     // Kept: back to the control edited last, with its value, caret and selection untouched.
-    const back = lastField.current?.isConnected ? lastField.current : lost.map((draft) => draft.field()).find(Boolean);
+    const last = lastField.current;
+    const section = [...drafts.current].find((draft) => draft.field() === last);
+    const back = last?.isConnected && (!section || lost.includes(section)) ? last : lost.map((draft) => draft.field()).find(Boolean);
     back?.focus();
     return false;
   }
@@ -269,7 +271,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
    * The one gate before a step that may lose drafts (§草稿的生命週期): `allowed()` is checked before asking and again
    * once the discard is agreed, since the lock may have been taken meanwhile.
    */
-  function discardWhile(allowed: () => boolean, keepCreate: boolean, sections = false, keepEditor = false) {
+  function discardWhile(allowed: () => boolean, keepCreate: boolean, sections: Draft[] = [], keepEditor = false) {
     return allowed() && confirmDiscard(keepCreate, sections, keepEditor) && allowed();
   }
 
@@ -357,7 +359,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
   function recheckPermission() {
     // Neither renaming nor the role label can be open meanwhile; the profile and a household being created stay, and
     // only the sections, which go with the check, may lose a draft.
-    if (!discardWhile(unlocked, true, true, true)) return;
+    if (!discardWhile(unlocked, true, [...drafts.current], true)) return;
     clearSections();
     recheckedPermission.current = true;
     readyNow.current = false;
@@ -367,7 +369,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
 
   /** The OAuth or MCP card asked for the household list again: unsaved edits are only dropped once confirmed. */
   function reloadHouseholds() {
-    if (!discardWhile(unlocked, false, true)) return;
+    if (!discardWhile(unlocked, false, [...drafts.current])) return;
     closeEditors(true);
     clearSections();
     recheckedPermission.current = false;
@@ -389,7 +391,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
     }
     // Without a household the form stays beside the profile editor, whose draft creating would close; with one, the
     // new household opens and every section's draft goes.
-    if (!discardWhile(unlocked, true, true) || !setWritingNow(true)) return;
+    if (!discardWhile(unlocked, true, [...drafts.current]) || !setWritingNow(true)) return;
     clearSections();
     setCreateError('');
     try {
@@ -494,8 +496,10 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
     onDirty: (value) => { dirty.current = value; },
     current: () => mounted.current,
     onSaving: setWritingNow,
-    manage() {
-      if (!discardWhile(unlocked, !selected)) return false;
+    manage(affected) {
+      const sections = [...drafts.current].filter((draft) => affected === 'all' || draft.section === affected);
+      if (!discardWhile(unlocked, !selected, sections)) return false;
+      sections.forEach((draft) => draft.clear());
       closeEditors(Boolean(selected));
       return true;
     },
@@ -531,7 +535,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
    * and nothing may hold the operation lock, checked again once the discard is agreed.
    */
   function leave() {
-    if (!discardWhile(unlocked, false, true)) return false;
+    if (!discardWhile(unlocked, false, [...drafts.current])) return false;
     closeEditors(true);
     clearSections();
     return true;
@@ -632,7 +636,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
           {checking ? <Skeleton rows={2} label="正在載入家庭…" /> : <label><span className="sr-only">目前家庭</span>
             <select id="household-switcher" className="field" value={selected.id} disabled={lockState === 'blocking' || authBusy} onChange={(event) => {
               // Only an MCP token being generated may be cut short by switching (it aborts and its secret goes).
-              if (!discardWhile(unblocked, false, true)) return;
+              if (!discardWhile(unblocked, false, [...drafts.current])) return;
               closeEditors(true);
               clearSections();
               setSuccess(null);

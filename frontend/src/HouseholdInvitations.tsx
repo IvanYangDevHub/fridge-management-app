@@ -37,7 +37,7 @@ export default function HouseholdInvitations({ householdId, householdName }: {
   const scope = useHouseholdScope();
   // An e-mail typed but not sent goes with this card (switching households, reading the list again, leaving): the
   // household page asks once for every draft first (§草稿的生命週期).
-  useDraft(email.trim() !== '', () => setEmail(''), emailRef);
+  useDraft('invitation', email.trim() !== '', () => setEmail(''), emailRef);
   const held = busy || scope.locked;
   const copiedTimer = useRef<number>(undefined);
   const announceTimer = useRef<number>(undefined);
