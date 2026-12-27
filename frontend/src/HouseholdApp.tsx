@@ -249,7 +249,9 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const household: Household = await response.json();
-      changeHouseholds((current) => [...current, household]);
+      // A household list read meanwhile may already have it: it is listed once, as the server answered it.
+      changeHouseholds((current) => current.some((entry) => entry.id === household.id)
+        ? current.map((entry) => entry.id === household.id ? household : entry) : [...current, household]);
       setSelectedId(household.id);
       setRoster({ state: 'loading' });
       closeEditors(true);
@@ -466,12 +468,13 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
           onAgreed={() => { recheckedPermission.current = false; }}
           onRoster={(state, mine) => setRoster({ state, mine })}
           onRemove={(id) => {
-            const rest = households.filter((household) => household.id !== id);
-            changeHouseholds(() => rest);
-            setSelectedId(rest[0]?.id ?? '');
+            // From the household list as it is now, which a permission check may have read again during the write;
+            // with nothing selected the first household left in that list opens.
+            changeHouseholds((current) => current.filter((household) => household.id !== id));
+            setSelectedId('');
             setRoster({ state: 'loading' });
             setSuccess(null);
-            focusLater(byId(rest.length ? 'household-switcher' : 'household-create-name'));
+            focusLater(() => document.getElementById('household-switcher') ?? document.getElementById('household-create-name'));
           }}
           onTransfer={(id) => changeHouseholds((current) => current.map((household) =>
             household.id === id ? { ...household, role: 'member' } : household))} />

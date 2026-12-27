@@ -1140,6 +1140,76 @@ test('a rename that lands while permissions are checked is not undone by an olde
   expect(screen.queryByRole('option', { name: '木村家的冰箱（擁有者）' })).toBeNull();
 });
 
+/** Holds the first roster read and the write sent to `path`; `commit` runs when the write arrives, before it answers. */
+function holdRosterAndWrite(server: ReturnType<typeof serve>, method: string, path: string, commit: (call: Call) => Response) {
+  const held = {} as Record<'roster' | 'write', (response?: Response) => void>;
+  server.handle = (call) => {
+    if (call.method === 'GET' && call.path === '/api/households/home/members' && !held.roster) {
+      return new Promise<Response>((resolve) => { held.roster = (response) => resolve(response!); });
+    }
+    if (call.method === method && call.path === path) {
+      const answer = commit(call);
+      return new Promise<Response>((resolve) => { held.write = () => resolve(answer); });
+    }
+    return undefined;
+  };
+  return held;
+}
+const switcherOptions = () => within(screen.getByLabelText('目前家庭')).getAllByRole('option').map((option) => option.textContent);
+
+test('a household created while permissions are checked is listed once when the newer household list already has it', async () => {
+  const server = serve();
+  const held = holdRosterAndWrite(server, 'POST', '/api/households', (call) => {
+    const created = { id: 'new', name: call.body!.name as string, role: 'owner' };
+    server.households.push(created);
+    server.members.new = [ownRow('owner')];
+    return json(created, 201);
+  });
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await user.click(await screen.findByRole('button', { name: '建立新家庭' }));
+  await user.type(screen.getByLabelText('家庭名稱'), '海邊小屋');
+  await user.click(screen.getByRole('button', { name: '建立家庭' }));
+  await waitFor(() => expect(held.write).toBeDefined());
+
+  // The check reads the household list after the household was created, before creating answers.
+  await act(async () => held.roster(empty(403)));
+  expect(await screen.findByRole('option', { name: '海邊小屋（擁有者）' })).toBeInTheDocument();
+  expect(screen.getByLabelText('目前家庭')).toHaveValue('home');
+  await act(async () => held.write());
+  await waitFor(() => expect(screen.getByLabelText('目前家庭')).toHaveValue('new'));
+  expect(switcherOptions()).toEqual(['木村家的冰箱（擁有者）', '台中小屋（成員）', '海邊小屋（擁有者）']);
+  expect(sent(server, 'GET', '/api/households')).toHaveLength(2);
+});
+
+test('a household deleted while permissions are checked leaves the household list that check read, not the one before', async () => {
+  const server = serve();
+  const held = holdRosterAndWrite(server, 'DELETE', '/api/households/home?confirm=true', () => empty(204));
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  const members = await section('成員');
+  await user.click(within(members).getByRole('button', { name: '刪除家庭' }));
+  await user.click(within(members).getByRole('button', { name: '確認刪除家庭' }));
+  await waitFor(() => expect(held.write).toBeDefined());
+
+  // Meanwhile the account came to own the cottage and joined another household; the check reads that.
+  server.households = [server.households[0], { id: 'cottage', name: '台中小屋', role: 'owner' }, { id: 'lake', name: '湖畔', role: 'member' }];
+  server.members.cottage = [ownRow('owner'), kazu];
+  server.members.lake = [ownRow('member'), { ...kazu, role: 'owner' }];
+  await act(async () => held.roster(empty(403)));
+  expect(await screen.findByRole('option', { name: '湖畔（成員）' })).toBeInTheDocument();
+  server.households = server.households.slice(1);
+  await act(async () => held.write());
+
+  await waitFor(() => expect(switcherOptions()).toEqual(['台中小屋（擁有者）', '湖畔（成員）']));
+  expect(screen.getByLabelText('目前家庭')).toHaveValue('cottage');
+  expect(await within(await section('成員')).findByRole('button', { name: '刪除家庭' })).toBeInTheDocument();
+  await screen.findByText('kazu@example.com');
+  // The cottage's roster agrees with that list at once: nothing has to be checked a second time.
+  expect(sent(server, 'GET', '/api/households')).toHaveLength(2);
+  expect(sent(server, 'DELETE', '/api/households/home?confirm=true')).toHaveLength(1);
+});
+
 test('a household joined by invitation opens once; reading the household list again keeps the household opened since', async () => {
   const server = serve();
   history.replaceState(null, '', '/household#invite=token-1');
