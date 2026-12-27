@@ -59,9 +59,15 @@ export type NoticeState = {
 
 const PERMISSION_CHANGED = '權限已變更，請重新載入家庭。';
 
+/** Households whose permissions are unresolved, and how to change them (one account's, kept across remounts). */
+export type Unresolved = {
+  ids: ReadonlySet<string>;
+  update: (change: (current: ReadonlySet<string>) => ReadonlySet<string>) => void;
+};
+
 /** Phase-two app shell for a signed-in account and its households. */
 export default function HouseholdApp({ preferredHouseholdId, email, notice, account, legacy, userId, offlineHousehold, startOffline = false, revalidate,
-  guard, authBusy = false, onOffline, onWriting, onLeftHousehold }: {
+  guard, authBusy = false, onOffline, onWriting, onLeftHousehold, unresolved }: {
   preferredHouseholdId: string; email?: string; legacy?: ReactNode;
   /** Shell notices; not `ready` while the household list is not current (offline, loading or failed). */
   notice?: (state: NoticeState) => ReactNode;
@@ -88,6 +94,12 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
    * role (switching, leaving, deleting, a transfer). Notices and confirmations bound to it go (§Shell 家庭邀請).
    */
   onLeftHousehold?: () => void;
+  /**
+   * The signed-in account's households whose permissions are still unresolved (§403), kept by AuthApp so reading the
+   * households again after claiming or joining (which remounts this page) does not trust them again. Without it the
+   * page keeps them itself.
+   */
+  unresolved?: Unresolved;
 }) {
   const [households, setHouseholds] = useState<Household[]>([]);
   const [selectedId, setSelectedId] = useState('');
@@ -130,7 +142,9 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
    * controls stay away until a roster of that household agrees, and the family can ask for another check. One per
    * household, so another household found unresolved meanwhile does not make this one trusted again.
    */
-  const [suspects, setSuspects] = useState<ReadonlySet<string>>(() => new Set());
+  const [ownSuspects, setOwnSuspects] = useState<ReadonlySet<string>>(() => new Set());
+  const suspects = unresolved?.ids ?? ownSuspects;
+  const setSuspects = unresolved?.update ?? setOwnSuspects;
   /** The one operation lock for this page, shared with every section and with AuthApp (§互斥). */
   const [lock] = useState(createOperationLock);
   const lockState = useSyncExternalStore(lock.subscribe, lock.state);

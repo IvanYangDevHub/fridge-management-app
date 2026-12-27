@@ -82,9 +82,9 @@ export function useHouseholdScope() {
   scopeNow.current = scope;
   const alive = useRef(true);
   /**
-   * The cancellable lock this instance took last (a LINE command or an MCP token being generated): switching households
+   * The cancellable lock this instance took last (an MCP token being generated): switching households
    * cuts that write short, so it goes with the section. A blocking write is never cut short by unmounting (an invitation,
-   * a revocation): its request still runs, so it keeps the page until its own handling gives the lock back. A release
+   * a revocation, a LINE command): its request still runs, so it keeps the page until its own handling gives the lock back. A release
    * that is no longer the holder's does nothing, so the one kept here needs no clearing.
    */
   const held = useRef<Release | null>(null);

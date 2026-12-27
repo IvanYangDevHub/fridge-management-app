@@ -42,8 +42,9 @@ export default function HouseholdLineBinding({ householdId, householdName }: {
   }
 
   async function generate() {
-    // Like an MCP token, a command being generated is cut short by switching households: its answer then lands nowhere.
-    const release = scope.begin(true);
+    // A blocking write (§互斥): the POST is not aborted by leaving, so it holds the page until it is answered. Switching
+    // households waits meanwhile; only an MCP token being generated may be cut short (§其他掛載邊界).
+    const release = scope.begin();
     if (!release) return;
     generation.current++;
     clearTimers();

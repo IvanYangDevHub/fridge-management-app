@@ -1698,3 +1698,79 @@ test('R23: a household section that cannot reach the server while the lists stil
   await user.click(screen.getByRole('button', { name: '產生 LINE 綁定指令' }));
   await waitFor(() => expect(sent(server, 'POST', '/api/households/home/line-binding')).toHaveLength(1));
 });
+
+// ── Round 24 ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+test('R24: unresolved permissions outlast the household page remounted by a claim, and go with signing out', async () => {
+  const server = serve();
+  server.session.canClaimLegacy = true;
+  let refuse = true;
+  let holdHome = false;
+  let finishHome: ((response: Response) => void) | undefined;
+  server.handle = (call) => {
+    if (`${call.method} ${call.path}` === 'POST /api/auth/google') return json(server.session);
+    if (`${call.method} ${call.path}` !== 'GET /api/households/home/members') return undefined;
+    if (holdHome) return new Promise<Response>((resolve) => { finishHome = resolve; });
+    return refuse ? empty(403) : undefined;
+  };
+  let credential!: (answer: { credential: string }) => void;
+  vi.stubGlobal('google', { accounts: { id: {
+    initialize: ({ callback }: { callback: typeof credential }) => { credential = callback; },
+    renderButton: () => {},
+  } } });
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await screen.findByRole('button', { name: '重新驗證權限' });
+  expect(screen.queryByRole('button', { name: '編輯家庭名稱' })).toBeNull();
+
+  // Claiming remounts the household page; before a roster of home agrees, its owner controls stay away.
+  holdHome = true;
+  await user.click(screen.getByRole('button', { name: '認領舊家庭' }));
+  expect(await screen.findByText('已認領舊家庭。')).toBeInTheDocument();
+  await waitFor(() => expect(finishHome).toBeDefined());
+  expect(screen.getByLabelText('目前家庭')).toHaveValue('home');
+  expect(screen.getByRole('button', { name: '重新驗證權限' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '編輯家庭名稱' })).toBeNull();
+  expect(screen.queryByRole('heading', { name: '邀請家人' })).toBeNull();
+
+  // Signing out drops them: signed in again, the household list's role stands until a roster says otherwise.
+  finishHome = undefined;
+  await user.click(screen.getByRole('button', { name: '登出' }));
+  await waitFor(() => expect(credential).toBeDefined());
+  refuse = false;
+  await act(async () => credential({ credential: 'google-token' }));
+  expect(await screen.findByRole('button', { name: '編輯家庭名稱' })).toBeInTheDocument();
+  await waitFor(() => expect(finishHome).toBeDefined());
+  expect(screen.queryByRole('button', { name: '重新驗證權限' })).toBeNull();
+  await act(async () => finishHome!(json(server.members.home)));
+  expect(screen.getByRole('button', { name: '編輯家庭名稱' })).toBeInTheDocument();
+});
+
+test('R24: a LINE command being generated keeps the page\'s lock after its section is gone, until its POST is answered', async () => {
+  const server = serve();
+  let finish!: (response: Response) => void;
+  server.handle = (call) => call.path === '/api/households/home/line-binding'
+    ? new Promise<Response>((resolve) => { finish = resolve; }) : undefined;
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await ready();
+  await user.click(screen.getByRole('button', { name: '產生 LINE 綁定指令' }));
+  // Switching households waits: the POST is not aborted, so it is not cut short like an MCP token.
+  expect(screen.getByLabelText('目前家庭')).toBeDisabled();
+
+  // Going offline unmounts the section; back online, the page still waits for that POST.
+  act(() => { window.dispatchEvent(new Event('offline')); });
+  expect(screen.queryByRole('button', { name: '產生 LINE 綁定指令' })).toBeNull();
+  act(() => { window.dispatchEvent(new Event('online')); });
+  const line = await screen.findByRole('button', { name: '產生 LINE 綁定指令' });
+  expect(line).toBeDisabled();
+  expect(screen.getByLabelText('目前家庭')).toBeDisabled();
+  fireEvent.click(line);
+  expect(sent(server, 'POST', '/api/households/home/line-binding')).toHaveLength(1);
+
+  await act(async () => finish(json({ command: '綁定 code' })));
+  expect(line).toBeEnabled();
+  expect(screen.getByLabelText('目前家庭')).toBeEnabled();
+  // The answer landed after its section went: no command shows in the remounted one.
+  expect(screen.queryByLabelText('LINE 綁定指令')).toBeNull();
+});

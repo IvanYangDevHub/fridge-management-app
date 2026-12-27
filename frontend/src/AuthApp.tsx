@@ -3,7 +3,7 @@ import { createBrowserRouter, RouterProvider, useNavigate } from 'react-router';
 import { OAUTH_AUTHORIZE_PATH } from './oauth';
 import { OAuthAuthorize, OAuthNotice } from './OAuthAuthorize';
 import LegacyApp from './App';
-import HouseholdApp, { type AccountProfile, type HouseholdGuard } from './HouseholdApp';
+import HouseholdApp, { type AccountProfile, type HouseholdGuard, type Unresolved } from './HouseholdApp';
 import { readBack, saveJson } from './HouseholdEditors';
 import type { Release } from './householdScope';
 import { currentFetch, isNetworkError, UNAUTHORIZED_EVENT } from './network';
@@ -167,6 +167,13 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
   const [invitationToken, setInvitationToken] = useState(() => new URLSearchParams(location.hash.slice(1)).get('invite'));
   const [preferredHouseholdId, setPreferredHouseholdId] = useState('');
   const [householdVersion, setHouseholdVersion] = useState(0);
+  /**
+   * The households whose permissions stayed unresolved for this account (§403). Kept here, outside the household page
+   * that claiming and joining remount, and only for the account that found them: signing out, or another account
+   * signing in, starts again with none.
+   */
+  const [unresolved, setUnresolved] = useState<{ userId?: string; ids: ReadonlySet<string> }>({ ids: noneUnresolved });
+  if (unresolved.userId !== session?.userId) setUnresolved({ userId: session?.userId, ids: noneUnresolved });
   const [message, setMessage] = useState('');
   const [joined, setJoined] = useState<Joined | null>(null);
   const [busy, setBusyState] = useState(false);
@@ -475,11 +482,16 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
   }
 
   const locked = busy || householdWriting;
+  // Roster reads end with their page, so only the page of the account signed in now changes this.
+  const accountUnresolved: Unresolved = {
+    ids: unresolved.ids,
+    update: (change) => setUnresolved((current) => ({ ...current, ids: change(current.ids) })),
+  };
   const offlineHousehold = hint?.userId === session.userId ? { id: hint.householdId, name: hint.householdName } : undefined;
   return <HouseholdApp key={`${session.userId}:${householdVersion}`} preferredHouseholdId={preferredHouseholdId} email={session.email}
     userId={session.userId} offlineHousehold={offlineHousehold} startOffline={offline}
     revalidate={offline ? () => recheck!(session.userId) : undefined}
-    guard={householdGuard} authBusy={busy} onWriting={setHouseholdWriting} onOffline={dropPrivate} onLeftHousehold={leftHousehold}
+    guard={householdGuard} authBusy={busy} unresolved={accountUnresolved} onWriting={setHouseholdWriting} onOffline={dropPrivate} onLeftHousehold={leftHousehold}
     notice={({ ready, householdId }) => <>
       {ready && invitationToken && <section className="card invite-card" aria-label="家庭邀請">
         <p><strong>收到家庭邀請</strong></p>
@@ -521,6 +533,8 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
 }
 
 /** 未登入頁自己的連線提示：只顯示，不觸發任何請求（§6）。 */
+const noneUnresolved: ReadonlySet<string> = new Set();
+
 function useOnline() {
   const [online, setOnline] = useState(() => navigator.onLine);
   useEffect(() => {
