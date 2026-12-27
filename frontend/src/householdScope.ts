@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
+import { createContext, useContext, useLayoutEffect, useRef, type RefObject } from 'react';
 import { currentFetch } from './network';
 
 /** Gives the operation lock back; calling it again (or after the lock moved on) does nothing. */
@@ -63,7 +63,7 @@ export type HouseholdScope = {
   /** Registers a draft until the section instance goes; returns its unregistration. */
   register: (draft: Draft) => () => void;
   /** The control the family edited last, where focus returns when a discard is refused. */
-  edited: (field: HTMLElement) => void;
+  edited: (section: Draft['section'], field: HTMLElement) => void;
 };
 
 const standalone: HouseholdScope = {
@@ -88,7 +88,7 @@ export function useHouseholdScope() {
    * that is no longer the holder's does nothing, so the one kept here needs no clearing.
    */
   const held = useRef<Release | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;

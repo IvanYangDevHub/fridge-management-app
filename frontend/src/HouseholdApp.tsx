@@ -16,6 +16,7 @@ import { onPage, Shell, useLists } from './Shell';
 import { Banner, Empty, icons, Section, Skeleton } from './ui';
 import { LeaveContext } from './UpdatePrompt';
 
+type DraftKind = 'editor' | 'create' | Draft['section'];
 type Household = { id: string; name: string; role: 'owner' | 'member' };
 /** A household as the backend must answer it: an id, a name it would keep and a role (§家庭摘要 4). */
 const isHousehold = (value: unknown): value is Household => typeof value === 'object' && value !== null
@@ -113,6 +114,8 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
   /** The household list could not be reached before it was ever read: the lists use the hinted household. */
   const [useHint, setUseHint] = useState(startOffline);
   const [attempt, setAttempt] = useState(0);
+  const [oauthReload, setOauthReload] = useState(0);
+  const [tokenRevision, setTokenRevision] = useState<Record<string, number>>({});
   const [mcpReload, setMcpReload] = useState(0);
   const [name, setName] = useState('');
   const [createError, setCreateError] = useState('');
@@ -138,7 +141,13 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
   /** The lock held by this page's own write (creating, a #64 PUT, a member write). */
   const ownRelease = useRef<Release | null>(null);
   const dirty = useRef(false);
-  const lastField = useRef<HTMLElement | null>(null);
+  // Keep the last control per draft in edit order. A newer edit may survive the proposed action.
+  const fields = useRef(new Map<DraftKind, HTMLElement>());
+  function remember(kind: DraftKind, field: HTMLElement) {
+    fields.current.delete(kind);
+    fields.current.set(kind, field);
+  }
+  const onEdit = (field: HTMLElement) => remember('editor', field);
   const nameNow = useRef(name);
   nameNow.current = name;
   const focusLater = useFocusLater();
@@ -255,13 +264,18 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
    */
   function confirmDiscard(keepCreate: boolean, sections: Draft[], keepEditor: boolean) {
     const lost = sectionDrafts(sections);
-    if ((keepEditor || !dirty.current) && (keepCreate || !nameNow.current.trim()) && !lost.length) return true;
+    const loseEditor = !keepEditor && dirty.current;
+    const loseCreate = !keepCreate && !!nameNow.current.trim();
+    if (!loseEditor && !loseCreate && !lost.length) return true;
     if (window.confirm(DISCARD_PROMPT)) return true;
-    // Kept: back to the control edited last, with its value, caret and selection untouched.
-    const last = lastField.current;
-    const section = [...drafts.current].find((draft) => draft.field() === last);
-    const back = last?.isConnected && (!section || lost.includes(section)) ? last : lost.map((draft) => draft.field()).find(Boolean);
-    back?.focus();
+    for (const [kind, field] of [...fields.current].reverse()) {
+      const affected = kind === 'editor' ? loseEditor : kind === 'create' ? loseCreate
+        : lost.some((draft) => draft.field() === field);
+      if (affected && field.isConnected) {
+        field.focus();
+        break;
+      }
+    }
     return false;
   }
   const unlocked = () => lock.state() === 'free';
@@ -279,8 +293,9 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
   function closeEditors(clearCreate: boolean) {
     setEditing(null);
     dirty.current = false;
-    lastField.current = null;
+    fields.current.delete('editor');
     if (clearCreate) {
+      fields.current.delete('create');
       setName('');
       setCreateError('');
     }
@@ -478,7 +493,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
 
   const locked = writing || authBusy;
   const page: HouseholdPage = {
-    editing, locked, success, lastField,
+    editing, locked, success, onEdit,
     open(kind) {
       if (!discardWhile(unlocked, !selected)) return false;
       closeEditors(Boolean(selected));
@@ -515,9 +530,12 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
     current: page.current,
     register(draft) {
       drafts.current.add(draft);
-      return () => { drafts.current.delete(draft); };
+      return () => {
+        drafts.current.delete(draft);
+        fields.current.delete(draft.section);
+      };
     },
-    edited(field) { lastField.current = field; },
+    edited: remember,
   };
 
   // The household open before changed (another one, none, or another role): notices bound to it go before paint.
@@ -614,7 +632,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
     <input id="household-create-name" className="field" value={name} maxLength={utf16Room(HOUSEHOLD_NAME.max)} required disabled={locked}
       aria-invalid={Boolean(createError) || undefined} aria-describedby={createError ? 'household-create-error' : undefined}
       onChange={(event) => {
-        lastField.current = event.currentTarget;
+        remember('create', event.currentTarget);
         setCreateError('');
         setName(event.target.value);
       }} />
@@ -651,7 +669,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
           </label>}
           {checking ? null : editing === 'rename'
             ? <HouseholdNameEditor name={selected.name} onSave={renameHousehold(selected)} onDirty={page.onDirty} locked={locked}
-              lastField={lastField} onSaving={page.onSaving} onCancel={() => {
+              onEdit={onEdit} onSaving={page.onSaving} onCancel={() => {
                 page.close();
                 focusLater(byId('household-rename-entry'));
               }} />
@@ -705,11 +723,13 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
         <HouseholdLineBinding key={'line-' + selected.id} householdId={selected.id} householdName={selected.name} />
       </Section>
       <Section title="已授權的 AI 應用程式" className="card">
-        <HouseholdOAuthGrants userId={userId} key={`oauth-${selected.id}-${mcpReload}`} householdId={selected.id} householdName={selected.name}
-          onForbidden={reloadHouseholds} />
+        <HouseholdOAuthGrants userId={userId} key={`oauth-${selected.id}-${mcpReload}-${oauthReload}`} householdId={selected.id} householdName={selected.name}
+          onMissed={() => setOauthReload((value) => value + 1)} onForbidden={reloadHouseholds} />
       </Section>
       <Section title="AI Agent 連線（MCP Token）" className="card">
         <HouseholdMcpTokens key={`mcp-${selected.id}-${mcpReload}`} householdId={selected.id} householdName={selected.name}
+          revision={tokenRevision[selected.id]}
+          onMissed={() => setTokenRevision((previous) => ({ ...previous, [selected.id]: (previous[selected.id] ?? 0) + 1 }))}
           onForbidden={reloadHouseholds} />
       </Section>
     </>}
@@ -773,7 +793,7 @@ function AccountCard({ account, email, page, roster, focusLater }: {
       </div>
       {page.editing === 'profile'
         ? <ProfileEditor base={base} shownName={shownName} checking={roster.state === 'loading'} onDirty={page.onDirty} locked={page.locked}
-          lastField={page.lastField} onSaving={page.onSaving} onCancel={() => {
+          onEdit={page.onEdit} onSaving={page.onSaving} onCancel={() => {
             page.close();
             focusLater(entry);
           }} onSave={async (value) => {

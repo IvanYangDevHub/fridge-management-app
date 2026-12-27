@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { FoodAvatar } from './FoodAvatar';
 import { currentFetch, isNetworkError } from './network';
 import { AVATARS, codePoints, DISPLAY_NAME, HOUSEHOLD_NAME, ROLE_LABEL, textError, type AvatarId, type TextRule } from './profile';
@@ -127,7 +127,7 @@ type EditorProps = {
   /** The value cannot be sent yet (a profile field still waits for confirmation). */
   blocked?: boolean;
   /** Where focus returns when a discard is refused: the editor reports its last edited control here. */
-  lastField: RefObject<HTMLElement | null>;
+  onEdit: (field: HTMLElement) => void;
   /**
    * Tells the page whether a save is in flight, so switching and other writes wait; false when the page's operation
    * lock is already held, and the save is then not sent.
@@ -140,7 +140,7 @@ type EditorProps = {
  * A single-line value in an auto-growing textarea (§版面): counts code points, refuses line breaks and NUL, never cuts
  * text off, and keeps the draft through every failure.
  */
-function TextEditor({ label, rule, subject, hint, value, onChange, onSave, onCancel, locked, blocked = false, lastField, onSaving, children }: EditorProps) {
+function TextEditor({ label, rule, subject, hint, value, onChange, onSave, onCancel, locked, blocked = false, onEdit, onSaving, children }: EditorProps) {
   const id = useId();
   /** The value as it is now does not pass (checked on submit, or a 400): cleared as soon as the field changes. */
   const [fieldError, setFieldError] = useState('');
@@ -216,7 +216,7 @@ function TextEditor({ label, rule, subject, hint, value, onChange, onSave, onCan
     <div className="field-head"><label htmlFor={id}>{label}</label><small id={`${id}-count`}>{codePoints(value.trim())} / {rule.max} 字</small></div>
     <textarea ref={field} id={id} className="field" rows={1} value={value} required={rule.min > 0} aria-describedby={described}
       aria-invalid={Boolean(fieldError) || undefined} disabled={saving || locked} onKeyDown={enter} onChange={(event) => {
-        lastField.current = event.currentTarget;
+        onEdit(event.currentTarget);
         setFieldError('');
         onChange(event.target.value);
       }} />
@@ -230,7 +230,7 @@ function TextEditor({ label, rule, subject, hint, value, onChange, onSave, onCan
   </form>;
 }
 
-type Shared = Pick<EditorProps, 'onCancel' | 'locked' | 'lastField' | 'onSaving'> & { onDirty: (dirty: boolean) => void };
+type Shared = Pick<EditorProps, 'onCancel' | 'locked' | 'onEdit' | 'onSaving'> & { onDirty: (dirty: boolean) => void };
 
 /** Reports whether the draft differs from what is saved, whenever that changes. */
 function useDirty(dirty: boolean, onDirty: (dirty: boolean) => void) {
@@ -302,7 +302,7 @@ export function ProfileEditor({ base, shownName, checking, onSave, onDirty, ...s
     setAvatar(id);
     setPicked(true);
     const button = group.current!.querySelector<HTMLElement>(`[data-avatar=${id}]`)!;
-    shared.lastField.current = button;
+    shared.onEdit(button);
     if (focus) button.focus();
   }
 

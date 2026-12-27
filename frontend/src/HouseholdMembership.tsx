@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { FoodAvatar } from './FoodAvatar';
 import { readBack, RoleLabelEditor, saveJson, type ProfileBase, type SaveResult } from './HouseholdEditors';
 import { currentFetch } from './network';
@@ -27,7 +27,7 @@ export type HouseholdPage = {
   onDirty: (dirty: boolean) => void;
   /** A save starts (false when the page's operation lock is already held: nothing is sent) or ends. */
   onSaving: (saving: boolean) => boolean;
-  lastField: RefObject<HTMLElement | null>;
+  onEdit: (field: HTMLElement) => void;
   /** Before a confirmation: unsaved changes are discarded (or kept, returning false) and editors close. */
   manage: (sections: MembershipChange['sections']) => boolean;
   /** A management write starts (false when the page's operation lock is already held) or ends. */
@@ -355,7 +355,7 @@ export default function HouseholdMembership({ householdId, householdName, role, 
 
   const roleLabel = mine ? <div className="cut stack role-label">
     {page.editing === 'role' ? <RoleLabelEditor label={mine.roleLabel ?? ''} onSave={saveLabel} onDirty={page.onDirty} locked={page.locked}
-      lastField={page.lastField} onSaving={page.onSaving} onCancel={() => {
+      onEdit={page.onEdit} onSaving={page.onSaving} onCancel={() => {
         page.close();
         focusLater(() => roleEntry.current);
       }} /> : <>

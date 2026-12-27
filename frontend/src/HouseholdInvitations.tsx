@@ -233,7 +233,7 @@ export default function HouseholdInvitations({ householdId, householdName }: {
           {/* Read-only while anything holds the page: a step whose discard was agreed (joining, another write, this card's
             own) would otherwise lose what is typed meanwhile without asking (§草稿的生命週期). */}
           <input ref={emailRef} type="email" value={email} maxLength={254} required readOnly={scope.locked} onChange={(event) => {
-            scope.edited(event.currentTarget);
+            scope.edited('invitation', event.currentTarget);
             setEmail(event.target.value);
           }} />
         </label>

@@ -122,8 +122,8 @@ function Connection({ issued, announce, onCopied }: { onCopied: () => void; issu
   </>;
 }
 
-export default function HouseholdMcpTokens({ householdId, householdName, onForbidden }: {
-  householdId: string; householdName: string; onForbidden: () => void;
+export default function HouseholdMcpTokens({ householdId, householdName, revision = 0, onMissed, onForbidden }: {
+  householdId: string; householdName: string; revision?: number; onMissed?: () => void; onForbidden: () => void;
 }) {
   const path = `/api/households/${householdId}/mcp-tokens`;
   const [list, setList] = useState<'loading' | 'ready' | 'error' | 'forbidden'>('loading');
@@ -219,7 +219,8 @@ export default function HouseholdMcpTokens({ householdId, householdName, onForbi
     } catch {
       // A missing or unreadable POST response leaves the outcome unknown.
     }
-    // Aborted, or a revocation answered after this card went: only its lock is given back (by the caller).
+    // A transport may finish a POST even after abort. Only invalidate metadata, never forward the secret.
+    if (!scope.alive.current && (init.method === 'DELETE' || status === 201)) onMissed?.();
     if (signal.aborted || !scope.alive.current) return;
     setLock(null);
     if (status === 403) {
@@ -288,6 +289,15 @@ export default function HouseholdMcpTokens({ householdId, householdName, onForbi
       }
     });
   }
+
+  const seenRevision = useRef(revision);
+  useLayoutEffect(() => {
+    if (seenRevision.current === revision || (busy && busy !== 'refresh')) return;
+    seenRevision.current = revision;
+    clearConfirmation();
+    setList('loading');
+    load('initial');
+  }, [revision, busy]);
 
   useLayoutEffect(() => {
     load('initial');
@@ -462,7 +472,7 @@ export default function HouseholdMcpTokens({ householdId, householdName, onForbi
           autoComplete="off" enterKeyHint="done" value={name} disabled={disabled} readOnly={(!!busy || scope.locked) && !disabled}
           aria-describedby={['mcp-name-hint', full && 'mcp-limit', error && 'mcp-create-error'].filter(Boolean).join(' ')}
           aria-invalid={error === invalidName} onChange={(event) => {
-            scope.edited(event.currentTarget);
+            scope.edited('token', event.currentTarget);
             setName(event.target.value);
             setError('');
           }} />

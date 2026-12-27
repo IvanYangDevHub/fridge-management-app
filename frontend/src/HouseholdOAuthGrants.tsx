@@ -35,8 +35,8 @@ function identify(item: Grant, grants: Grant[]) {
   return `${client}，授權識別碼 ${item.grantId.slice(0, length)}`;
 }
 
-export default function HouseholdOAuthGrants({ userId, householdId, householdName, onForbidden }: {
-  userId: string | undefined; householdId: string; householdName: string; onForbidden: () => void;
+export default function HouseholdOAuthGrants({ userId, householdId, householdName, onMissed, onForbidden }: {
+  userId: string | undefined; householdId: string; householdName: string; onMissed?: () => void; onForbidden: () => void;
 }) {
   const path = `/api/households/${householdId}/oauth-grants`;
   const [list, setList] = useState<'loading' | 'ready' | 'error' | 'forbidden'>('loading');
@@ -99,7 +99,6 @@ export default function HouseholdOAuthGrants({ userId, householdId, householdNam
     } catch {
       // Network errors and unreadable lists use the same retry actions.
     }
-    // Aborted, or a revocation answered after this card went: only its lock is given back (by the caller).
     if (signal.aborted || !scope.alive.current) return;
     setLock(null);
     if (code === 403) {
@@ -184,7 +183,10 @@ export default function HouseholdOAuthGrants({ userId, householdId, householdNam
         announce(message);
       });
       if (code === 404) load('removed');
-    }).finally(release);
+    }).finally(() => {
+      if (!scope.alive.current) onMissed?.();
+      release();
+    });
   }
 
   function row(item: Grant, index: number) {

@@ -1440,10 +1440,78 @@ test.each([
   for (const name of ['登出', '編輯家庭名稱', '產生 LINE 綁定指令']) expect(screen.getByRole('button', { name })).toBeDisabled();
   expect(screen.getByLabelText('目前家庭')).toBeDisabled();
 
+  const revoke = what === 'an MCP token' ? /撤銷「Bot」的 Token/ : /撤銷「Claude」的授權/;
+  if (what === 'an invitation') {
+    expect(screen.getByRole('button', { name: '管理家庭邀請' })).toBeDisabled();
+  } else {
+    expect(await screen.findByRole('button', { name: revoke })).toBeInTheDocument();
+  }
+  const list = request.slice(7, request.lastIndexOf('/'));
+  server.handle = (call) => call.path === list ? json([]) : undefined;
   await act(async () => finish(empty(status)));
   await waitFor(() => expect(screen.getByRole('button', { name: '登出' })).toBeEnabled());
   expect(screen.getByRole('button', { name: '產生 LINE 綁定指令' })).toBeEnabled();
   expect(screen.getByLabelText('目前家庭')).toBeEnabled();
-  // Its answer lands nowhere: the card left behind tells the app nothing.
+  if (what === 'an invitation') {
+    await openInvitations(user);
+    expect(screen.getByText('目前沒有待處理的邀請。')).toBeInTheDocument();
+  } else {
+    expect(sent(server, 'GET', list)).toHaveLength(3);
+    await waitFor(() => expect(screen.queryByRole('button', { name: revoke })).toBeNull());
+  }
   expect(events).toEqual({ unauthorized: 0, networkError: 0 });
+});
+
+test.each(['編輯家庭名稱', '建立新家庭'])('R19: declining discard during %s focuses the most recent affected draft only', async (action) => {
+  serve();
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await ready();
+  const email = await openInvitations(user);
+  await user.click(screen.getByRole('button', { name: action }));
+  const name = screen.getByLabelText('家庭名稱');
+  const initial = (name as HTMLInputElement).value;
+  await user.type(name, '!');
+  await user.type(email, 'mom@example.com');
+  const confirm = confirmAnswer(false, false, false);
+  await user.click(screen.getByRole('button', { name: '編輯個人資料' }));
+  expect(name).toHaveFocus();
+  expect(name).toHaveValue(initial + '!');
+  await user.click(screen.getByRole('link', { name: '庫存' }));
+  expect(email).toHaveFocus();
+  await user.clear(name);
+  if (initial) await user.type(name, initial);
+  await user.selectOptions(screen.getByLabelText('目前家庭'), 'cottage');
+  expect(email).toHaveFocus();
+  expect(confirm).toHaveBeenCalledTimes(3);
+});
+
+test.each(['loading', 'edited'])('R19: a late 201 refreshes metadata when the new token card is %s', async (state) => {
+  const server = serve();
+  let finish!: (response: Response) => void;
+  server.handle = (call) => call.method === 'POST' && call.path.endsWith('/mcp-tokens')
+    ? new Promise<Response>((resolve) => { finish = resolve; }) : undefined;
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await ready();
+  await user.type(screen.getByPlaceholderText('例如 Grok Bot'), 'Bot');
+  await user.click(screen.getByRole('button', { name: '產生 Token' }));
+  await user.click(screen.getByRole('link', { name: '庫存' }));
+  let oldRead: AbortSignal | undefined;
+  if (state === 'loading') server.handle = (call) => {
+    if (call.path.endsWith('/mcp-tokens')) {
+      oldRead = call.init!.signal!;
+      return hang(call.init);
+    }
+  };
+  await user.click(screen.getByRole('link', { name: '家庭' }));
+  await ready();
+  const draft = screen.getByPlaceholderText('例如 Grok Bot');
+  if (state === 'edited') await user.type(draft, 'New');
+  server.handle = (call) => call.path.endsWith('/mcp-tokens') ? json([reviewToken]) : undefined;
+  await act(async () => finish(json({ ...reviewToken, token: 'secret' }, 201)));
+  expect(await screen.findByRole('button', { name: /撤銷「Bot」的 Token/ })).toBeInTheDocument();
+  if (state === 'edited') expect(draft).toHaveValue('New');
+  else expect(oldRead!.aborted).toBe(true);
+  expect(screen.queryByText('secret')).toBeNull();
 });
