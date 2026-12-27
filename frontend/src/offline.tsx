@@ -28,6 +28,12 @@ export function useConnection(sync: () => Promise<boolean>, startOffline = false
   const running = useRef<Promise<boolean> | null>(null);
   // Bumped when the network drops, so a sync that started before cannot report the connection as back.
   const generation = useRef(0);
+  /**
+   * A request outside the sync (a household section, a background read) could not reach the server while it ran: the
+   * sync cannot tell it from its own failures, so it is held until the sync ends, and a sync that succeeds still ends
+   * offline (§1.4), leaving a retry that reads everything again.
+   */
+  const missed = useRef(false);
   const syncNow = useRef(sync);
   syncNow.current = sync;
 
@@ -40,13 +46,16 @@ export function useConnection(sync: () => Promise<boolean>, startOffline = false
     if (running.current) return running.current;
     if (current.current !== 'offline' && current.current !== 'failed') return Promise.resolve(true);
     const run = generation.current;
+    missed.current = false;
     change('syncing');
     // A sync that throws or rejects counts as failed, so the bar leaves "syncing" and retrying starts a new run.
     const promise = new Promise<boolean>((resolve) => resolve(syncNow.current())).catch(() => false).then((ok) => {
       running.current = null;
       if (generation.current !== run) return false;
-      change(ok ? 'done' : navigator.onLine ? 'failed' : 'offline');
-      return ok;
+      // Every failed request of the sync itself makes it fail; one that succeeds missed another request's failure.
+      const reached = ok && !missed.current;
+      change(reached ? 'done' : ok || !navigator.onLine ? 'offline' : 'failed');
+      return reached;
     });
     running.current = promise;
     return promise;
@@ -58,7 +67,10 @@ export function useConnection(sync: () => Promise<boolean>, startOffline = false
       change('offline');
     }
     // A sync reads through the same requests; its own failures are reported by its result instead.
-    const failedRequest = () => { if (current.current !== 'syncing') change('offline'); };
+    const failedRequest = () => {
+      if (current.current === 'syncing') missed.current = true;
+      else change('offline');
+    };
     const back = () => void reconnect();
     const visible = () => { if (document.visibilityState === 'visible') void reconnect(); };
     window.addEventListener('offline', lost);

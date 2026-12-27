@@ -1657,3 +1657,44 @@ test('R22: declining a switch while a token is generated focuses the heading of 
   expect(screen.getByRole('heading', { name: '目前家庭' })).toHaveFocus();
   expect(name).toHaveValue('木村家的冰箱!');
 });
+
+test('R23: a household section that cannot reach the server while the lists still sync ends that reconnect offline, and the guide reads the household list again', async () => {
+  const server = serve();
+  let reconnecting = false;
+  let release!: () => void;
+  const lists = new Promise<void>((resolve) => { release = resolve; });
+  server.handle = (call) => {
+    if (!reconnecting) return undefined;
+    // The household list answers, the remounted roster cannot reach the server, and the lists answer only afterwards.
+    if (call.path === '/api/households/home/members') throw new TypeError('Failed to fetch');
+    if (/\/(inventory|shopping)$/.test(call.path)) return lists.then(() => json([]));
+    return undefined;
+  };
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await ready();
+  reconnecting = true;
+  act(() => { window.dispatchEvent(new Event('offline')); });
+  act(() => { window.dispatchEvent(new Event('online')); });
+  await waitFor(() => expect(sent(server, 'GET', '/api/households/home/members')).toHaveLength(2));
+  expect(await screen.findByText('家庭設定需要網路連線')).toBeInTheDocument();
+  expect(sent(server, 'GET', '/api/households')).toHaveLength(2);
+
+  // Both lists then sync: the reconnect missed the roster's failure, so it ends offline rather than done.
+  await act(async () => release());
+  await user.click(screen.getByRole('link', { name: '庫存' }));
+  expect(await screen.findByText('離線模式')).toBeInTheDocument();
+  expect(screen.queryByText('已更新至最新資料')).toBeNull();
+  await user.click(screen.getByRole('link', { name: '家庭' }));
+  expect(screen.getByText('家庭設定需要網路連線')).toBeInTheDocument();
+  expect(screen.queryByLabelText('目前家庭')).toBeNull();
+  expect(screen.queryByRole('button', { name: '產生 LINE 綁定指令' })).toBeNull();
+
+  // The guide's retry is a real reconnect: it reads the household list again before the page and its writes come back.
+  reconnecting = false;
+  await user.click(screen.getByRole('button', { name: '重試' }));
+  await ready();
+  expect(sent(server, 'GET', '/api/households')).toHaveLength(3);
+  await user.click(screen.getByRole('button', { name: '產生 LINE 綁定指令' }));
+  await waitFor(() => expect(sent(server, 'POST', '/api/households/home/line-binding')).toHaveLength(1));
+});

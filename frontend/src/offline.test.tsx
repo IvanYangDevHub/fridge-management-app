@@ -45,9 +45,6 @@ test('coming back online syncs once, says so for 2 s, fades out and unlocks writ
   const manual = result.current.reconnect();
   expect(sync).toHaveBeenCalledTimes(1);
   expect(result.current).toMatchObject({ status: 'syncing', readOnly: true });
-  // The sync's own failed requests do not turn it back to offline.
-  fire(NETWORK_ERROR_EVENT);
-  expect(result.current.status).toBe('syncing');
   await act(async () => run.resolve(true));
   expect(await manual).toBe(true);
   expect(result.current).toMatchObject({ status: 'done', readOnly: false });
@@ -60,6 +57,34 @@ test('coming back online syncs once, says so for 2 s, fades out and unlocks writ
   // Online, there is nothing to sync.
   expect(await act(() => result.current.reconnect())).toBe(true);
   expect(sync).toHaveBeenCalledTimes(1);
+});
+
+test('a request failing during a sync waits for it: a failed sync reports it, one that succeeds still ends offline', async () => {
+  const runs = [deferred(), deferred(), deferred()];
+  const sync = vi.fn(() => runs[sync.mock.calls.length - 1].promise);
+  const { result } = renderHook(() => useConnection(sync, true));
+  // The sync's own failed requests do not turn it back to offline; its result reports them.
+  let outcome!: Promise<boolean>;
+  act(() => { outcome = result.current.reconnect(); });
+  fire(NETWORK_ERROR_EVENT);
+  expect(result.current.status).toBe('syncing');
+  await act(async () => runs[0].resolve(false));
+  expect(await outcome).toBe(false);
+  expect(result.current.status).toBe('failed');
+
+  // A sync that succeeds cannot have failed itself: another request missed the server, so the connection is not back.
+  act(() => { outcome = result.current.reconnect(); });
+  fire(NETWORK_ERROR_EVENT);
+  expect(result.current.status).toBe('syncing');
+  await act(async () => runs[1].resolve(true));
+  expect(await outcome).toBe(false);
+  expect(result.current).toMatchObject({ status: 'offline', readOnly: true });
+
+  // The next sync starts clean.
+  act(() => { outcome = result.current.reconnect(); });
+  await act(async () => runs[2].resolve(true));
+  expect(await outcome).toBe(true);
+  expect(result.current.status).toBe('done');
 });
 
 test('with reduced motion the "updated" bar goes away without fading', async () => {

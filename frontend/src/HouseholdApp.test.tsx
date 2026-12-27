@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import AuthApp from './AuthApp';
@@ -154,6 +154,9 @@ test.each(['resolve', 'reject'])('the session ending ignores a household lookup 
   vi.stubGlobal('fetch', fetcher);
   render(<AuthApp />);
   expect(await screen.findByText('正在載入家庭…')).toBeInTheDocument();
+  // The skeleton is committed before the app's effects run: the lookup being sent shows they have, so the app now
+  // listens for the session ending.
+  await waitFor(() => expect(fetcher).toHaveBeenCalledWith('/api/households', expect.anything()));
   // The account card (and its 登出) waits with the household list, so the session ends by itself here.
   expect(screen.queryByRole('button', { name: '登出' })).toBeNull();
   act(() => { window.dispatchEvent(new Event(UNAUTHORIZED_EVENT)); });
