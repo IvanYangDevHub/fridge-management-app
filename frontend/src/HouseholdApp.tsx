@@ -139,7 +139,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
   /** Bumped when a member write lands after its roster left with the household page: the roster now shown is read again. */
   const [membersReread, setMembersReread] = useState(0);
   /** The lock held by this page's own write (creating, a #64 PUT, a member write). */
-  const ownRelease = useRef<Release | null>(null);
+  const ownWrite = useRef<{ release: Release; editor: boolean } | null>(null);
   const dirty = useRef(false);
   // Keep the last control per draft in edit order. A newer edit may survive the proposed action.
   const fields = useRef(new Map<DraftKind, HTMLElement>());
@@ -309,16 +309,16 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
    * Household writes hold the page one at a time through the operation lock; their controls are disabled meanwhile.
    * False when the lock is already held: the write is then not sent.
    */
-  function setWritingNow(value: boolean) {
+  function setWritingNow(value: boolean, editor = false) {
     if (!value) {
-      ownRelease.current?.();
-      ownRelease.current = null;
+      ownWrite.current?.release();
+      ownWrite.current = null;
       return true;
     }
     // Offline already (before React renders the guide): nothing is sent.
     const release = staleNow.current ? null : lock.take();
     if (!release) return false;
-    ownRelease.current = release;
+    ownWrite.current = { release, editor };
     writeAway.current = away.current;
     return true;
   }
@@ -510,7 +510,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
     },
     onDirty: (value) => { dirty.current = value; },
     current: () => mounted.current,
-    onSaving: setWritingNow,
+    onSaving: (saving) => setWritingNow(saving, true),
     manage(affected) {
       const sections = [...drafts.current].filter((draft) => affected === 'all' || draft.section === affected);
       if (!discardWhile(unlocked, !selected, sections)) return false;
@@ -565,7 +565,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
    */
   function leavePage() {
     if (hasDraft()) return leave();
-    if (lock.state() === 'free') closeEditors(true);
+    if (!ownWrite.current?.editor) closeEditors(true);
     return true;
   }
   const summaryReady = loaded && !loading && !checking && !loadFailed && !offline;

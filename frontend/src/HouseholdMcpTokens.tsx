@@ -214,10 +214,10 @@ export default function HouseholdMcpTokens({ householdId, householdName, revisio
     let data: T | undefined;
     try {
       const response = await scope.fetch(url, { ...init, signal });
-      if (response.ok && response.status !== 204) data = await response.json();
       status = response.status;
+      if (response.ok && status !== 204) data = await response.json();
     } catch {
-      // A missing or unreadable POST response leaves the outcome unknown.
+      // Keep any received status for metadata invalidation even when the secret is unreadable.
     }
     // A transport may finish a POST even after abort. Only invalidate metadata, never forward the secret.
     if (!scope.alive.current && (init.method === 'DELETE' || status === 201)) onMissed?.();

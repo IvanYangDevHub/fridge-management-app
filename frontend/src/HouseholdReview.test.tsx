@@ -1486,7 +1486,7 @@ test.each(['編輯家庭名稱', '建立新家庭'])('R19: declining discard dur
   expect(confirm).toHaveBeenCalledTimes(3);
 });
 
-test.each(['loading', 'edited'])('R19: a late 201 refreshes metadata when the new token card is %s', async (state) => {
+test.each(['loading', 'edited', 'unreadable'])('R19: a late 201 refreshes metadata when the new token card is %s', async (state) => {
   const server = serve();
   let finish!: (response: Response) => void;
   server.handle = (call) => call.method === 'POST' && call.path.endsWith('/mcp-tokens')
@@ -1509,9 +1509,43 @@ test.each(['loading', 'edited'])('R19: a late 201 refreshes metadata when the ne
   const draft = screen.getByPlaceholderText('例如 Grok Bot');
   if (state === 'edited') await user.type(draft, 'New');
   server.handle = (call) => call.path.endsWith('/mcp-tokens') ? json([reviewToken]) : undefined;
-  await act(async () => finish(json({ ...reviewToken, token: 'secret' }, 201)));
+  await act(async () => finish(state === 'unreadable' ? empty(201) : json({ ...reviewToken, token: 'secret' }, 201)));
   expect(await screen.findByRole('button', { name: /撤銷「Bot」的 Token/ })).toBeInTheDocument();
   if (state === 'edited') expect(draft).toHaveValue('New');
-  else expect(oldRead!.aborted).toBe(true);
+  if (state === 'loading') expect(oldRead!.aborted).toBe(true);
   expect(screen.queryByText('secret')).toBeNull();
+});
+
+test.each(['編輯家庭名稱', '編輯個人資料', '編輯角色標籤'])('R20: leaving during LINE generation closes a clean %s editor', async (name) => {
+  const server = serve();
+  let finish!: (response: Response) => void;
+  server.handle = (call) => call.path.endsWith('/line-binding')
+    ? new Promise<Response>((resolve) => { finish = resolve; }) : undefined;
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await ready();
+  await user.click(screen.getByRole('button', { name }));
+  await user.click(screen.getByRole('button', { name: '產生 LINE 綁定指令' }));
+  await user.click(screen.getByRole('link', { name: '庫存' }));
+  await user.click(screen.getByRole('link', { name: '家庭' }));
+  await ready();
+  await act(async () => finish(json({ command: '綁定 code' })));
+  expect(screen.getByRole('button', { name })).toBeEnabled();
+});
+
+test('R20: leaving during a clean rename keeps the editor until its own save completes', async () => {
+  const server = serve();
+  let finish!: (response: Response) => void;
+  server.handle = (call) => call.method === 'PUT' ? new Promise<Response>((resolve) => { finish = resolve; }) : undefined;
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await ready();
+  await user.click(screen.getByRole('button', { name: '編輯家庭名稱' }));
+  await user.click(screen.getByRole('button', { name: '儲存' }));
+  await user.click(screen.getByRole('link', { name: '庫存' }));
+  await user.click(screen.getByRole('link', { name: '家庭' }));
+  await ready();
+  expect(screen.getByRole('button', { name: '儲存' })).toBeDisabled();
+  await act(async () => finish(json(server.households[0])));
+  expect(screen.getByRole('button', { name: '編輯家庭名稱' })).toBeEnabled();
 });
