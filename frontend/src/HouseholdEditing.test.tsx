@@ -166,14 +166,88 @@ test('a rename 403 closes the editor, says so and reads the household list again
   expect(sent(server, 'GET', '/api/households')).toHaveLength(3);
 });
 
-test('a roster that disagrees with the household list about the account is checked again only once', async () => {
+test('a roster that still disagrees with the household list after one check is a retryable failure, never old permissions', async () => {
   const server = serve();
+  // The household list keeps saying owner while the roster says this account is a member.
   server.members.home = [ownRow('member'), { ...kazu, role: 'owner' }];
+  const user = userEvent.setup();
   render(<AuthApp />);
   expect(await screen.findByText('權限已變更，請重新載入家庭。')).toBeInTheDocument();
-  await screen.findByText('kazu@example.com');
-  await waitFor(() => expect(sent(server, 'GET', '/api/households/home/members').length).toBeGreaterThanOrEqual(2));
+  const members = await section('成員');
+  expect(await within(members).findByRole('alert')).toHaveTextContent('無法載入家庭成員，請再試一次。');
   expect(sent(server, 'GET', '/api/households')).toHaveLength(2);
+  expect(sent(server, 'GET', '/api/households/home/members')).toHaveLength(2);
+  // Neither row is drawn with the household list's owner permission, the own row least of all.
+  expect(within(members).queryByText('aoi@example.com')).toBeNull();
+  expect(within(members).queryByRole('button', { name: '移除成員' })).toBeNull();
+  expect(within(members).queryByRole('button', { name: '轉移擁有權' })).toBeNull();
+  expect(within(members).queryByRole('button', { name: '編輯角色標籤' })).toBeNull();
+
+  // Once the two agree, retrying the roster shows it, without reading the household list in a loop.
+  server.members.home = [ownRow('owner'), kazu];
+  await user.click(within(members).getByRole('button', { name: '重新載入成員' }));
+  expect(await within(members).findByText('kazu@example.com')).toBeInTheDocument();
+  expect(within(members).getByRole('button', { name: '移除成員' })).toBeInTheDocument();
+  expect(sent(server, 'GET', '/api/households')).toHaveLength(2);
+});
+
+test('a label saved after ownership moved elsewhere checks permissions again instead of keeping owner controls', async () => {
+  const server = serve();
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  const members = await ready();
+  await user.click(within(members).getByRole('button', { name: '編輯角色標籤' }));
+  // Meanwhile the owner role went to kazu: the saved own row comes back as a member.
+  server.households[0].role = 'member';
+  server.members.home = [ownRow('member'), { ...kazu, role: 'owner' }];
+  await user.type(within(members).getByLabelText('我的角色標籤'), '媽媽{Enter}');
+  expect(await screen.findByText('權限已變更，請重新載入家庭。')).toHaveFocus();
+  expect(screen.queryByText('角色標籤已儲存。')).toBeNull();
+  const again = await section('成員');
+  expect(await within(again).findByText('kazu@example.com')).toBeInTheDocument();
+  expect(sent(server, 'GET', '/api/households')).toHaveLength(2);
+  expect(within(again).getAllByText('媽媽').length).toBe(2);
+  expect(within(again).queryByRole('button', { name: '移除成員' })).toBeNull();
+  expect(within(again).getByRole('button', { name: '退出家庭' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '編輯家庭名稱' })).toBeNull();
+});
+
+test('a label saved after ownership came to the account checks permissions again and opens owner controls', async () => {
+  const server = serve();
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await user.selectOptions(await screen.findByLabelText('目前家庭'), 'cottage');
+  const members = await ready();
+  expect(within(members).queryByRole('button', { name: '移除成員' })).toBeNull();
+  await user.click(within(members).getByRole('button', { name: '編輯角色標籤' }));
+  server.households[1].role = 'owner';
+  server.members.cottage = [ownRow('owner'), kazu];
+  await user.type(within(members).getByLabelText('我的角色標籤'), '媽媽{Enter}');
+  expect(await screen.findByText('權限已變更，請重新載入家庭。')).toHaveFocus();
+  const again = await section('成員');
+  expect(await within(again).findByRole('button', { name: '移除成員' })).toBeInTheDocument();
+  expect(within(again).getByRole('button', { name: '刪除家庭' })).toBeInTheDocument();
+  expect(screen.getByLabelText('目前家庭')).toHaveValue('cottage');
+});
+
+test('a management write refused with 403 drops the confirmation and checks permissions again', async () => {
+  const server = serve();
+  server.handle = (call) => call.method === 'DELETE' && call.path === '/api/households/home/members/kazu' ? empty(403) : undefined;
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  const members = await ready();
+  server.households[0].role = 'member';
+  server.members.home = [ownRow('member'), { ...kazu, role: 'owner' }];
+  await user.click(within(members).getByRole('button', { name: '移除成員' }));
+  await user.click(within(members).getByRole('button', { name: '確認移除成員' }));
+  expect(await screen.findByText('權限已變更，請重新載入家庭。')).toHaveFocus();
+  expect(screen.queryByText('無法移除成員，請再試一次。')).toBeNull();
+  const again = await section('成員');
+  expect(await within(again).findByText('kazu@example.com')).toBeInTheDocument();
+  expect(sent(server, 'GET', '/api/households')).toHaveLength(2);
+  expect(within(again).queryByRole('button', { name: '確認移除成員' })).toBeNull();
+  expect(within(again).queryByRole('button', { name: '移除成員' })).toBeNull();
+  expect(within(again).getByRole('button', { name: '退出家庭' })).toBeInTheDocument();
 });
 
 test('a roster 403 reads the household list again', async () => {
@@ -261,7 +335,9 @@ test('a label saved after removing and after the transfer re-read keeps the save
   expect(await screen.findByRole('button', { name: '退出家庭' })).toHaveFocus();
   // The label waits for that read, so no draft is started on a list the read could still take away.
   expect(within(again).getByRole('button', { name: '編輯角色標籤' })).toBeDisabled();
-  await act(async () => finish(json([ownRow('member'), { ...kazu, role: 'owner' }])));
+  // The server now holds the transferred roles, which the label save returns too.
+  server.members.home = [ownRow('member'), { ...kazu, role: 'owner' }];
+  await act(async () => finish(json(server.members.home)));
   await user.click(within(again).getByRole('button', { name: '編輯角色標籤' }));
   await user.type(within(again).getByLabelText('我的角色標籤'), '媽媽{Enter}');
   expect(await within(again).findByText('角色標籤已儲存。')).toBeInTheDocument();

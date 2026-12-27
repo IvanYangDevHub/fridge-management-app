@@ -112,9 +112,7 @@ export default function HouseholdMembership({ householdId, householdName, role, 
         if (id !== request.current) return;
         setMembers(roster);
         setLoadState('loaded');
-        const mine = roster.find((member) => member.userId === userId);
-        // The roster disagrees with the household list about who this account is here: check again (§成員讀取).
-        if (mine && mine.role !== roleNow.current) onForbidden();
+        checkRole(roster.find((member) => member.userId === userId)?.role);
       } catch {
         // A replaced or abandoned read says nothing; only the latest one fails, and a timeout counts as a failure.
         if (id === request.current && (timedOut || !abort.signal.aborted)) setLoadState('failed');
@@ -129,6 +127,18 @@ export default function HouseholdMembership({ householdId, householdName, role, 
       clearTimeout(timer);
     };
   }, [attempt]);
+
+  /**
+   * The roster disagrees with the household list about this account's role: permissions are checked again as for a
+   * household 403 (§成員讀取). The list is read again only once, so a disagreement still unresolved after that leaves a
+   * roster that can be retried, never one whose rows carry the old permission. True when the roles disagree.
+   */
+  function checkRole(own: Member['role'] | undefined) {
+    if (!own || own === roleNow.current) return false;
+    onForbidden();
+    setLoadState('failed');
+    return true;
+  }
 
   /** Replaces the roster after a write and drops any read still in flight, so a late answer cannot undo it. */
   function settle(update: (current: Member[]) => Member[]) {
@@ -158,6 +168,12 @@ export default function HouseholdMembership({ householdId, householdName, role, 
     setError('');
     try {
       const response = await appFetch(change.path, { method: change.method });
+      // The household refused: the permission the controls were drawn with is gone, so it is checked again (§403).
+      if (response.status === 403) {
+        setConfirmation(null);
+        onForbidden();
+        return;
+      }
       if (!response.ok) throw new Error('HTTP ' + response.status);
       setConfirmation(null);
       change.onSuccess();
@@ -178,11 +194,15 @@ export default function HouseholdMembership({ householdId, householdName, role, 
   const saveLabel = (label: string) => saveJson<Member>(path + '/me', { roleLabel: label || null }, (saved) => {
     settle((current) => current.map((member) => member.userId === saved.userId
       ? { ...member, role: saved.role, roleLabel: saved.roleLabel } : member));
+    // Ownership changed while the label was being edited: the saved row's role wins over the household list's.
+    if (checkRole(saved.role)) return;
     page.saved('role', '角色標籤已儲存。');
     focusLater(() => roleEntry.current);
   }, onForbidden);
 
   const owner = role === 'owner';
+  /** Member management needs the household list and the own row to agree that this account owns the household. */
+  const manages = owner && mine?.role === 'owner';
   const rows = <ul className="member-list">
     {members.map((member) => {
       const me = member.userId === userId;
@@ -199,7 +219,7 @@ export default function HouseholdMembership({ householdId, householdName, role, 
             <p>{member.email}</p>
           </div>
         </div>
-        {owner && mine && member.role === 'member' && <div className="member-actions">
+        {manages && member.role === 'member' && <div className="member-actions">
           <button className="secondary" disabled={page.locked} onClick={(event) => choose({
             path: path + '/' + member.userId,
             method: 'DELETE',
