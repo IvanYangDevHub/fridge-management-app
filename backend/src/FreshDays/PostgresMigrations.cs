@@ -28,7 +28,16 @@ public static class PostgresMigrations
         await ApplyVersion(connection, transaction, 6, LineDeliveryAndInvitationPrivacy);
         await ApplyVersion(connection, transaction, 7, McpApiTokens);
         await ApplyVersion(connection, transaction, 8, OAuthSchema);
+        await ApplyVersion(connection, transaction, 9, Profiles);
     }
+
+    private const string Profiles = """
+        ALTER TABLE users
+            ADD COLUMN display_name TEXT,
+            ADD COLUMN avatar_id TEXT NOT NULL DEFAULT 'onigiri'
+                CHECK (avatar_id IN ('onigiri', 'milk', 'egg', 'tomato', 'cabbage'));
+        ALTER TABLE household_members ADD COLUMN role_label TEXT;
+        """;
 
     private static async Task ApplyVersion(NpgsqlConnection connection, NpgsqlTransaction transaction, int version, string sql)
     {

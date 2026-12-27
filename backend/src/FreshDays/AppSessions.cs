@@ -9,7 +9,18 @@ using Npgsql;
 
 namespace FreshDays;
 
-internal sealed record SessionUser(Guid UserId, string Email);
+internal sealed record SessionUser(Guid UserId, string Email, string DisplayName, string AvatarId)
+{
+    public static string InitialName(string email, string? name)
+    {
+        var value = name?.Trim();
+        if (string.IsNullOrEmpty(value) || value.Contains('\0'))
+            value = email.Split('@', 2)[0].Trim();
+        if (value.Length == 0)
+            return "User";
+        return UnicodeText.Truncate(value, 40).TrimEnd();
+    }
+}
 
 internal sealed class AppSessions(NpgsqlDataSource source, TimeProvider clock)
 {
@@ -21,7 +32,8 @@ internal sealed class AppSessions(NpgsqlDataSource source, TimeProvider clock)
         Guid.Parse(principal.FindFirstValue(ClaimTypes.NameIdentifier)!);
 
     public static SessionUser User(ClaimsPrincipal principal) =>
-        new(UserId(principal), principal.FindFirstValue(ClaimTypes.Email)!);
+        new(UserId(principal), principal.FindFirstValue(ClaimTypes.Email)!,
+            principal.FindFirstValue(ClaimTypes.Name)!, principal.FindFirstValue("avatarId")!);
 
     public async Task<SessionUser> Start(GoogleAccount account, HttpContext context)
     {
@@ -29,37 +41,40 @@ internal sealed class AppSessions(NpgsqlDataSource source, TimeProvider clock)
         var now = clock.GetUtcNow();
         await using var command = source.CreateCommand("""
             WITH account AS (
-                INSERT INTO users (id, google_sub, email, google_email_authoritative)
-                VALUES (@id, @sub, @email, @authoritative)
+                INSERT INTO users (id, google_sub, email, google_email_authoritative, display_name)
+                VALUES (@id, @sub, @email, @authoritative, @name)
                 ON CONFLICT (google_sub) DO UPDATE
-                SET email = EXCLUDED.email, google_email_authoritative = EXCLUDED.google_email_authoritative
-                RETURNING id
+                SET email = EXCLUDED.email, google_email_authoritative = EXCLUDED.google_email_authoritative,
+                    display_name = COALESCE(users.display_name, EXCLUDED.display_name)
+                RETURNING id, display_name, avatar_id
             ), expired AS (
                 DELETE FROM app_sessions WHERE expires_at <= @now
             )
             INSERT INTO app_sessions (token_hash, user_id, expires_at)
             SELECT @hash, id, @expires FROM account
-            RETURNING user_id;
+            RETURNING user_id, (SELECT display_name FROM account), (SELECT avatar_id FROM account);
             """);
         command.Parameters.AddWithValue("id", Guid.NewGuid());
+        command.Parameters.AddWithValue("name", SessionUser.InitialName(account.Email, account.Name));
         command.Parameters.AddWithValue("sub", account.Subject);
         command.Parameters.AddWithValue("email", account.Email);
         command.Parameters.AddWithValue("authoritative", account.EmailAuthoritative);
         command.Parameters.AddWithValue("hash", Hash(token));
         command.Parameters.AddWithValue("now", now);
         command.Parameters.AddWithValue("expires", now + SessionLifetime);
-        var id = (Guid)(await command.ExecuteScalarAsync(context.RequestAborted))!;
+        await using var reader = await command.ExecuteReaderAsync(context.RequestAborted);
+        await reader.ReadAsync(context.RequestAborted);
 
         var options = CookieOptions();
         options.MaxAge = SessionLifetime;
         context.Response.Cookies.Append(CookieName, token, options);
-        return new SessionUser(id, account.Email);
+        return new SessionUser(reader.GetGuid(0), account.Email, reader.GetString(1), reader.GetString(2));
     }
 
     public async Task<SessionUser?> Read(string token, CancellationToken cancellationToken)
     {
         await using var command = source.CreateCommand("""
-            SELECT users.id, users.email
+            SELECT users.id, users.email, users.display_name, users.avatar_id
             FROM app_sessions JOIN users ON users.id = app_sessions.user_id
             WHERE token_hash = @hash AND expires_at > @now;
             """);
@@ -67,7 +82,8 @@ internal sealed class AppSessions(NpgsqlDataSource source, TimeProvider clock)
         command.Parameters.AddWithValue("now", clock.GetUtcNow());
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         return await reader.ReadAsync(cancellationToken)
-            ? new SessionUser(reader.GetGuid(0), reader.GetString(1))
+            ? new SessionUser(reader.GetGuid(0), reader.GetString(1),
+                reader.IsDBNull(2) ? SessionUser.InitialName(reader.GetString(1), null) : reader.GetString(2), reader.GetString(3))
             : null;
     }
 
@@ -108,7 +124,8 @@ internal sealed class AppSessionHandler(
             return AuthenticateResult.Fail("Invalid or expired session.");
 
         var identity = new ClaimsIdentity(
-            [new(ClaimTypes.NameIdentifier, user.UserId.ToString()), new(ClaimTypes.Email, user.Email)],
+            [new(ClaimTypes.NameIdentifier, user.UserId.ToString()), new(ClaimTypes.Email, user.Email),
+             new(ClaimTypes.Name, user.DisplayName), new("avatarId", user.AvatarId)],
             Scheme.Name);
         return AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), Scheme.Name));
     }

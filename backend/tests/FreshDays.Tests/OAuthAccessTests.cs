@@ -291,7 +291,7 @@ public class OAuthAccessTests
         await using var source = NpgsqlDataSource.Create(database.IsolatedConnectionString);
         await PostgresMigrations.Apply(source);
         await PostgresMigrations.Apply(source);
-        Assert.Equal("1,2,3,4,5,6,7,8", await Scalar<string>(source,
+        Assert.Equal("1,2,3,4,5,6,7,8,9", await Scalar<string>(source,
             "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations"));
         Assert.Equal("oauth_access_tokens:client_id,created_at,expires_at,grant_id,household_id,last_used_at,resource,revoked_at,scopes,token_hash,user_id;" +
             "oauth_authorization_codes:client_id,code_challenge,code_challenge_method,code_hash,created_at,expires_at,grant_id,household_id,redirect_uri,resource,scopes,used_at,user_id;" +
@@ -313,14 +313,16 @@ public class OAuthAccessTests
         // An existing database at version 7 keeps its data and gains only the OAuth tables.
         await Scalar<object>(source, """
             DROP TABLE oauth_refresh_tokens, oauth_access_tokens, oauth_authorization_codes, oauth_clients;
-            DELETE FROM schema_migrations WHERE version = 8;
+            ALTER TABLE users DROP COLUMN display_name, DROP COLUMN avatar_id;
+            ALTER TABLE household_members DROP COLUMN role_label;
+            DELETE FROM schema_migrations WHERE version >= 8;
             INSERT INTO users (id, google_sub, email) VALUES ('11111111-1111-1111-1111-111111111111', 'sub', 'a@example.com');
             INSERT INTO households (id, name) VALUES ('22222222-2222-2222-2222-222222222222', 'Home');
-            INSERT INTO household_members VALUES ('22222222-2222-2222-2222-222222222222', '11111111-1111-1111-1111-111111111111', 'owner');
+            INSERT INTO household_members (household_id, user_id, role) VALUES ('22222222-2222-2222-2222-222222222222', '11111111-1111-1111-1111-111111111111', 'owner');
             """);
         await PostgresMigrations.Apply(source);
         await PostgresMigrations.Apply(source);
-        Assert.Equal(8, await Scalar<int>(source, "SELECT max(version) FROM schema_migrations"));
+        Assert.Equal(9, await Scalar<int>(source, "SELECT max(version) FROM schema_migrations"));
         Assert.Equal(1L, await Scalar<long>(source, "SELECT count(*) FROM household_members"));
         Assert.Equal(4L, await Scalar<long>(source,
             "SELECT count(*) FROM information_schema.tables WHERE table_schema = current_schema() AND table_name LIKE 'oauth\\_%'"));

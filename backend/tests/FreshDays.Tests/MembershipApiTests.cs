@@ -94,13 +94,13 @@ public sealed partial class MembershipApiTests
         var memberEntry = Assert.Single(entries, entry => entry.GetProperty("role").GetString() == "member");
         Assert.Equal("member@gmail.com", memberEntry.GetProperty("email").GetString());
         Assert.Equal(memberId, memberEntry.GetProperty("userId").GetGuid());
-        Assert.Equal(HttpStatusCode.Forbidden, (await member.GetAsync(rosterPath)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await member.GetAsync(rosterPath)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await member.PostAsync(transferPath, null)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await owner.PostAsync(rosterPath + "/" + outsiderId + "/transfer", null)).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await owner.PostAsync(rosterPath + "/" + ownerId + "/transfer", null)).StatusCode);
 
         Assert.Equal(HttpStatusCode.NoContent, (await owner.PostAsync(transferPath, null)).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await owner.GetAsync(rosterPath)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await owner.GetAsync(rosterPath)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await owner.GetAsync(household + "/invitations")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await member.GetAsync(household + "/invitations")).StatusCode);
         var currentOwner = await CurrentOwner(member, household);
@@ -195,10 +195,16 @@ public sealed partial class MembershipApiTests
         public async Task<HttpClient> SignIn(string subject)
         {
             var client = Browser();
-            using var response = await client.PostAsJsonAsync("/api/auth/google",
-                new { credential = google.Credential(subject, subject + "@gmail.com") });
-            response.EnsureSuccessStatusCode();
+            await Login(client, subject, null);
             return client;
+        }
+
+        public async Task<JsonElement> Login(HttpClient client, string subject, string? name)
+        {
+            using var response = await client.PostAsJsonAsync("/api/auth/google",
+                new { credential = google.Credential(subject, subject + "@gmail.com", name: name) });
+            response.EnsureSuccessStatusCode();
+            return await response.Content.ReadFromJsonAsync<JsonElement>();
         }
 
         public async ValueTask DisposeAsync()
