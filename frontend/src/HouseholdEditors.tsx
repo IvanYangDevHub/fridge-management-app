@@ -14,30 +14,37 @@ export const DISCARD_PROMPT = '有尚未儲存的變更，要放棄嗎？';
 /** A #64 PUT (or the read that confirms it) never hangs on "儲存中…": after this long its outcome is unknown. */
 export const SAVE_TIMEOUT = 15_000;
 
+/** What applying a value read back means: one that does not say what was saved confirms nothing. */
+const READ_BACK: Record<SaveResult | 'unclear', SaveResult> = { saved: 'saved', invalid: 'invalid', failed: 'failed', gone: 'gone', unclear: 'failed' };
+
 /**
  * Sends one #64 PUT and hands its 200 body to `apply`; other answers become a SaveResult. `apply` returns a result of
- * its own when the 200 cannot count as saved (it names another account or household, or somebody else takes over).
- * Only a 200 is the contract's success. When the outcome is unknown (another 2xx, a body that cannot be read, no answer
- * in time) the write may have landed, so before the family may send it again `verify` reads the latest value: one
- * that matches what was sent is applied as saved, anything else is a failure to retry. A read refused with 403 goes to
- * `forbidden` as the PUT's own 403 would, and a read answered 401 or never reaching the server is `gone` as theirs is.
+ * its own when the 200 cannot count as saved (somebody else takes over), or `unclear` when the body does not say what
+ * was saved (it names another account or household, or lacks a field the contract requires).
+ * Only a 200 is the contract's success. When the outcome is unknown (another 2xx, a body that cannot be read or does
+ * not say, no answer in time) the write may have landed, so before the family may send it again `verify` reads the
+ * latest value: one that matches what was sent is applied as saved, anything else is a failure to retry. A read refused
+ * with 403, or one showing that this account's permissions changed, goes to `forbidden` as the PUT's own 403 would, and
+ * a read answered 401 or never reaching the server is `gone` as theirs is. Nothing is ever sent again by itself.
  * A 401 signs out and a lost connection goes offline only while `current()` holds (still the account that saved).
  */
-export async function saveJson<T>(path: string, body: unknown, apply: (saved: T) => SaveResult | void, forbidden: () => SaveResult,
+export async function saveJson<T>(path: string, body: unknown, apply: (saved: T) => SaveResult | 'unclear' | void, forbidden: () => SaveResult,
   current: () => boolean, verify: () => Promise<Verified<T>>): Promise<SaveResult> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), SAVE_TIMEOUT);
-  const applied = (saved: T): SaveResult => {
+  /** What applying a value gives; a value that does not say what was saved is read back once (`unclear`). */
+  const applied = (saved: T): SaveResult | 'unclear' => {
     try {
       return apply(saved) ?? 'saved';
     } catch {
-      return 'failed';
+      return 'unclear';
     }
   };
-  const confirm = async () => {
+  const confirm = async (): Promise<SaveResult> => {
     const read = await verify();
     if (read === 'forbidden') return forbidden();
-    return typeof read === 'object' ? applied(read.latest) : read;
+    // The value read back confirms the write or nothing: it is never read back again.
+    return typeof read === 'object' ? READ_BACK[applied(read.latest)] : read;
   };
   try {
     let response: Response;
@@ -57,7 +64,8 @@ export async function saveJson<T>(path: string, body: unknown, apply: (saved: T)
       } catch {
         return confirm();
       }
-      return applied(saved);
+      const result = applied(saved);
+      return result === 'unclear' ? confirm() : result;
     }
     if (response.ok) return confirm();
     if (response.status === 400) return 'invalid';
@@ -75,11 +83,13 @@ export async function saveJson<T>(path: string, body: unknown, apply: (saved: T)
 export type Verified<T> = { latest: T } | 'failed' | 'forbidden' | 'gone';
 
 /**
- * Reads the latest value after a PUT whose outcome is unknown; `pick` returns what the write would have saved, or
- * undefined when the server does not show it. Nothing is read once `current()` no longer holds (`gone`). A read that fails or takes too long confirms nothing; a 403, a 401 or a
- * lost connection is told apart, so the save hands it to the handler its PUT would have used.
+ * Reads the latest value after a PUT whose outcome is unknown; `pick` returns what the write would have saved,
+ * undefined when the server does not show it, or `forbidden` when what it shows contradicts the permissions the write
+ * was sent with (the household gone, another role, this account listed twice), checked before the value itself.
+ * Nothing is read once `current()` no longer holds (`gone`). A read that fails or takes too long confirms nothing; a
+ * 403, a 401 or a lost connection is told apart, so the save hands it to the handler its PUT would have used.
  */
-export async function readBack<T>(path: string, current: () => boolean, pick: (data: unknown) => T | undefined): Promise<Verified<T>> {
+export async function readBack<T>(path: string, current: () => boolean, pick: (data: unknown) => T | 'forbidden' | undefined): Promise<Verified<T>> {
   // Signed out, another account or the page gone since the write was sent: nothing is read with whoever is signed in
   // now, and somebody else has taken over.
   if (!current()) return 'gone';
@@ -97,6 +107,7 @@ export async function readBack<T>(path: string, current: () => boolean, pick: (d
     if (response.status === 401) return 'gone';
     if (response.status !== 200) return 'failed';
     const latest = pick(await response.json());
+    if (latest === 'forbidden') return 'forbidden';
     return latest === undefined ? 'failed' : { latest };
   } catch {
     return 'failed';
@@ -263,8 +274,10 @@ const tick = <svg className="tick" viewBox="0 0 24 24" fill="none" stroke="curre
 export type ProfileBase = { displayName?: string; avatarId?: AvatarId };
 
 /** The global display name and portrait, sent together in one PUT so a profile is never half updated. */
-export function ProfileEditor({ base, shownName, checking, onSave, onDirty, ...shared }: Shared & {
+export function ProfileEditor({ base, shownName, checking, paused = false, onSave, onDirty, ...shared }: Shared & {
   base: ProfileBase;
+  /** The household list is being checked again (§強制失效): the draft stays editable, but it cannot be sent meanwhile. */
+  paused?: boolean;
   /** What the account shows while the name is unconfirmed (the e-mail's local part). */
   shownName: string;
   /** The household roster that may still confirm a missing field is loading. */
@@ -318,7 +331,7 @@ export function ProfileEditor({ base, shownName, checking, onSave, onDirty, ...s
   }
 
   return <TextEditor label="顯示名稱" rule={DISPLAY_NAME} subject="個人資料" hint="名稱和大頭貼會套用到所有家庭。請輸入 1–40 字。" value={name}
-    onChange={(value) => { setName(value); setTyped(true); }} blocked={needName || needAvatar}
+    onChange={(value) => { setName(value); setTyped(true); }} blocked={needName || needAvatar || paused}
     onSave={(displayName) => onSave({ displayName, avatarId: avatar })} {...shared}>
     <strong id={pickId}>選擇大頭貼</strong>
     <div ref={group} className="choices" role="radiogroup" aria-labelledby={pickId} onKeyDown={arrows}>

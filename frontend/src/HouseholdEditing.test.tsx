@@ -1709,9 +1709,8 @@ test('a late rename reads the household list behind the check, so no editor of t
   expect(screen.queryByRole('heading', { name: '成員' })).toBeNull();
   expect(screen.queryByRole('button', { name: '編輯角色標籤' })).toBeNull();
   expect(within(current).getByRole('button', { name: '建立新家庭' })).toBeDisabled();
-  // The profile belongs to the account, not the household: it may be edited meanwhile, and stays.
-  await user.click(screen.getByRole('button', { name: '編輯個人資料' }));
-  fireEvent.change(screen.getByLabelText('顯示名稱'), { target: { value: '葵' } });
+  // R2-01: the account card stays, but no new editor opens before the household list is verified.
+  expect(screen.getByRole('button', { name: '編輯個人資料' })).toBeDisabled();
 
   // That read no longer lists the household: the next one opens, without any editor of the one before.
   await act(async () => answer!(json([server.households[1]])));
@@ -1719,7 +1718,7 @@ test('a late rename reads the household list behind the check, so no editor of t
   await screen.findByText('kazu@example.com');
   expect(screen.queryByLabelText('家庭名稱')).toBeNull();
   expect(screen.queryByText('家庭名稱已儲存。')).toBeNull();
-  expect(screen.getByLabelText('顯示名稱')).toHaveValue('葵');
+  expect(screen.getByRole('button', { name: '編輯個人資料' })).toBeEnabled();
   expect(sent(server, 'PUT', '/api/households/cottage')).toHaveLength(0);
 });
 

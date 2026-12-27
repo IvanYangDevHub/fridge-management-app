@@ -248,7 +248,7 @@ export default function HouseholdOAuthGrants({ userId, householdId, householdNam
         </div> : list === 'error' ? <Banner className="banner" title="無法載入已授權的應用程式" text="請確認網路連線後再試一次。">
           <button className="btn danger" onClick={() => load('reload')}>重試</button>
         </Banner> : list === 'forbidden' ? <Banner className="banner" title="無法管理這個家庭的授權" text={`你可能已不是「${householdName}」的成員。請重新載入家庭清單。`}>
-          <button className="btn danger" onClick={onForbidden}>重新載入家庭清單</button>
+          <button className="btn danger" aria-disabled={scope.locked || undefined} onClick={onForbidden}>重新載入家庭清單</button>
         </Banner> : !grants.length ? <p className="muted">還沒有授權任何 AI 應用程式。在支援 MCP 授權的 App 加入上方網址，並在授權頁選擇「{householdName}」後，就會出現在這裡。</p>
           : <ul aria-labelledby={title} aria-busy={busy === 'refresh'}>{grants.map(row)}</ul>}
       </div>

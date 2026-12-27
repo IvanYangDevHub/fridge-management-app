@@ -851,7 +851,7 @@ test('MF-06: a rename answered without a role is a failure that keeps the draft'
   expect(screen.getByLabelText('家庭名稱')).toHaveValue('木村家的冰箱!');
 });
 
-test('MF-06: a label read back with two own rows confirms nothing', async () => {
+test('MF-06: a label read back with two own rows confirms nothing and takes the management controls away', async () => {
   const server = serve();
   render(<AuthApp />);
   await ready();
@@ -859,7 +859,17 @@ test('MF-06: a label read back with two own rows confirms nothing', async () => 
     server.members.home = [ownRow('owner', { roleLabel: '!' }), ownRow('owner', { roleLabel: '!' })];
     return empty(202);
   });
-  expect(await screen.findByText('無法儲存角色標籤，請再試一次。')).toBeInTheDocument();
+  // R2-06: two rows claiming this account contradict its permissions, as a 403 would: they are checked again.
+  expect(await screen.findByText('權限已變更，請重新載入家庭。')).toBeInTheDocument();
+  expect(screen.queryByText('角色標籤已儲存。')).toBeNull();
+  expect(screen.queryByText('無法儲存角色標籤，請再試一次。')).toBeNull();
+  // The roster read after the check still lists this account twice: the owner controls stay away.
+  expect(await screen.findByText('無法確認你在這個家庭的權限，管理功能已暫停。')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '編輯家庭名稱' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '移除成員' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '刪除家庭' })).toBeNull();
+  expect(screen.queryByRole('heading', { name: '邀請家人' })).toBeNull();
+  expect(server.calls.filter((call) => call.method === 'PUT')).toHaveLength(1);
 });
 
 test('MF-06: a label read back as something that is not a roster confirms nothing', async () => {

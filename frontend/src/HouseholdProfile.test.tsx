@@ -959,8 +959,8 @@ test('while permissions are checked after a refused write, the row read before c
   await user.click(screen.getByRole('button', { name: '確認移除成員' }));
   expect(await screen.findByText('正在載入家庭…')).toBeInTheDocument();
   expect(within(account).queryByText('小葵', { selector: 'strong' })).toBeNull();
-  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
-  expect(within(account).getByText('正在確認個人資料…')).toBeInTheDocument();
+  // R2-01: nor can a profile be opened while the household list is checked.
+  expect(within(account).getByRole('button', { name: '編輯個人資料' })).toBeDisabled();
 });
 
 test.each(['delete', 'create'] as const)('a %s answered after a permission check already opened the next household keeps that roster confirming the profile', async (write) => {
@@ -1026,14 +1026,22 @@ async function sendWrite(server: ReturnType<typeof serve>, write: Write, answer:
   await waitFor(() => expect(puts(server, writes[write].path)).toHaveLength(1));
 }
 
-test.each(Object.keys(writes) as Write[])('a %s answered 200 with a body that cannot be applied shows the failure and goes nowhere offline', async (write) => {
+test.each(Object.keys(writes) as Write[])('a %s answered 200 with a body that cannot be applied, read back without it, shows the failure and goes nowhere offline', async (write) => {
   const server = serve();
   render(<AuthApp />);
   await accountCard();
   await screen.findByRole('button', { name: '編輯角色標籤' });
   const events = countEvents();
-  await sendWrite(server, write, () => json(null));
+  // R2-06: such a body says nothing about whether the write landed, so it is read back; somebody else's value is there.
+  await sendWrite(server, write, () => {
+    if (write === 'profile') server.session!.displayName = '小桃';
+    else if (write === 'rename') server.households[0].name = '別的名字';
+    else server.members.home[0].roleLabel = '別的';
+    return json(null);
+  });
   expect(await screen.findByText(writes[write].failure)).toBeInTheDocument();
+  expect(server.calls.filter((call) => call.init?.cache === 'no-store' && call.method === 'GET')).not.toHaveLength(0);
+  expect(puts(server, writes[write].path)).toHaveLength(1);
   expect(screen.getByRole('button', { name: '重試' })).toBeEnabled();
   expect(screen.queryByRole('heading', { name: '家庭設定需要網路連線' })).toBeNull();
   expect(events).toEqual({ unauthorized: 0, networkError: 0 });

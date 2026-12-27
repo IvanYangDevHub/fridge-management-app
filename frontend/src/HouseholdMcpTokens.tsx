@@ -525,7 +525,7 @@ export default function HouseholdMcpTokens({ householdId, householdName, revisio
         </div> : list === 'error' ? <Banner className="banner" title="無法載入 Token 清單" text="請確認網路連線後再試一次。">
           <button className="btn danger" onClick={() => load('retry')}>重試</button>
         </Banner> : list === 'forbidden' ? <Banner className="banner" title="無法管理這個家庭的 Token" text={`你可能已不是「${householdName}」的成員。請重新載入家庭清單。`}>
-          <button className="btn danger" onClick={onForbidden}>重新載入家庭清單</button>
+          <button className="btn danger" aria-disabled={scope.locked || undefined} onClick={onForbidden}>重新載入家庭清單</button>
         </Banner> : !tokens.length ? <p className="muted">尚未建立 API Token。產生一把後，Agent 就能連線到「{householdName}」。</p>
           : <ul aria-labelledby="mcp-list-title" aria-busy={refreshing}>{tokens.map(row)}</ul>}
       </div>

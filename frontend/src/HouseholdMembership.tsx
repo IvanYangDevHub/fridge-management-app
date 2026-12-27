@@ -24,6 +24,8 @@ export type HouseholdPage = {
   /** Closes the editor after a 200 and shows the saved message until the next edit. */
   saved: (kind: EditorKind, message: string) => void;
   success: { kind: EditorKind; message: string } | null;
+  /** Bumped when the family agreed to lose the page's drafts for a step of AuthApp's: a pending confirmation goes too. */
+  dismissed: number;
   onDirty: (dirty: boolean) => void;
   /**
    * A save starts (false when the page's operation lock is already held: nothing is sent) or ends. `household` when
@@ -247,6 +249,14 @@ export default function HouseholdMembership({ householdId, householdName, role, 
   useLayoutEffect(() => onRoster(reported, reported === 'ready' ? mine : undefined), [reported, mine]);
   useLayoutEffect(() => () => onRosterNow.current('loading', undefined), []);
 
+  // Claiming, joining, signing out or deleting the account was agreed: a pending management confirmation goes before
+  // it is drawn again (§認領舊家庭、接受家庭邀請前).
+  const [seenDismissed, setSeenDismissed] = useState(page.dismissed);
+  if (seenDismissed !== page.dismissed) {
+    setSeenDismissed(page.dismissed);
+    setConfirmation(null);
+  }
+
   // Opening an editor puts any pending management confirmation away.
   useEffect(() => {
     if (page.editing) setConfirmation(null);
@@ -297,7 +307,7 @@ export default function HouseholdMembership({ householdId, householdName, role, 
     // draft stays for another try.
     // Only a clear can be confirmed by an omitted optional label (PUT or roster read-back).
     const roleLabel = label ? saved.roleLabel : saved.roleLabel ?? null;
-    if (saved.userId !== userId || !isRole(saved.role) || !isRoleLabel(roleLabel)) return 'failed';
+    if (saved.userId !== userId || !isRole(saved.role) || !isRoleLabel(roleLabel)) return 'unclear';
     const settled = settle((current) => current.map((member) => member.userId === saved.userId
       ? { ...member, role: saved.role, roleLabel } : member));
     // Answered after this roster was gone: its role may predate the roster shown now, so it neither agrees with the
@@ -311,10 +321,13 @@ export default function HouseholdMembership({ householdId, householdName, role, 
     page.saved('role', '角色標籤已儲存。');
     focusLater(() => roleEntry.current);
   }, () => onForbidden('write'), page.current,
-  // No clear answer: the roster shows whether the label landed, as this account's one row with exactly that label in a
-  // roster that could be shown as it is.
+  // No clear answer: only a roster that could be shown as it is vouches for anything. In it, this account listed more
+  // than once, or with another role than the household list's, contradicts the permissions the label was sent with
+  // (§成員讀取): they are checked again as for a 403. Only this account's one row agreeing shows whether the label landed.
   () => readBack(path, page.current, (data) => {
-    const own = isRoster(data, userId) ? ownRows(data, userId) : [];
+    if (!isRoster(data, userId)) return undefined;
+    const own = ownRows(data, userId);
+    if (own.length > 1 || own.length === 1 && own[0].role !== roleNow.current) return 'forbidden';
     return own.length === 1 && (own[0].roleLabel ?? null) === (label || null) ? own[0] : undefined;
   }));
 

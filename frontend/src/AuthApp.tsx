@@ -49,6 +49,9 @@ type JoinedHousehold = { id: string; name: string };
 const isJoinedHousehold = (value: unknown): value is JoinedHousehold => typeof value === 'object' && value !== null
   && typeof (value as JoinedHousehold).id === 'string' && (value as JoinedHousehold).id !== '' && isHouseholdName((value as JoinedHousehold).name);
 
+/** A join or claim as it began: the sign-in, the account and its own number, checked by its answer, failure and end. */
+type Step = { started: number; userId: string; id: number };
+
 /** "已加入{家庭名稱}。" with what it is bound to: shown only for that sign-in, account and household (§Shell 家庭邀請). */
 type Joined = { generation: number; userId: string; householdId: string; name: string };
 
@@ -65,18 +68,22 @@ export default function AuthApp() {
 
 /**
  * The product mode and the session. Phase one never touches the offline hint; in phase two a 401 or another account
- * clears it, together with every cached list.
+ * clears it, together with every cached list, but only while `latest()` holds: a read that a newer start-up read, a
+ * retry, a reconnect's check or a sign-in replaced rejects as aborted and clears nothing (§其他掛載邊界).
  */
-async function readStartup(signal?: AbortSignal): Promise<Signed> {
+async function readStartup(latest: () => boolean, signal?: AbortSignal): Promise<Signed> {
   const options: RequestInit = { signal, cache: 'no-store' };
+  const replaced = () => new DOMException('A newer session read replaced this one.', 'AbortError');
   const product: Product = await checked(await fetch('/api/auth/config', options)).json();
   if (product.mode === 'phase-one') return product;
   const current = await fetch('/api/auth/session', options);
   if (current.status === 401) {
+    if (!latest()) throw replaced();
     clearOfflineData();
     return { ...product, session: null };
   }
   const session = await checked(current).json() as Session;
+  if (!latest()) throw replaced();
   clearOtherAccountData(session.userId);
   return { ...product, session };
 }
@@ -86,15 +93,26 @@ const offlineStartup = (hint: OfflineHint): Startup => ({ mode: 'offline', hint,
 function Startup() {
   const [startup, setStartup] = useState<Startup>({ mode: 'loading' });
   const [attempt, setAttempt] = useState(0);
+  /**
+   * Numbers every session read (start-up, its retry, a reconnect's check) and every sign-in: only the latest read may
+   * clear data or replace the session, so a slow start-up answer never undoes a check or sign-in that came after it.
+   */
+  const sessionRead = useRef(0);
+  const nextRead = () => {
+    const id = ++sessionRead.current;
+    return () => id === sessionRead.current;
+  };
 
   useEffect(() => {
     const controller = new AbortController();
+    const latest = nextRead();
     const hint = readOfflineHint();
     const openOffline = () => setStartup((current) => current.mode === 'loading' ? offlineStartup(hint!) : current);
-    // A known account is not kept on "正在連線…" by a very poor signal; a late answer still takes over.
+    // A known account is not kept on "正在連線…" by a very poor signal; a late answer still takes over, unless a
+    // reconnect's check or a sign-in has replaced it.
     const timer = hint ? setTimeout(openOffline, startupTimeout) : undefined;
-    void readStartup(controller.signal).then(setStartup, (error: unknown) => {
-      if (controller.signal.aborted) return;
+    void readStartup(latest, controller.signal).then(setStartup, (error: unknown) => {
+      if (controller.signal.aborted || !latest()) return;
       if (hint && isNetworkError(error)) openOffline();
       else if (location.pathname === OAUTH_AUTHORIZE_PATH && isNetworkError(error)) setStartup({ mode: 'disconnected' });
       else setStartup((current) => current.mode === 'offline' ? current : { mode: 'error' });
@@ -108,7 +126,7 @@ function Startup() {
   /** The connection returned to an app opened offline: true when the same account is still signed in. */
   const recheck = useCallback(async (userId: string) => {
     try {
-      const signed = await readStartup();
+      const signed = await readStartup(nextRead());
       setStartup(signed);
       return signed.mode === 'phase-two' && signed.session?.userId === userId;
     } catch {
@@ -123,8 +141,10 @@ function Startup() {
     if (startup.mode === 'offline') return <OAuthNotice kind="offline" retry={() => recheck(startup.session.userId)} />;
   }
   if (startup.mode === 'phase-one') return <LegacyApp />;
-  if (startup.mode === 'phase-two') return <GoogleSignIn clientId={startup.googleClientId} initialSession={startup.session} />;
-  if (startup.mode === 'offline') return <GoogleSignIn clientId="" initialSession={startup.session} offline recheck={recheck} />;
+  // Signing in replaces every session read still in flight.
+  const signedIn = () => { sessionRead.current++; };
+  if (startup.mode === 'phase-two') return <GoogleSignIn clientId={startup.googleClientId} initialSession={startup.session} onSignedIn={signedIn} />;
+  if (startup.mode === 'offline') return <GoogleSignIn clientId="" initialSession={startup.session} offline recheck={recheck} onSignedIn={signedIn} />;
 
   return <main className="app-shell startup"><section className="card">
     <h1 className="brand">鮮日子</h1>
@@ -136,8 +156,10 @@ function Startup() {
   </section></main>;
 }
 
-function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
+function GoogleSignIn({ clientId, initialSession, offline = false, recheck, onSignedIn }: {
   clientId: string; initialSession: Session | null; offline?: boolean; recheck?: (userId: string) => Promise<boolean>;
+  /** A sign-in succeeded: a start-up session read still in flight may no longer replace it. */
+  onSignedIn: () => void;
 }) {
   const [session, setSession] = useState(initialSession);
   /** A session read at start-up is the profile's first reading already; only a Google answer may need another (§64). */
@@ -146,6 +168,8 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
   const generation = useRef(0);
   /** Bumped by every profile read and save, so only the latest one is applied. */
   const profileRequest = useRef(0);
+  /** Numbers every profile PUT: only the latest one's answer is merged. */
+  const profileWrite = useRef(0);
   const [householdWriting, setHouseholdWriting] = useState(false);
   const householdGuard = useRef<HouseholdGuard>(null);
   const noticeRef = useRef<HTMLParagraphElement>(null);
@@ -165,8 +189,11 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
   }
   const [hint] = useState(readOfflineHint);
   const [invitationToken, setInvitationToken] = useState(() => new URLSearchParams(location.hash.slice(1)).get('invite'));
+  /** The household just joined, for the household page a join mounts; used up by its first household list read. */
   const [preferredHouseholdId, setPreferredHouseholdId] = useState('');
   const [householdVersion, setHouseholdVersion] = useState(0);
+  /** A claim or join mounted the household page: its first household list read moves focus (§版本變更後). */
+  const [focusMount, setFocusMount] = useState(false);
   /**
    * The households whose permissions stayed unresolved for this account (§403). Kept here, outside the household page
    * that claiming and joining remount, and only for the account that found them: signing out, or another account
@@ -195,6 +222,14 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
   const invitationNow = useRef(invitationToken);
   invitationNow.current = invitationToken;
   const navigate = useNavigate();
+
+  /**
+   * Changes the session only while `owns()` still holds for it when React applies the change: a session signed out,
+   * signed in again or replaced by another account meanwhile is left as it is.
+   */
+  function updateSession(owns: (current: Session) => boolean, change: (current: Session) => Session) {
+    setSession((current) => current && owns(current) ? change(current) : current);
+  }
 
   /** Reads the session again for a profile the Google answer left incomplete (once, or when the family retries). */
   const readProfile = useCallback(async (userId: string) => {
@@ -226,8 +261,11 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
         body: JSON.stringify({ credential }),
       });
       const signedIn = await checked(response).json() as Session;
+      // A new sign-in, the same account's too: everything begun before belongs to the sign-in it replaced.
+      onSignedIn();
       clearOtherAccountData(signedIn.userId);
       generation.current++;
+      dropStep();
       profileRequest.current++;
       setSession(signedIn);
       if (completeProfile(signedIn)) setProfileStatus('ready');
@@ -245,14 +283,20 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
     clearOfflineData();
     setSession(null);
     setPreferredHouseholdId('');
+    setFocusMount(false);
     setJoined(null);
     setConfirmAccountDeletion(false);
+    dropStep();
   }
 
-  /** The household open before is gone, another one or another role: what was bound to it goes too. */
+  /**
+   * The household open before is gone, another one or another role: what was bound to it goes too, the household just
+   * joined included, so a later remount (claiming) never opens it again.
+   */
   function leftHousehold() {
     setJoined(null);
     setConfirmAccountDeletion(false);
+    setPreferredHouseholdId('');
   }
 
   // Any app request answered 401 means the session is over (§3.3).
@@ -274,7 +318,8 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
   function takeStep(household: boolean, still: () => boolean = () => true) {
     const guard = householdGuard.current;
     if (!guard) return !household && !busyNow.current;
-    const allowed = () => !busyNow.current && still() && (!household || guard.ready());
+    // Every step waits for the household list to be verified and current, a permission check included (§互斥).
+    const allowed = () => !busyNow.current && still() && guard.ready();
     if (!allowed() || !guard.leave() || !allowed()) return false;
     // leave() found the lock free, and nothing ran since.
     stepRelease.current = guard.take();
@@ -340,20 +385,36 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
   /** A join or claim is waiting for its answer. */
   const waiting = useRef(false);
 
-  function begin(text: string) {
+  /**
+   * A join or claim begins: it is bound to this sign-in, this account and its own number. It mounts the household page
+   * again, so the account deletion confirmation, which belongs to the household page as it is now, goes first.
+   */
+  function begin(text: string): Step {
     progress(text);
+    setConfirmAccountDeletion(false);
     waiting.current = true;
-    return { started: generation.current, id: ++operation.current };
+    return { started: generation.current, userId: sessionNow.current!.userId, id: ++operation.current };
   }
-  /** Still the same account and the latest join or claim, not dropped by going offline. */
-  const current = (step: { started: number; id: number }) => step.started === generation.current && step.id === operation.current;
-  /** Unlocks unless going offline already did, possibly before a newer join or claim began. */
-  function finish(step: { id: number }) {
-    if (step.id !== operation.current) return;
+  /** Still the same sign-in, the same account and the latest join or claim, not dropped by going offline. */
+  const current = (step: Step) => step.started === generation.current && step.userId === sessionNow.current?.userId
+    && step.id === operation.current;
+  /** Unlocks unless something already did (going offline, a sign-out, another sign-in), possibly before a newer step began. */
+  function finish(step: Step) {
+    if (!current(step)) return;
     waiting.current = false;
     releaseStep();
     setBusy(false);
   }
+  /** The join or claim in flight is dropped: its answer, failure and end change nothing, and the page is unlocked now. */
+  function dropStep() {
+    if (!waiting.current) return;
+    waiting.current = false;
+    operation.current++;
+    releaseStep();
+    setBusy(false);
+  }
+  // The session was replaced in place (an app opened offline is signed in again): a step begun before is dropped.
+  useLayoutEffect(() => dropStep(), [givenSession]);
   /** Bumped by going offline (or stale): a profile refusal answered after that checks nothing again. */
   const away = useRef(0);
   /** Offline or stale: notices that may name a household go, and a join or claim in flight is dropped (§提示). */
@@ -362,16 +423,11 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
     setMessage('');
     setJoined(null);
     setConfirmAccountDeletion(false);
-    if (!waiting.current) return;
-    waiting.current = false;
-    operation.current++;
-    releaseStep();
-    setBusy(false);
+    dropStep();
   }
 
   async function acceptInvitation(token: string) {
     if (!takeStep(true, () => invitationNow.current === token)) return;
-    const userId = sessionNow.current!.userId;
     const step = begin('加入家庭中…');
     try {
       // Signed out, another account or offline meanwhile: its 401 or lost connection says nothing about the app now.
@@ -390,8 +446,9 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
       setInvitationToken(null);
       setPreferredHouseholdId(household.id);
       setHouseholdVersion((version) => version + 1);
+      setFocusMount(true);
       setMessage('');
-      setJoined({ generation: step.started, userId, householdId: household.id, name: household.name });
+      setJoined({ generation: step.started, userId: step.userId, householdId: household.id, name: household.name });
     } catch {
       if (current(step)) setMessage('無法接受家庭邀請，請確認連結與登入的 Google 帳號。');
     } finally {
@@ -399,8 +456,12 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
     }
   }
 
-  /** Claiming answered (201, 403 or 409): the entry goes for good, keeping every newer field of the session. */
-  const closeClaim = () => setSession((current) => ({ ...current!, canClaimLegacy: false }));
+  /**
+   * Claiming answered (201, 403 or 409): the entry goes for good, keeping every newer field of the session; checked again
+   * when React applies it, so a session signed out or replaced meanwhile is left as it is.
+   */
+  const closeClaim = (step: Step) => updateSession((current) => step.started === generation.current && current.userId === step.userId
+    && step.id === operation.current, (current) => ({ ...current, canClaimLegacy: false }));
 
   async function claim() {
     // The entry may already be gone (another claim answered): nothing is sent, before or after the discard.
@@ -409,17 +470,18 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
     try {
       // A 401 signs out through the app's event, and only while this claim is still current.
       const response = await currentFetch(() => current(step), '/api/households/legacy/claim', { method: 'POST' });
+      // 201 Created (the only success), 403 or 409: the entry goes, checked when React applies it, so a claim dropped,
+      // signed out or replaced by another account meanwhile leaves the session as it is.
+      if (response.status === 201 || response.status === 403 || response.status === 409) closeClaim(step);
       if (!current(step)) return;
       if (response.status === 403 || response.status === 409) {
-        closeClaim();
         setMessage(response.status === 403 ? '這個 Google 帳號無法認領舊家庭。' : '舊家庭已被認領。');
         return;
       }
-      // 201 Created is the only success.
       if (response.status !== 201) throw new Error(`HTTP ${response.status}`);
-      closeClaim();
       setMessage('已認領舊家庭。');
       setHouseholdVersion((version) => version + 1);
+      setFocusMount(true);
     } catch {
       if (current(step)) setMessage('無法認領舊家庭，請再試一次。');
     } finally {
@@ -431,28 +493,33 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
   function saveProfile(profile: { displayName: string; avatarId: string }) {
     const started = generation.current;
     const startedAway = away.current;
-    /** Still the account that saved, and not offline since: only then may its refusal check the sign-in again. */
-    const stillCurrent = () => started === generation.current && startedAway === away.current;
-    const userId = session!.userId;
-    const sameAccount = () => started === generation.current;
+    const userId = sessionNow.current!.userId;
+    const write = ++profileWrite.current;
+    /** Still the sign-in and account that saved: only then may its answer be merged. */
+    const sameAccount = () => started === generation.current && sessionNow.current?.userId === userId;
+    /**
+     * ...and not offline since: only then may its 401 or lost connection speak for the app, or its refusal check the
+     * sign-in again.
+     */
+    const stillCurrent = () => sameAccount() && startedAway === away.current;
     return saveJson<{ id: string; displayName: string; avatarId: string }>('/api/auth/profile', profile, (saved) => {
-      // Signed out or another account meanwhile: this editor is gone with the account it belonged to.
+      // Signed out or another account meanwhile: this answer belongs to an editor that is gone.
       if (!sameAccount()) return 'gone';
-      // Another account's profile is not this one saved: the draft stays for another try.
-      if (saved.id !== userId) return 'failed';
-      // A name or portrait the backend would not keep cannot replace the known profile: the draft stays for another try.
-      if (!isDisplayName(saved.displayName) || !isAvatarId(saved.avatarId)) return 'failed';
+      // Another account's profile, or a name or portrait the backend would not keep, does not say whether this one landed:
+      // the session is read back first.
+      if (saved.id !== userId || !isDisplayName(saved.displayName) || !isAvatarId(saved.avatarId)) return 'unclear';
       // Newer than any session read still in flight.
       profileRequest.current++;
       setProfileStatus('ready');
-      setSession((current) => ({ ...current!, displayName: saved.displayName, avatarId: saved.avatarId }));
+      updateSession((current) => started === generation.current && current.userId === userId && write === profileWrite.current,
+        (current) => ({ ...current, displayName: saved.displayName, avatarId: saved.avatarId }));
     }, () => {
       // Signed out, another account or offline meanwhile: the editor is gone, and nothing is asked again.
       if (!stillCurrent()) return 'gone';
       // §403: the profile belongs to the signed-in account, so the sign-in is checked again; a 401 there signs out.
       void recheckSignIn(stillCurrent);
       return 'failed';
-    }, sameAccount,
+    }, stillCurrent,
     // No clear answer: the session shows whether this profile landed, for this account with exactly these values.
     () => readBack('/api/auth/session', stillCurrent, (data) => {
       const read = data as Partial<Session> | null;
@@ -489,6 +556,7 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
   };
   const offlineHousehold = hint?.userId === session.userId ? { id: hint.householdId, name: hint.householdName } : undefined;
   return <HouseholdApp key={`${session.userId}:${householdVersion}`} preferredHouseholdId={preferredHouseholdId} email={session.email}
+    onPreferredUsed={() => setPreferredHouseholdId('')} focusOnMount={focusMount}
     userId={session.userId} offlineHousehold={offlineHousehold} startOffline={offline}
     revalidate={offline ? () => recheck!(session.userId) : undefined}
     guard={householdGuard} authBusy={busy} unresolved={accountUnresolved} onWriting={setHouseholdWriting} onOffline={dropPrivate} onLeftHousehold={leftHousehold}
@@ -506,10 +574,11 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
         displayName: session.displayName, avatarId: session.avatarId, status: profileStatus,
         retry: () => void readProfile(session.userId), save: saveProfile,
       },
-      actions: <>
+      // While the household list is checked again, nothing here starts (§互斥).
+      actions: (ready) => <>
         <div className="actions">
-          <button className="btn secondary" disabled={locked} onClick={() => void signOut()}>登出</button>
-          <button className="btn ghost" disabled={locked} onClick={() => {
+          <button className="btn secondary" disabled={locked || !ready} onClick={() => void signOut()}>登出</button>
+          <button className="btn ghost" disabled={locked || !ready} onClick={() => {
             setMessage('');
             setConfirmAccountDeletion(true);
           }}>刪除個人帳號</button>
@@ -517,7 +586,7 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
         {confirmAccountDeletion && <div>
           <p>刪除後會登出所有裝置、退出家庭並解除 LINE 綁定。家庭的共用清單會保留，你的署名將移除。</p>
           <div className="actions">
-            <button className="btn danger" disabled={locked} onClick={() => void deleteAccount()}>確認刪除個人帳號</button>
+            <button className="btn danger" disabled={locked || !ready} onClick={() => void deleteAccount()}>確認刪除個人帳號</button>
             <button className="btn secondary" disabled={locked} onClick={() => {
               setMessage('');
               setConfirmAccountDeletion(false);
@@ -526,10 +595,10 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
         </div>}
       </>,
     }}
-    legacy={session.canClaimLegacy && <>
+    legacy={session.canClaimLegacy && ((ready) => <>
       <p className="muted">以前用配對碼建立的家庭，可以認領到這個 Google 帳號。</p>
-      <button className="btn secondary" disabled={locked} onClick={() => void claim()}>認領舊家庭</button>
-    </>} />;
+      <button className="btn secondary" disabled={locked || !ready} onClick={() => void claim()}>認領舊家庭</button>
+    </>)} />;
 }
 
 /** 未登入頁自己的連線提示：只顯示，不觸發任何請求（§6）。 */

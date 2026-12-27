@@ -59,6 +59,9 @@ export type NoticeState = {
 
 const PERMISSION_CHANGED = '權限已變更，請重新載入家庭。';
 
+/** A household list read never hangs on "正在載入家庭…": after this long it fails, shows the banner and can be retried. */
+export const SUMMARY_TIMEOUT = 15_000;
+
 /** Households whose permissions are unresolved, and how to change them (one account's, kept across remounts). */
 export type Unresolved = {
   ids: ReadonlySet<string>;
@@ -67,12 +70,25 @@ export type Unresolved = {
 
 /** Phase-two app shell for a signed-in account and its households. */
 export default function HouseholdApp({ preferredHouseholdId, email, notice, account, legacy, userId, offlineHousehold, startOffline = false, revalidate,
-  guard, authBusy = false, onOffline, onWriting, onLeftHousehold, unresolved }: {
-  preferredHouseholdId: string; email?: string; legacy?: ReactNode;
+  guard, authBusy = false, onOffline, onWriting, onLeftHousehold, unresolved, onPreferredUsed, focusOnMount = false }: {
+  /** A household just joined: the first household list read opens it once (§家庭摘要 4). */
+  preferredHouseholdId: string; email?: string;
+  /** Claiming an old household; `ready` while the household list is verified and current, as claiming needs. */
+  legacy?: false | ((ready: boolean) => ReactNode);
+  /** The first household list read has used `preferredHouseholdId`: a later mount (claiming, joining again) must not. */
+  onPreferredUsed?: () => void;
+  /**
+   * A claim or join mounted this instance (§版本變更後): its first household list read moves focus to the switcher, the
+   * household name to create or the retry, or on another page to its heading. Read once, when the page mounts.
+   */
+  focusOnMount?: boolean;
   /** Shell notices; not `ready` while the household list is not current (offline, loading or failed). */
   notice?: (state: NoticeState) => ReactNode;
-  /** The account card: the global profile and AuthApp's sign-out and deletion controls. */
-  account?: { profile: AccountProfile; actions: ReactNode };
+  /**
+   * The account card: the global profile and AuthApp's sign-out and deletion controls, drawn usable only while the
+   * household list is verified and current (`ready`).
+   */
+  account?: { profile: AccountProfile; actions: (ready: boolean) => ReactNode };
   /** The signed-in account: its lists are cached for opening offline, and the offline hint follows the open household. */
   userId?: string;
   /** The household in the offline hint: the lists use it while the household list cannot be read (§3.2, §3.3). */
@@ -136,6 +152,8 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
   const editingNow = useRef(editing);
   editingNow.current = editing;
   const [success, setSuccess] = useState<HouseholdPage['success']>(null);
+  /** Bumped once AuthApp's own step (or an update) is agreed to lose the page's drafts: open confirmations go too. */
+  const [dismissed, setDismissed] = useState(0);
   const [permission, setPermission] = useState('');
   /**
    * Every household whose permissions are still unresolved after its roster kept contradicting them (§403): its owner
@@ -194,6 +212,16 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
 
   /** Numbers every household list read: only the latest one may apply, fail, unlock or tell the app anything. */
   const summaryRequest = useRef(0);
+  /**
+   * Bumped by every lost connection (an offline event, a request that never reached the server) before the read in
+   * flight is aborted: a read begun on the connection that dropped may then neither apply, fail nor unlock anything.
+   */
+  const disconnects = useRef(0);
+  /**
+   * The family asked for the household list (a reload, a retry, a permission check), or a claim or join mounted this
+   * page: the read that settles next moves focus to what replaced the progress (§家庭摘要 4, §版本變更後).
+   */
+  const focusRead = useRef(focusOnMount);
   const summaryLatest = useRef<Promise<boolean> | null>(null);
   const summaryAbort = useRef<AbortController | null>(null);
 
@@ -201,23 +229,35 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
    * Reads the household list, replacing (and aborting) any read still in flight. Resolves to true only once the list is
    * read and verified; a read replaced meanwhile resolves as the newer one does, so a reconnect waiting on an older
    * read never counts as done before the list is. A server error, or a list that is not valid, shows the "無法載入家庭"
-   * banner and leaves the page unverified.
+   * banner and leaves the page unverified, as does no answer within SUMMARY_TIMEOUT while still online. `valid()` is
+   * the reconnect's own lifetime: once the network drops again during it, the read says nothing.
    */
-  function loadHouseholds(signal?: AbortSignal): Promise<boolean> {
+  function loadHouseholds(signal?: AbortSignal, valid: () => boolean = () => true): Promise<boolean> {
     const id = ++summaryRequest.current;
     summaryAbort.current?.abort();
     const controller = new AbortController();
     summaryAbort.current = controller;
     signal?.addEventListener('abort', () => controller.abort());
-    const promise = readHouseholds(id, controller.signal);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, SUMMARY_TIMEOUT);
+    const promise = readHouseholds(id, controller.signal, () => timedOut, valid);
+    void promise.then(() => clearTimeout(timer));
     summaryLatest.current = promise;
     return promise;
   }
 
-  async function readHouseholds(id: number, signal: AbortSignal): Promise<boolean> {
+  async function readHouseholds(id: number, signal: AbortSignal, timedOut: () => boolean, valid: () => boolean): Promise<boolean> {
     const revision = summaryRevision.current;
-    /** Still the latest read of a page still mounted, and not aborted. */
-    const latest = () => id === summaryRequest.current && mounted.current && !signal.aborted;
+    const connection = disconnects.current;
+    /**
+     * Still the latest read of a page still mounted, on the connection it began on, and neither cancelled nor gone with
+     * its reconnect; one that timed out is still the latest, to fail.
+     */
+    const latest = () => id === summaryRequest.current && mounted.current && connection === disconnects.current && valid()
+      && (!signal.aborted || timedOut());
     const replaced = async () => mounted.current && id !== summaryRequest.current ? summaryLatest.current! : false;
     try {
       const response = await currentFetch(latest, '/api/households', { signal });
@@ -226,7 +266,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
       if (!latest()) return await replaced();
       if (!isSummary(result)) throw new Error('invalid household list');
       // A household was created, renamed, transferred or left meanwhile: this answer may predate it, so read again.
-      if (revision !== summaryRevision.current) return await loadHouseholds();
+      if (revision !== summaryRevision.current) return await loadHouseholds(undefined, valid);
       const hint = userId ? readOfflineHint() : null;
       // No longer in the hinted household: nothing of it stays on this device (§3.3).
       if (hint && !result.some((household) => household.id === hint.householdId)) clearOfflineData();
@@ -236,20 +276,24 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
       // stays open while it is still there.
       const preferred = consumedPreferred.current ? undefined : result.find((household) => household.id === preferredHouseholdId);
       consumedPreferred.current = true;
+      onPreferredUsed?.();
       const initial = preferred ?? result.find((household) => household.id === listHouseholdNow.current) ?? result[0];
       setSelectedId(initial?.id ?? '');
       setLoaded(true);
       setStale(false);
       setLoadFailed(false);
+      settleFocus('household-switcher');
       return true;
     } catch (error) {
       if (!latest()) return await replaced();
       if (!isNetworkError(error)) {
-        // The server answered, so the failure banner replaces the offline guide; but the list is not verified: the page
-        // stays unverified (the next reconnect reads it first) and a reconnect waiting here has failed.
+        // The server answered (or, still online, did not in time), so the failure banner replaces the offline guide; but
+        // the list is not verified: the page stays unverified (the next reconnect reads it first) and a reconnect waiting
+        // here has failed.
         setLoadFailed(true);
         staleNow.current = true;
         setStaleState(false);
+        settleFocus('household-retry');
         return false;
       }
       setStale(true);
@@ -263,13 +307,31 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
     }
   }
 
+  /**
+   * The read the family asked for (or the one a claim or join remounted for) settled: focus goes where it landed, once
+   * React has drawn it. On another page that is the page's heading.
+   */
+  function settleFocus(id: 'household-switcher' | 'household-retry') {
+    if (!focusRead.current) return;
+    focusRead.current = false;
+    focusLater(() => !onPage(location.pathname, '/household') ? document.querySelector<HTMLElement>('main h1')
+      : document.getElementById(id) ?? document.getElementById('household-create-name'));
+  }
+  /** The family asked for the household list: its progress takes focus from the control that goes with the page. */
+  function focusProgress() {
+    focusRead.current = true;
+    focusLater(byId('household-loading'));
+  }
+
+  // The household just joined changes only with a remount (joining bumps AuthApp's version), so it is not a dependency:
+  // using it up (onPreferredUsed) reads nothing again.
   useEffect(() => {
     // Opened offline: the household list waits for the connection to return.
     if (startOffline && attempt === 0) return;
     const controller = new AbortController();
     void loadHouseholds(controller.signal);
     return () => controller.abort();
-  }, [attempt, preferredHouseholdId]);
+  }, [attempt]);
 
   /** Every section's unsaved input (an invitation e-mail, a token name), registered by each section instance. */
   const drafts = useRef(new Set<Draft>());
@@ -423,6 +485,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
     clearSections();
     recheckedPermission.current = true;
     checkHouseholds();
+    focusProgress();
   }
 
   /** The OAuth or MCP card asked for the household list again: unsaved edits are only dropped once confirmed. */
@@ -435,6 +498,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
     setLoading(true);
     setAttempt((value) => value + 1);
     setMcpReload((value) => value + 1);
+    focusProgress();
   }
 
   async function create(event: FormEvent<HTMLFormElement>) {
@@ -499,9 +563,9 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
   listHouseholdNow.current = listHousehold?.id;
   const lists = useLists({ householdId: listHousehold?.id, code: '' }, {
     userId, startOffline,
-    async beforeSync() {
+    async beforeSync(live) {
       if (revalidate && !await revalidate()) return false;
-      return !staleNow.current || loadHouseholds();
+      return !staleNow.current || loadHouseholds(undefined, live);
     },
   });
   const { connection } = lists;
@@ -512,7 +576,18 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
     // A request that cannot reach the server closes the page for good, also during a reconnect, which turns that
     // failure into "failed" rather than "offline": the page shows the guide and its retry instead of controls whose
     // writes would be refused (§3.2).
-    const lost = () => setStale(true);
+    const lost = () => {
+      // The household list read on the connection that dropped says nothing any more: it is dropped first, then aborted,
+      // so neither its answer nor its failure reopens the page or moves focus (§其他掛載邊界).
+      disconnects.current++;
+      summaryAbort.current?.abort();
+      focusRead.current = false;
+      setStale(true);
+      setUseHint(true);
+      // Nothing is being read any more: the guide (or, without a hint, "目前沒有網路") replaces the progress.
+      setLoading(false);
+      setChecking(false);
+    };
     window.addEventListener(NETWORK_ERROR_EVENT, lost);
     window.addEventListener('offline', lost);
     return () => {
@@ -550,10 +625,12 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
   }, [loadFailed]);
 
   const locked = writing || authBusy;
+  /** The household list is verified and current, known before React renders again (§互斥): editors open and saves go only then. */
+  const summaryNow = () => readyNow.current && !staleNow.current;
   const page: HouseholdPage = {
-    editing, locked, success, onEdit,
+    editing, locked, success, onEdit, dismissed,
     open(kind) {
-      if (!discardWhile(unlocked, !selected)) return false;
+      if (!discardWhile(() => unlocked() && summaryNow(), !selected)) return false;
       closeEditors(Boolean(selected));
       setEditing(kind);
       setSuccess(null);
@@ -568,7 +645,8 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
     },
     onDirty: (value) => { dirty.current = value; },
     current: () => mounted.current,
-    onSaving: (saving, household) => !saving ? setWritingNow(false) : (!household || trusted()) && setWritingNow(true, true),
+    // A household's save also needs its permissions resolved; the profile needs the household list current, as every write.
+    onSaving: (saving, household) => !saving ? setWritingNow(false) : (household ? trusted() : summaryNow()) && setWritingNow(true, true),
     manage(affected) {
       const sections = [...drafts.current].filter((draft) => affected === 'all' || draft.section === affected);
       if (!discardWhile(unlocked, !selected, sections)) return false;
@@ -583,7 +661,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
   const scope: HouseholdScope = {
     locked,
     // The household list verified, and not gone offline since (known before React renders the guide).
-    ready: () => readyNow.current && !staleNow.current,
+    ready: summaryNow,
     begin: (cancellable) => scope.ready() ? lock.take(cancellable) : null,
     current: page.current,
     register(draft) {
@@ -614,6 +692,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
     if (!discardWhile(unlocked, false, [...drafts.current])) return false;
     closeEditors(true);
     clearSections();
+    setDismissed((value) => value + 1);
     return true;
   }
   /**
@@ -649,13 +728,14 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
     return () => window.removeEventListener('beforeunload', warn);
   }, []);
 
-  const status = loading ? <Skeleton rows={2} label="正在載入家庭…" />
+  const status = loading ? <Skeleton rows={2} label="正在載入家庭…" id="household-loading" />
     : loadFailed && <Banner className="banner" title="無法載入家庭" text="請確認網路連線後再試一次。">
       {/* Announced as unavailable while a write holds the page; the click itself is ignored then (§互斥). */}
-      <button type="button" className="btn danger" aria-disabled={locked} onClick={() => {
+      <button id="household-retry" type="button" className="btn danger" aria-disabled={locked} onClick={() => {
         if (lock.state() !== 'free') return;
         setLoadFailed(false);
         setLoading(true);
+        focusProgress();
         // A reconnect that failed on this list reads it again itself, and only then counts as done.
         if (connection.status === 'failed') void connection.reconnect();
         else setAttempt(attempt + 1);
@@ -671,8 +751,9 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
   const renameHousehold = (household: Household) => (newName: string) => {
     const read = listRead.current;
     return saveJson<Household>(`/api/households/${household.id}`, { name: newName }, (saved) => {
-      // Another household's row, or a name or role the backend would not answer, is not this one renamed: the draft stays.
-      if (saved.id !== household.id || !isHouseholdName(saved.name) || !isRole(saved.role)) return 'failed';
+      // Another household's row, or a name or role the backend would not answer, does not say whether this one was
+      // renamed: the household list is read back first.
+      if (saved.id !== household.id || !isHouseholdName(saved.name) || !isRole(saved.role)) return 'unclear';
       // A household list was read while it was saved (going offline and back, a permission check): its role may predate
       // that list's, so the list is read again rather than given a role, or permissions, it may no longer hold. Still
       // offline, the reconnect reads it anyway.
@@ -691,11 +772,14 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
       page.saved('rename', '家庭名稱已儲存。');
       focusLater(byId('household-rename-entry'));
     }, () => permissionChanged('write'), page.current,
-    // No clear answer: the household list shows whether the name landed, but only a list that could be applied as it is
-    // (every row valid, each household once) vouches for it.
+    // No clear answer: only a household list that could be applied as it is (every row valid, each household once)
+    // vouches for anything. One that no longer lists this household, or gives this account another role, says the
+    // permissions the name was sent with are gone (§強制失效); only then does the name itself count.
     () => readBack('/api/households', page.current, (data) => {
-      const row = isSummary(data) ? data.find((entry) => entry.id === household.id) : undefined;
-      return row?.name === newName ? row : undefined;
+      if (!isSummary(data)) return undefined;
+      const row = data.find((entry) => entry.id === household.id);
+      if (row?.role !== household.role) return 'forbidden';
+      return row.name === newName ? row : undefined;
     }));
   };
 
@@ -723,7 +807,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
       {selected
         ? <>
           {/* Checking permissions: the switcher and owner controls wait, while a household being created keeps its form. */}
-          {checking ? <Skeleton rows={2} label="正在載入家庭…" /> : <label><span className="sr-only">目前家庭</span>
+          {checking ? <Skeleton rows={2} label="正在載入家庭…" id="household-loading" /> : <label><span className="sr-only">目前家庭</span>
             <select id="household-switcher" className="field" value={selected.id} disabled={lockState === 'blocking' || authBusy} onChange={(event) => {
               // Only an MCP token being generated may be cut short by switching (it aborts and its secret goes).
               if (!discardWhile(unblocked, false, [...drafts.current])) return;
@@ -825,9 +909,10 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
       <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">{success?.message}</p>
       {content}
       {/* The account and claiming wait with the household list: hidden while it is read or after it failed (§互斥). */}
+      {/* While permissions are checked they stay, but only drawn usable once the household list is verified (§強制失效). */}
       {!status && account && <AccountCard account={account} email={email!} page={page} roster={accountRoster}
-        focusLater={focusLater} />}
-      {!status && legacy && <Section title="舊版家庭（配對碼）" className="card legacy">{legacy}</Section>}
+        focusLater={focusLater} ready={summaryReady} />}
+      {!status && legacy && <Section title="舊版家庭（配對碼）" className="card legacy">{legacy(summaryReady)}</Section>}
     </>}</div>} /></HouseholdScopeContext.Provider></LeaveContext.Provider>;
 }
 
@@ -843,9 +928,11 @@ function globalProfile(profile: AccountProfile): ProfileBase {
  * §帳號: the portrait, display name and read-only e-mail, and the profile editor. A field the session does not confirm
  * falls back to the account's own row in the open household; only when neither has it is a stand-in shown.
  */
-function AccountCard({ account, email, page, roster, focusLater }: {
-  account: { profile: AccountProfile; actions: ReactNode }; email: string; page: HouseholdPage;
+function AccountCard({ account, email, page, roster, focusLater, ready }: {
+  account: { profile: AccountProfile; actions: (ready: boolean) => ReactNode }; email: string; page: HouseholdPage;
   roster: { state: RosterState; mine?: Member }; focusLater: (find: () => HTMLElement | null) => void;
+  /** The household list is verified and current: while it is checked an open draft stays, but nothing new starts or saves. */
+  ready: boolean;
 }) {
   const { profile } = account;
   const global = globalProfile(profile);
@@ -863,7 +950,7 @@ function AccountCard({ account, email, page, roster, focusLater }: {
         <div className="bio"><strong>{shownName}</strong><p>{email}</p><p>Google 帳號</p></div>
       </div>
       {page.editing === 'profile'
-        ? <ProfileEditor base={base} shownName={shownName} checking={roster.state === 'loading'} onDirty={page.onDirty} locked={page.locked}
+        ? <ProfileEditor base={base} shownName={shownName} checking={roster.state === 'loading'} onDirty={page.onDirty} locked={page.locked} paused={!ready}
           onEdit={page.onEdit} onSaving={page.onSaving} onCancel={() => {
             page.close();
             focusLater(entry);
@@ -877,7 +964,7 @@ function AccountCard({ account, email, page, roster, focusLater }: {
           }} />
         : <>
           <p className="hint">名稱和大頭貼會套用到所有家庭。</p>
-          <div><button id="profile-entry" type="button" className="btn secondary" disabled={page.locked}
+          <div><button id="profile-entry" type="button" className="btn secondary" disabled={page.locked || !ready}
             onClick={() => page.open('profile')}>編輯個人資料</button></div>
         </>}
       {page.success?.kind === 'profile' && <p className="hint">{page.success.message}</p>}
@@ -888,6 +975,6 @@ function AccountCard({ account, email, page, roster, focusLater }: {
         <div><button type="button" className="btn secondary" onClick={profile.retry}>重試</button></div>
       </>}
     </>}
-    {account.actions}
+    {account.actions(ready)}
   </Section>;
 }

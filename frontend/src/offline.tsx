@@ -22,10 +22,15 @@ const settleDelay = 2000;
 const fadeDuration = 180;
 const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 
-export function useConnection(sync: () => Promise<boolean>, startOffline = false): Connection {
+/**
+ * `sync` reads everything again; `live()` stays true only while the network has not dropped since this run began, so a
+ * read inside it (the household list) can tell its answer belongs to a connection that is gone (§其他掛載邊界).
+ */
+export function useConnection(sync: (live: () => boolean) => Promise<boolean>, startOffline = false): Connection {
   const [status, setStatus] = useState<ConnectionStatus>(() => startOffline || !navigator.onLine ? 'offline' : 'online');
   const current = useRef(status);
-  const running = useRef<Promise<boolean> | null>(null);
+  /** The run in flight and the connection it belongs to: only a run of the connection now is shared. */
+  const running = useRef<{ run: number; promise: Promise<boolean> } | null>(null);
   // Bumped when the network drops, so a sync that started before cannot report the connection as back.
   const generation = useRef(0);
   /**
@@ -43,21 +48,23 @@ export function useConnection(sync: () => Promise<boolean>, startOffline = false
   }, []);
 
   const reconnect = useCallback(() => {
-    if (running.current) return running.current;
+    // A run begun before the network dropped again belongs to a connection that is gone: it never stands in for a new one.
+    if (running.current?.run === generation.current) return running.current.promise;
     if (current.current !== 'offline' && current.current !== 'failed') return Promise.resolve(true);
     const run = generation.current;
+    const live = () => generation.current === run;
     missed.current = false;
     change('syncing');
     // A sync that throws or rejects counts as failed, so the bar leaves "syncing" and retrying starts a new run.
-    const promise = new Promise<boolean>((resolve) => resolve(syncNow.current())).catch(() => false).then((ok) => {
-      running.current = null;
-      if (generation.current !== run) return false;
+    const promise: Promise<boolean> = new Promise<boolean>((resolve) => resolve(syncNow.current(live))).catch(() => false).then((ok) => {
+      if (running.current?.promise === promise) running.current = null;
+      if (!live()) return false;
       // Every failed request of the sync itself makes it fail; one that succeeds missed another request's failure.
       const reached = ok && !missed.current;
       change(reached ? 'done' : ok || !navigator.onLine ? 'offline' : 'failed');
       return reached;
     });
-    running.current = promise;
+    running.current = { run, promise };
     return promise;
   }, [change]);
 
