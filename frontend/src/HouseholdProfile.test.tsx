@@ -531,6 +531,60 @@ test('a household list that fails before it is ever read leaves the profile unco
   expect(puts(server)[0].body).toEqual({ displayName: 'aoi.k', avatarId: 'onigiri' });
 });
 
+test('a permission check whose household list fails leaves the profile unconfirmed instead of waiting for a roster no longer shown', async () => {
+  const server = serve();
+  server.session = { userId: 'aoi', email: 'aoi.k@example.com', canClaimLegacy: false };
+  let finishMembers!: (response: Response) => void;
+  let reads = 0;
+  server.handle = (call) => {
+    if (call.path === '/api/households/home/members' && !finishMembers)
+      return new Promise<Response>((resolve) => { finishMembers = resolve; });
+    if (call.path === '/api/households' && call.method === 'GET' && ++reads > 1) return empty(500);
+  };
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  const account = await accountCard();
+  await screen.findByLabelText('目前家庭');
+  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  expect(within(account).getByText('正在確認個人資料…')).toBeInTheDocument();
+
+  // The roster is refused, and the household list read again to check permissions fails too.
+  await act(async () => finishMembers(empty(403)));
+  expect(await screen.findByText('無法載入家庭')).toBeInTheDocument();
+  expect(reads).toBe(2);
+  expect(within(account).queryByText('正在確認個人資料…')).toBeNull();
+  expect(within(account).getAllByText('無法確認原有資料，儲存後會套用到所有家庭。')).not.toHaveLength(0);
+  await user.click(within(account).getByRole('button', { name: '使用此名稱' }));
+  await user.click(within(account).getByRole('button', { name: '使用飯糰' }));
+  await user.click(within(account).getByRole('button', { name: '儲存' }));
+  expect(await within(account).findByText('個人資料已儲存，已套用到所有家庭。')).toBeInTheDocument();
+  expect(puts(server)[0].body).toEqual({ displayName: 'aoi.k', avatarId: 'onigiri' });
+});
+
+test('a household list read again that fails while the roster is on the way leaves the profile unconfirmed', async () => {
+  const server = serve();
+  server.session = { userId: 'aoi', email: 'aoi.k@example.com', canClaimLegacy: false };
+  let fail = false;
+  server.handle = (call) => {
+    if (call.path === '/api/households' && call.method === 'GET' && fail) return empty(500);
+    if (call.path === '/api/households/home/members') return new Promise<Response>(() => {});
+  };
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  const account = await accountCard();
+  await screen.findByLabelText('目前家庭');
+  // Reading the household list again succeeds; the next try fails while the roster had not answered yet.
+  fail = true;
+  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  expect(within(account).getByText('正在確認個人資料…')).toBeInTheDocument();
+  await act(async () => { window.dispatchEvent(new Event('offline')); });
+  await act(async () => { window.dispatchEvent(new Event('online')); });
+  expect(await screen.findByText('無法載入家庭')).toBeInTheDocument();
+  await user.click(within(await accountCard()).getByRole('button', { name: '編輯個人資料' }));
+  expect(within(await accountCard()).queryByText('正在確認個人資料…')).toBeNull();
+  expect(within(await accountCard()).getAllByText('無法確認原有資料，儲存後會套用到所有家庭。')).not.toHaveLength(0);
+});
+
 test('a portrait confirmed late moves the selection, and focus with it, unless the family already picked one', async () => {
   const server = serve();
   server.session = { userId: 'aoi', email: 'aoi@example.com', canClaimLegacy: false, displayName: '小葵' };

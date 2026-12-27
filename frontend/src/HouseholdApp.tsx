@@ -495,11 +495,13 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
 
   /**
    * The open household's roster as the account card sees it: until the household list has been read it is not known
-   * whether there is a household at all, so its own row is still on the way (or, when that read failed, unknown);
-   * only a household list read without households means there is no roster.
+   * whether there is a household at all, so its own row is still on the way; only a household list read without
+   * households means there is no roster. Once reading the household list fails (before it was ever read, or read
+   * again for a permission check, a reload or the connection returning) the roster is not shown, so a row still on
+   * the way never arrives: it is unknown until the list is read again.
    */
-  const accountRoster: { state: RosterState; mine?: Member } = !loaded ? { state: loadFailed ? 'failed' : 'loading' }
-    : selected ? roster : { state: 'empty' };
+  const accountRoster: { state: RosterState; mine?: Member } = loaded && !selected ? { state: 'empty' }
+    : loadFailed && roster.state === 'loading' ? { state: 'failed' } : roster;
 
   // Before the household list is read, no household is not yet known: the chip names none rather than "none yet".
   return <LeaveContext.Provider value={leave}><Shell lists={lists} householdName={listHousehold?.name ?? (loaded ? '尚未建立家庭' : '家庭')} email={email} notice={notice?.(summaryReady)}
