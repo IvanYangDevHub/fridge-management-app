@@ -1,0 +1,537 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import AuthApp from './AuthApp';
+import { UNAUTHORIZED_EVENT } from './network';
+
+type Call = { method: string; path: string; body?: Record<string, unknown>; init?: RequestInit };
+type Row = { userId: string; email: string; role: string; displayName?: string; avatarId?: string; roleLabel?: string | null };
+
+const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
+const empty = (status: number) => new Response(null, { status });
+const phaseTwo = { mode: 'phase-two', googleClientId: 'client' };
+const aoi = { userId: 'aoi', email: 'aoi@example.com', canClaimLegacy: false, displayName: '小葵', avatarId: 'milk' } as Record<string, unknown>;
+const ownRow = (role: string, extra: Partial<Row> = {}): Row =>
+  ({ userId: 'aoi', email: 'aoi@example.com', role, displayName: '小葵', avatarId: 'milk', roleLabel: null, ...extra });
+const kazu: Row = { userId: 'kazu', email: 'kazu@example.com', role: 'member', displayName: '阿和', avatarId: 'egg', roleLabel: '爸爸' };
+
+/** A fake API routed by method and path; `handle` answers first when it returns something. */
+function serve() {
+  const server = {
+    session: { ...aoi } as Record<string, unknown> | null,
+    households: [{ id: 'home', name: '木村家的冰箱', role: 'owner' }, { id: 'cottage', name: '台中小屋', role: 'member' }],
+    members: { home: [ownRow('owner'), kazu], cottage: [ownRow('member'), { ...kazu, role: 'owner' }] } as Record<string, Row[]>,
+    calls: [] as Call[],
+    handle: undefined as undefined | ((call: Call) => Response | Promise<Response> | undefined),
+  };
+  const fetcher = vi.fn(async (path: string, init?: RequestInit) => {
+    const call: Call = { method: init?.method ?? 'GET', path, init, body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined };
+    server.calls.push(call);
+    const custom = server.handle?.(call);
+    if (custom) return custom;
+    const key = `${call.method} ${path}`;
+    if (key === 'GET /api/auth/config') return json(phaseTwo);
+    if (key === 'GET /api/auth/session') return server.session ? json(server.session) : empty(401);
+    if (key === 'POST /api/auth/logout') return empty(204);
+    if (key === 'GET /api/households') return json(server.households);
+    if (key === 'PUT /api/auth/profile') {
+      Object.assign(server.session!, call.body);
+      return json({ id: server.session!.userId, email: server.session!.email, ...call.body });
+    }
+    const roster = /^\/api\/households\/([^/]+)\/members$/.exec(path);
+    if (roster && call.method === 'GET') return json(server.members[roster[1]]);
+    if (/\/(inventory|shopping|invitations|oauth-grants|mcp-tokens)$/.test(path)) return json([]);
+    throw new Error(`unexpected ${key}`);
+  });
+  vi.stubGlobal('fetch', fetcher);
+  return server;
+}
+/** A session read made for the profile (the OAuth card's own check sends method GET and a signal). */
+const isProfileRead = (call: Call) => call.path === '/api/auth/session' && !call.init?.signal && !call.init?.method;
+const profileReads = (server: ReturnType<typeof serve>) => server.calls.filter(isProfileRead);
+const puts = (server: ReturnType<typeof serve>, path = '/api/auth/profile') => server.calls.filter((call) => call.method === 'PUT' && call.path === path);
+const accountCard = async () => (await screen.findByRole('heading', { name: '帳號' })).closest('section')!;
+const ownListItem = async () => (await screen.findByText('aoi@example.com', { selector: 'li p' })).closest('li')!;
+const confirmAnswer = (answer: boolean) => vi.spyOn(window, 'confirm').mockReturnValue(answer);
+
+function installGoogle() {
+  let callback: (response: { credential: string }) => void;
+  vi.stubGlobal('google', { accounts: { id: {
+    initialize: (options: { callback: typeof callback }) => { callback = options.callback; },
+    renderButton: (root: HTMLElement) => {
+      const button = document.createElement('button');
+      button.textContent = '使用 Google 登入';
+      button.onclick = () => callback({ credential: 'google-test' });
+      root.append(button);
+    },
+  } } });
+}
+
+beforeEach(() => history.replaceState(null, '', '/household'));
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+  localStorage.clear();
+  sessionStorage.clear();
+  history.replaceState(null, '', '/');
+});
+
+test('the account shows the portrait, name and read-only e-mail, and saves a new portrait chosen with the keyboard', async () => {
+  const server = serve();
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  const account = await accountCard();
+  expect(within(account).getByText('小葵', { selector: 'strong' })).toBeInTheDocument();
+  expect(within(account).getByText('aoi@example.com').tagName).toBe('P');
+  expect(within(account).getByText('Google 帳號')).toBeInTheDocument();
+  expect(within(account).getByText('名稱和大頭貼會套用到所有家庭。')).toBeInTheDocument();
+  expect(account.querySelector('svg.portrait circle')).toHaveAttribute('fill', '#d8eaf0');
+  expect(within(await ownListItem()).getByText('小葵', { selector: 'strong' })).toBeInTheDocument();
+
+  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  const field = within(account).getByLabelText('顯示名稱');
+  expect(field).toHaveFocus();
+  expect(field).toHaveValue('小葵');
+  expect(field).toBeRequired();
+  expect(field.tagName).toBe('TEXTAREA');
+  expect(within(account).getByText('2 / 40 字')).toBeInTheDocument();
+  const group = within(account).getByRole('radiogroup', { name: '選擇大頭貼' });
+  const radios = within(group).getAllByRole('radio');
+  expect(radios.map((radio) => radio.textContent)).toEqual(['飯糰', '鮮奶', '雞蛋', '番茄', '高麗菜']);
+  expect(within(group).getByRole('radio', { name: '鮮奶' })).toHaveAttribute('aria-checked', 'true');
+  expect(radios.map((radio) => radio.tabIndex)).toEqual([-1, 0, -1, -1, -1]);
+
+  await user.tab();
+  expect(within(group).getByRole('radio', { name: '鮮奶' })).toHaveFocus();
+  await user.keyboard('{ArrowRight}');
+  expect(within(group).getByRole('radio', { name: '雞蛋' })).toHaveFocus();
+  expect(within(group).getByRole('radio', { name: '雞蛋' })).toHaveAttribute('aria-checked', 'true');
+  await user.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}');
+  expect(within(group).getByRole('radio', { name: '飯糰' })).toHaveFocus();
+  await user.keyboard('{ArrowLeft}');
+  expect(within(group).getByRole('radio', { name: '高麗菜' })).toHaveFocus();
+  await user.keyboard('{ArrowUp}{Home}');
+  expect(within(group).getByRole('radio', { name: '番茄' })).toHaveAttribute('aria-checked', 'true');
+  // Space picks without sending anything.
+  await user.keyboard(' ');
+  expect(puts(server)).toHaveLength(0);
+
+  await user.clear(field);
+  await user.type(field, '  小葵ちゃん  {Enter}');
+  expect(await within(account).findByText('個人資料已儲存，已套用到所有家庭。')).toBeInTheDocument();
+  expect(puts(server).map((call) => call.body)).toEqual([{ displayName: '小葵ちゃん', avatarId: 'tomato' }]);
+  expect(within(account).getByRole('button', { name: '編輯個人資料' })).toHaveFocus();
+  expect(within(account).getByText('小葵ちゃん', { selector: 'strong' })).toBeInTheDocument();
+  expect(account.querySelector('svg.portrait circle')).toHaveAttribute('fill', '#ffe1d1');
+  const row = await ownListItem();
+  expect(within(row).getByText('小葵ちゃん', { selector: 'strong' })).toBeInTheDocument();
+  expect(row.querySelector('svg.portrait circle')).toHaveAttribute('fill', '#ffe1d1');
+  expect(document.querySelector('.household-settings [aria-live=polite]')).toHaveTextContent('個人資料已儲存，已套用到所有家庭。');
+
+  // Opening an editor again empties the message, so the next save is announced afresh.
+  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  expect(document.querySelector('.household-settings [aria-live=polite]')).toBeEmptyDOMElement();
+  await user.click(within(account).getByRole('button', { name: '取消' }));
+  expect(within(account).getByRole('button', { name: '編輯個人資料' })).toHaveFocus();
+});
+
+test.each([
+  ['40 emoji', '😀'.repeat(40), true],
+  ['41 emoji', '😀'.repeat(41), false],
+  ['39 characters and one emoji', '字'.repeat(39) + '😀', true],
+  ['40 characters and one emoji', '字'.repeat(40) + '😀', false],
+  ['20 e with a combining accent', 'é'.repeat(20), true],
+  ['20 e with a combining accent and one more', 'é'.repeat(20) + 'e', false],
+  ['only spaces', '   ', false],
+])('display names count code points like the backend: %s', async (_, value, valid) => {
+  const server = serve();
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  const account = await accountCard();
+  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  const field = within(account).getByLabelText('顯示名稱');
+  fireEvent.change(field, { target: { value } });
+  expect(field).toHaveValue(value);
+  await user.click(within(account).getByRole('button', { name: '儲存' }));
+  if (valid) {
+    expect(await within(account).findByText('個人資料已儲存，已套用到所有家庭。')).toBeInTheDocument();
+    expect(puts(server)[0].body).toEqual({ displayName: value.trim(), avatarId: 'milk' });
+  } else {
+    expect(within(account).getByRole('alert')).toHaveTextContent('請輸入顯示名稱（1–40 字）。');
+    expect(field).toHaveAttribute('aria-invalid', 'true');
+    expect(field).toHaveFocus();
+    expect(field.getAttribute('aria-describedby')).toContain(within(account).getByRole('alert').id);
+    expect(puts(server)).toHaveLength(0);
+    // Typing again clears the mark without announcing each key.
+    await user.type(field, 'x');
+    expect(field).not.toHaveAttribute('aria-invalid');
+    expect(within(account).queryByRole('alert')).toBeNull();
+  }
+});
+
+test.each(['line\nbreak', 'nul\u0000'])('line breaks and NUL are refused without cutting text: %j', async (value) => {
+  const server = serve();
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  const account = await accountCard();
+  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  fireEvent.change(within(account).getByLabelText('顯示名稱'), { target: { value } });
+  await user.click(within(account).getByRole('button', { name: '儲存' }));
+  expect(within(account).getByRole('alert')).toHaveTextContent('請移除換行或無效字元。');
+  expect(puts(server)).toHaveLength(0);
+});
+
+test('a profile save keeps the draft through 400, a server error and a retry, and blocks other writes meanwhile', async () => {
+  const server = serve();
+  const answers = [json({}, 400), json({}, 503)];
+  let finish!: (response: Response) => void;
+  server.handle = (call) => {
+    if (call.method !== 'PUT') return undefined;
+    return answers.shift() ?? new Promise<Response>((resolve) => { finish = resolve; });
+  };
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  const account = await accountCard();
+  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  const field = within(account).getByLabelText('顯示名稱');
+  await user.type(field, '!');
+  await user.click(within(account).getByRole('button', { name: '儲存' }));
+  expect(await within(account).findByRole('alert')).toHaveTextContent('請檢查輸入內容後再試一次。');
+  expect(field).toHaveFocus();
+  expect(field).toHaveValue('小葵!');
+
+  await user.click(within(account).getByRole('button', { name: '儲存' }));
+  const failure = await within(account).findByText('無法儲存個人資料，請再試一次。');
+  expect(failure).toHaveFocus();
+  // Typing after a failure keeps the message until the next attempt.
+  await user.type(field, '?');
+  expect(within(account).getByText('無法儲存個人資料，請再試一次。')).toBeInTheDocument();
+  const retry = within(account).getByRole('button', { name: '重試' });
+  await user.click(retry);
+  expect(retry).toHaveTextContent('儲存中…');
+  expect(retry).toBeDisabled();
+  expect(field).toBeDisabled();
+  expect(within(account).getByRole('button', { name: '取消' })).toBeDisabled();
+  expect(within(account).getByRole('radio', { name: '番茄' })).toBeDisabled();
+  expect(field.closest('form')).toHaveAttribute('aria-busy', 'true');
+  expect(field.closest('form')).toHaveFocus();
+  expect(screen.getByLabelText('目前家庭')).toBeDisabled();
+  expect(screen.getByRole('button', { name: '登出' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: '刪除家庭' })).toBeDisabled();
+  await act(async () => finish(json({ id: 'aoi', email: 'aoi@example.com', displayName: '小葵!?', avatarId: 'milk' })));
+  expect(await within(account).findByText('小葵!?', { selector: 'strong' })).toBeInTheDocument();
+  expect(screen.getByLabelText('目前家庭')).toBeEnabled();
+  expect(puts(server)).toHaveLength(3);
+});
+
+test('a profile 403 checks the sign-in again and keeps the draft; a 401 signs out', async () => {
+  const server = serve();
+  const answers = [empty(403), empty(401)];
+  server.handle = (call) => call.method === 'PUT' ? answers.shift() : undefined;
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  const account = await accountCard();
+  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  await user.type(within(account).getByLabelText('顯示名稱'), '!');
+  await user.click(within(account).getByRole('button', { name: '儲存' }));
+  expect(await within(account).findByText('無法儲存個人資料，請再試一次。')).toBeInTheDocument();
+  expect(within(account).getByLabelText('顯示名稱')).toHaveValue('小葵!');
+  await waitFor(() => expect(profileReads(server)).toHaveLength(1));
+
+  await user.click(within(account).getByRole('button', { name: '重試' }));
+  expect(await screen.findByRole('heading', { name: '登入' })).toBeInTheDocument();
+  expect(screen.getByText('登入已過期，請重新登入。')).toBeInTheDocument();
+});
+
+test('a profile 403 whose sign-in check cannot reach the server takes the page offline', async () => {
+  const server = serve();
+  server.handle = (call) => {
+    if (call.method === 'PUT') return empty(403);
+    if (isProfileRead(call)) throw new TypeError('Failed to fetch');
+    return undefined;
+  };
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  const account = await accountCard();
+  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  await user.click(within(account).getByRole('button', { name: '儲存' }));
+  expect(await screen.findByRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
+});
+
+test('a profile save that cannot reach the server takes the household page offline without an inline error', async () => {
+  const server = serve();
+  server.handle = (call) => {
+    if (call.method === 'PUT') throw new TypeError('Failed to fetch');
+    return undefined;
+  };
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  const account = await accountCard();
+  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  await user.click(within(account).getByRole('button', { name: '儲存' }));
+  expect(await screen.findByRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
+  expect(screen.queryByText('無法儲存個人資料，請再試一次。')).toBeNull();
+});
+
+test('a body that is not JSON is a failure the family can retry', async () => {
+  const server = serve();
+  server.handle = (call) => call.method === 'PUT' ? new Response('<html>', { status: 200 }) : undefined;
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  const account = await accountCard();
+  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  await user.click(within(account).getByRole('button', { name: '儲存' }));
+  expect(await within(account).findByText('無法儲存個人資料，請再試一次。')).toBeInTheDocument();
+});
+
+test('a profile answer for another account or after signing out changes nothing', async () => {
+  const server = serve();
+  let finish!: (response: Response) => void;
+  const answers: (Response | Promise<Response>)[] = [json({ id: 'someone-else', email: 'x@example.com', displayName: '別人', avatarId: 'egg' })];
+  server.handle = (call) => call.method === 'PUT'
+    ? answers.shift() ?? new Promise<Response>((resolve) => { finish = resolve; }) : undefined;
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  let account = await accountCard();
+  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  await user.type(within(account).getByLabelText('顯示名稱'), 'X');
+  await user.click(within(account).getByRole('button', { name: '儲存' }));
+  account = await accountCard();
+  await within(account).findByRole('button', { name: '編輯個人資料' });
+  expect(within(account).getByText('小葵', { selector: 'strong' })).toBeInTheDocument();
+  expect(screen.queryByText('別人')).toBeNull();
+
+  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  await user.click(within(account).getByRole('button', { name: '儲存' }));
+  act(() => { window.dispatchEvent(new Event(UNAUTHORIZED_EVENT)); });
+  expect(await screen.findByRole('heading', { name: '登入' })).toBeInTheDocument();
+  await act(async () => finish(json({ id: 'aoi', email: 'aoi@example.com', displayName: '晚到', avatarId: 'egg' })));
+  expect(screen.queryByText('晚到')).toBeNull();
+});
+
+test('a complete Google answer is ready at once; a partial one reads the session once before the profile can be edited', async () => {
+  installGoogle();
+  const server = serve();
+  server.session = null;
+  let finishRead!: (response: Response) => void;
+  server.handle = (call) => {
+    if (call.method === 'POST' && call.path === '/api/auth/google') {
+      server.session = { ...aoi };
+      return json({ userId: 'aoi', email: 'aoi@example.com', canClaimLegacy: false });
+    }
+    if (isProfileRead(call) && server.session) {
+      return new Promise<Response>((resolve) => { finishRead = resolve; });
+    }
+    return undefined;
+  };
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await user.click(await screen.findByRole('button', { name: '使用 Google 登入' }));
+  const account = await accountCard();
+  expect(within(account).getByRole('status')).toHaveTextContent('正在載入個人資料…');
+  expect(within(account).getByText('aoi@example.com')).toBeInTheDocument();
+  expect(within(account).queryByRole('button', { name: '編輯個人資料' })).toBeNull();
+  // Meanwhile the roster's own row keeps the server's copy: no stand-in flashes there.
+  const row = await ownListItem();
+  expect(within(row).getByText('小葵', { selector: 'strong' })).toBeInTheDocument();
+  expect(puts(server)).toHaveLength(0);
+  await act(async () => finishRead(json({ ...aoi, displayName: '小葵', avatarId: 'cabbage' })));
+  expect(await within(account).findByText('小葵', { selector: 'strong' })).toBeInTheDocument();
+  expect(account.querySelector('svg.portrait circle')).toHaveAttribute('fill', '#e3edcc');
+  expect(profileReads(server)).toHaveLength(1);
+});
+
+test('a failed profile read can be retried, and an answer for another account is a failure', async () => {
+  installGoogle();
+  const server = serve();
+  server.session = null;
+  const reads = [json({}, 503), json({ ...aoi, userId: 'other' })];
+  server.handle = (call) => {
+    if (call.method === 'POST' && call.path === '/api/auth/google') {
+      server.session = { ...aoi };
+      return json({ userId: 'aoi', email: 'aoi@example.com', canClaimLegacy: false, displayName: '', avatarId: 'rice' });
+    }
+    if (isProfileRead(call) && server.session) return reads.shift();
+    return undefined;
+  };
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await user.click(await screen.findByRole('button', { name: '使用 Google 登入' }));
+  const account = await accountCard();
+  expect(await within(account).findByText('無法載入個人資料，請再試一次。')).toHaveAttribute('role', 'alert');
+  await user.click(within(account).getByRole('button', { name: '重試' }));
+  expect(await within(account).findByText('無法載入個人資料，請再試一次。')).toBeInTheDocument();
+  await user.click(within(account).getByRole('button', { name: '重試' }));
+  expect(await within(account).findByRole('button', { name: '編輯個人資料' })).toBeInTheDocument();
+  // The read kept the fields it confirmed: the portrait is the session's, the name still the account's own row.
+  expect(within(account).getByText('小葵', { selector: 'strong' })).toBeInTheDocument();
+  expect(account.querySelector('svg.portrait circle')).toHaveAttribute('fill', '#d8eaf0');
+});
+
+test.each(['resolve', 'reject'])('a profile read that later %ss after signing out is ignored', async (outcome) => {
+  installGoogle();
+  const server = serve();
+  server.session = null;
+  let finish!: (response: Response) => void;
+  let fail!: (error: Error) => void;
+  server.handle = (call) => {
+    if (call.method === 'POST' && call.path === '/api/auth/google') {
+      server.session = { ...aoi };
+      return json({ userId: 'aoi', email: 'aoi@example.com', canClaimLegacy: false });
+    }
+    if (isProfileRead(call) && server.session) {
+      return new Promise<Response>((resolve, reject) => { finish = resolve; fail = reject; });
+    }
+    return undefined;
+  };
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await user.click(await screen.findByRole('button', { name: '使用 Google 登入' }));
+  await accountCard();
+  await user.click(screen.getByRole('button', { name: '登出' }));
+  expect(await screen.findByRole('heading', { name: '登入' })).toBeInTheDocument();
+  await act(async () => {
+    if (outcome === 'resolve') finish(json(aoi));
+    else fail(new Error('late'));
+  });
+  expect(screen.getByRole('heading', { name: '登入' })).toBeInTheDocument();
+  expect(screen.queryByText('無法載入個人資料，請再試一次。')).toBeNull();
+});
+
+test('a session without a portrait uses the own row; with neither, each missing field must be chosen before saving', async () => {
+  const server = serve();
+  server.session = { userId: 'aoi', email: 'aoi@example.com', canClaimLegacy: false, displayName: '小葵' };
+  server.members.home = [ownRow('owner', { avatarId: 'egg' }), kazu];
+  server.members.cottage = [{ ...kazu, role: 'owner' }];
+  let finishCottage!: (response: Response) => void;
+  server.handle = (call) => call.path === '/api/households/cottage/members' && server.households.length === 2
+    ? new Promise<Response>((resolve) => { finishCottage = resolve; }) : undefined;
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  const account = await accountCard();
+  // The own row confirms the portrait the session lacks.
+  await waitFor(() => expect(account.querySelector('svg.portrait circle')).toHaveAttribute('fill', '#ffe7bd'));
+  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  expect(within(account).getByRole('radio', { name: '雞蛋' })).toHaveAttribute('aria-checked', 'true');
+  expect(within(account).queryByRole('button', { name: '使用飯糰' })).toBeNull();
+  await user.click(within(account).getByRole('button', { name: '取消' }));
+
+  // In 台中小屋 the roster is still loading and has no own row: the portrait cannot be confirmed yet.
+  await user.selectOptions(screen.getByLabelText('目前家庭'), 'cottage');
+  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  expect(within(account).getByText('正在確認個人資料…')).toBeInTheDocument();
+  const save = within(account).getByRole('button', { name: '儲存' });
+  expect(save).toBeDisabled();
+  await user.type(within(account).getByLabelText('顯示名稱'), '{Enter}');
+  expect(puts(server)).toHaveLength(0);
+  await act(async () => finishCottage(json([{ ...kazu, role: 'owner' }])));
+  expect(await within(account).findByText('無法確認原有資料，儲存後會套用到所有家庭。')).toBeInTheDocument();
+  expect(within(account).queryByRole('button', { name: '使用此名稱' })).toBeNull();
+  await user.click(within(account).getByRole('button', { name: '使用飯糰' }));
+  expect(within(account).getByRole('radio', { name: '飯糰' })).toHaveFocus();
+  expect(within(account).getByRole('radio', { name: '飯糰' })).toHaveAttribute('aria-checked', 'true');
+  await user.click(within(account).getByRole('button', { name: '儲存' }));
+  expect(await within(account).findByText('個人資料已儲存，已套用到所有家庭。')).toBeInTheDocument();
+  expect(puts(server)[0].body).toEqual({ displayName: '小葵', avatarId: 'onigiri' });
+});
+
+test('with no household and no profile fields, the stand-ins are used only once chosen', async () => {
+  const server = serve();
+  server.session = { userId: 'aoi', email: 'aoi.k@example.com', canClaimLegacy: false };
+  server.households = [];
+  const user = userEvent.setup();
+  const confirm = confirmAnswer(false);
+  render(<AuthApp />);
+  const account = await accountCard();
+  expect(within(account).getByText('aoi.k', { selector: 'strong' })).toBeInTheDocument();
+  expect(account.querySelector('svg.portrait circle')).toHaveAttribute('fill', '#f5e6cc');
+  await user.type(await screen.findByLabelText('家庭名稱'), '新家');
+  // Opening the profile keeps the household name being created.
+  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  expect(confirm).not.toHaveBeenCalled();
+  expect(screen.getByLabelText('家庭名稱')).toHaveValue('新家');
+  expect(within(account).getByText('無法確認原有資料，儲存後會套用到所有家庭。')).toBeInTheDocument();
+  await user.click(within(account).getByRole('button', { name: '使用此名稱' }));
+  expect(within(account).getByLabelText('顯示名稱')).toHaveFocus();
+  expect(within(account).queryByRole('button', { name: '使用此名稱' })).toBeNull();
+  expect(within(account).getByRole('button', { name: '儲存' })).toBeDisabled();
+  // Choosing a portrait by clicking it counts as choosing too.
+  await user.click(within(account).getByRole('radio', { name: '高麗菜' }));
+  expect(within(account).queryByText('無法確認原有資料，儲存後會套用到所有家庭。')).toBeNull();
+
+  // Creating would close the profile draft: kept when the family says no.
+  await user.click(screen.getByRole('button', { name: '建立家庭' }));
+  expect(confirm).toHaveBeenCalledWith('有尚未儲存的變更，要放棄嗎？');
+  expect(within(account).getByRole('radio', { name: '高麗菜' })).toHaveFocus();
+  expect(server.calls.filter((call) => call.method === 'POST' && call.path === '/api/households')).toHaveLength(0);
+  await user.click(within(account).getByRole('button', { name: '儲存' }));
+  expect(await within(account).findByText('個人資料已儲存，已套用到所有家庭。')).toBeInTheDocument();
+  expect(puts(server)[0].body).toEqual({ displayName: 'aoi.k', avatarId: 'cabbage' });
+  expect(screen.getByLabelText('家庭名稱')).toHaveValue('新家');
+});
+
+test('a portrait confirmed late moves the selection, and focus with it, unless the family already picked one', async () => {
+  const server = serve();
+  server.session = { userId: 'aoi', email: 'aoi@example.com', canClaimLegacy: false, displayName: '小葵' };
+  let finish!: (response: Response) => void;
+  server.handle = (call) => call.path === '/api/households/home/members' && !finish
+    ? new Promise<Response>((resolve) => { finish = resolve; }) : undefined;
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  const account = await accountCard();
+  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  await user.tab();
+  expect(within(account).getByRole('radio', { name: '飯糰' })).toHaveFocus();
+  await act(async () => finish(json([ownRow('owner'), kazu])));
+  expect(within(account).getByRole('radio', { name: '鮮奶' })).toHaveFocus();
+  expect(within(account).getByRole('radio', { name: '鮮奶' })).toHaveAttribute('aria-checked', 'true');
+  await user.keyboard('{ArrowRight}');
+  expect(within(account).getByRole('radio', { name: '雞蛋' })).toHaveFocus();
+  await user.click(within(account).getByRole('button', { name: '儲存' }));
+  expect(await within(account).findByText('個人資料已儲存，已套用到所有家庭。')).toBeInTheDocument();
+  expect(puts(server)[0].body).toEqual({ displayName: '小葵', avatarId: 'egg' });
+});
+
+test('a portrait picked before the own row arrives is kept, and so is a typed name', async () => {
+  const server = serve();
+  server.session = { userId: 'aoi', email: 'aoi@example.com', canClaimLegacy: false };
+  let finish!: (response: Response) => void;
+  server.handle = (call) => call.path === '/api/households/home/members' && !finish
+    ? new Promise<Response>((resolve) => { finish = resolve; }) : undefined;
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  const account = await accountCard();
+  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  await user.click(within(account).getByRole('radio', { name: '番茄' }));
+  await user.clear(within(account).getByLabelText('顯示名稱'));
+  await user.type(within(account).getByLabelText('顯示名稱'), '葵');
+  await act(async () => finish(json([ownRow('owner'), kazu])));
+  expect(within(account).getByRole('radio', { name: '番茄' })).toHaveAttribute('aria-checked', 'true');
+  expect(within(account).getByLabelText('顯示名稱')).toHaveValue('葵');
+  await user.click(within(account).getByRole('button', { name: '儲存' }));
+  expect(await within(account).findByText('個人資料已儲存，已套用到所有家庭。')).toBeInTheDocument();
+  expect(puts(server)[0].body).toEqual({ displayName: '葵', avatarId: 'tomato' });
+});
+
+test('the name field grows itself where field-sizing is missing, and leaves it to the browser where it is not', async () => {
+  serve();
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  const account = await accountCard();
+  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  const field = within(account).getByLabelText<HTMLTextAreaElement>('顯示名稱');
+  Object.defineProperty(field, 'scrollHeight', { configurable: true, value: 90 });
+  act(() => { window.dispatchEvent(new Event('resize')); });
+  expect(field.style.height).toBe('90px');
+  vi.stubGlobal('CSS', { supports: () => true });
+  field.style.height = '';
+  await user.type(field, 'x');
+  expect(field.style.height).toBe('');
+  // Enter while an IME is composing stays in the field.
+  fireEvent.keyDown(field, { key: 'Enter', isComposing: true });
+  expect(within(account).queryByText('個人資料已儲存，已套用到所有家庭。')).toBeNull();
+});

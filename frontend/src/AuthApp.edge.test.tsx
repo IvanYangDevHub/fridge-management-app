@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import AuthApp from './AuthApp';
@@ -141,7 +141,8 @@ test('logout can retry after a service failure and clears an already expired ses
   render(<AuthApp />);
   await userEvent.click(await screen.findByRole('button', { name: '登出' }));
   expect(await screen.findByText('登出失敗，請再試一次。')).toBeInTheDocument();
-  expect(screen.getByText('owner@gmail.com', { selector: 'strong' })).toBeInTheDocument();
+  const account = screen.getByRole('heading', { name: '帳號' }).closest('section')!;
+  expect(within(account).getByText('owner@gmail.com')).toBeInTheDocument();
   await userEvent.click(screen.getByRole('button', { name: '登出' }));
   expect(await screen.findByRole('button', { name: '使用 Google 登入' })).toBeInTheDocument();
 });

@@ -36,12 +36,15 @@ function serve() {
     if (custom) return custom;
     if (server.offline) throw new TypeError('Failed to fetch');
     if (path === '/api/auth/config') return json({ mode: 'phase-two', googleClientId: 'client' });
-    if (path === '/api/auth/session') return server.session === 200 ? json({ userId: server.user, email: `${server.user}@gmail.com`, canClaimLegacy: false }) : empty(server.session);
+    if (path === '/api/auth/session') return server.session === 200 ? json({ userId: server.user, email: `${server.user}@gmail.com`, canClaimLegacy: false, displayName: 'Alice', avatarId: 'milk' }) : empty(server.session);
     if (path === '/api/auth/logout' || path.startsWith('/api/auth/account')) return empty(204);
     if (path === '/api/households') return server.householdsStatus === 200 ? json(server.households) : empty(server.householdsStatus);
     const list = /^\/api\/households\/([^/]+)\/(inventory|shopping)$/.exec(path);
     if (list) return json(server.lists[list[1]][list[2] as 'inventory' | 'shopping']);
-    if (path.endsWith('/members')) return json([{ userId: server.user, email: 'alice-member@gmail.com', role: 'owner' }]);
+    const roster = /^\/api\/households\/([^/]+)\/members$/.exec(path);
+    // The signed-in account's own row, with the role it has in that household.
+    const role = (server.households as { id: string; role: string }[]).find((household) => household.id === roster?.[1])?.role;
+    if (roster) return json([{ userId: server.user, email: 'alice-member@gmail.com', role, displayName: 'Alice', avatarId: 'milk', roleLabel: null }]);
     if (path.endsWith('/invitations')) return json([]);
     throw new Error(`unexpected ${path}`);
   });
@@ -360,7 +363,9 @@ test('coming back online to an app opened offline checks the session, then reads
   expect(document.querySelector('.side-foot')).toHaveTextContent('台中家alice@gmail.com');
   await openTab('家庭');
   expect(screen.getByLabelText('目前家庭')).toHaveValue('home');
-  expect(screen.getByText('alice@gmail.com', { selector: 'strong' })).toBeInTheDocument();
+  const account = screen.getByRole('heading', { name: '帳號' }).closest('section')!;
+  expect(within(account).getByText('alice@gmail.com')).toBeInTheDocument();
+  expect(within(account).getByText('Alice', { selector: 'strong' })).toBeInTheDocument();
 });
 
 test('coming back to an app opened offline: the hinted household stays open when it is not the first one', async () => {
@@ -513,16 +518,22 @@ test('the household page offline unmounts every private section at once and come
   history.replaceState(null, '', '/household');
   render(<AuthApp />);
   await settle();
-  fireEvent.click(screen.getByRole('button', { name: '管理家庭成員' }));
-  await settle();
   expect(screen.getByText('alice-member@gmail.com')).toBeInTheDocument();
-  screen.getByRole('button', { name: '管理家庭成員' }).focus();
+  fireEvent.click(screen.getByRole('button', { name: '編輯角色標籤' }));
+  fireEvent.change(screen.getByLabelText('我的角色標籤'), { target: { value: '草稿稱呼' } });
+  expect(screen.getByLabelText('我的角色標籤')).toHaveFocus();
 
   server.offline = true;
   await act(async () => { window.dispatchEvent(new Event('offline')); });
   const guide = screen.getByRole('heading', { name: '家庭設定需要網路連線' });
   expect(guide).toHaveFocus();
-  for (const gone of ['alice-member@gmail.com', 'Google 帳號', 'LINE 到期提醒', '邀請家人']) expect(screen.queryByText(gone)).not.toBeInTheDocument();
+  const main = screen.getByRole('main');
+  for (const gone of ['alice-member@gmail.com', 'alice@gmail.com', 'Google 帳號', 'LINE 到期提醒', '邀請家人', '目前家庭']) {
+    expect(within(main).queryByText(gone)).not.toBeInTheDocument();
+  }
+  expect(main.innerHTML).not.toContain('草稿稱呼');
+  expect(main.querySelector('.portrait')).toBeNull();
+  expect(document.querySelector('.side-foot')).toHaveTextContent('台中家alice@gmail.com');
   expect(screen.queryByLabelText('目前家庭')).not.toBeInTheDocument();
   expect(screen.queryByRole('heading', { name: '帳號' })).not.toBeInTheDocument();
   expect(screen.getByRole('heading', { name: '家庭' })).toBeInTheDocument();
@@ -548,12 +559,17 @@ test('the household page offline unmounts every private section at once and come
 test('a household section request that cannot reach the server closes the household page', async () => {
   const server = serve();
   history.replaceState(null, '', '/household');
+  // The network goes away just as the roster is read: that read and everything after it cannot reach the server.
+  let down = false;
+  server.handle = (path) => {
+    down ||= path.endsWith('/members');
+    if (down) throw new TypeError('Failed to fetch');
+    return undefined;
+  };
   render(<AuthApp />);
   await settle();
-  server.handle = (path) => { if (path.endsWith('/members')) throw new TypeError('Failed to fetch'); return undefined; };
-  fireEvent.click(screen.getByRole('button', { name: '管理家庭成員' }));
-  await settle();
   expect(screen.getByRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
+  expect(screen.queryByText('alice@gmail.com', { selector: 'main *' })).not.toBeInTheDocument();
 });
 
 test('a server error when the household page comes back shows the household banner', async () => {

@@ -3,13 +3,24 @@ import { createBrowserRouter, RouterProvider, useNavigate } from 'react-router';
 import { OAUTH_AUTHORIZE_PATH } from './oauth';
 import { OAuthAuthorize, OAuthNotice } from './OAuthAuthorize';
 import LegacyApp from './App';
-import HouseholdApp from './HouseholdApp';
-import { isNetworkError, UNAUTHORIZED_EVENT } from './network';
+import HouseholdApp, { type AccountProfile, type HouseholdGuard } from './HouseholdApp';
+import { saveJson } from './HouseholdEditors';
+import { appFetch, isNetworkError, UNAUTHORIZED_EVENT } from './network';
+import { isAvatarId, isDisplayName } from './profile';
 import { clearOfflineData, clearOtherAccountData, readOfflineHint, type OfflineHint } from './offlineData';
 import { UpdateContext, useServiceWorkerUpdate } from './UpdatePrompt';
 import { icons } from './ui';
 
-export type Session = { userId: string; email: string; canClaimLegacy: boolean };
+/** #64: the name and portrait are global to the account; an older answer may lack them, so they are optional here. */
+export type Session = { userId: string; email: string; canClaimLegacy: boolean; displayName?: string; avatarId?: string };
+type ProfileStatus = AccountProfile['status'];
+const completeProfile = (session: Session) => isDisplayName(session.displayName) && isAvatarId(session.avatarId);
+/** Takes only the profile fields a session read confirms; a field it lacks keeps what is already known. */
+const mergeProfile = (session: Session, read: Session): Session => ({
+  ...session,
+  displayName: isDisplayName(read.displayName) ? read.displayName : session.displayName,
+  avatarId: isAvatarId(read.avatarId) ? read.avatarId : session.avatarId,
+});
 type Product = { mode: 'phase-one' } | { mode: 'phase-two'; googleClientId: string };
 type Signed = { mode: 'phase-one' } | { mode: 'phase-two'; googleClientId: string; session: Session | null };
 /** `offline`: the start requests could not reach the server, but the offline hint knows who was signed in (§3.3). */
@@ -120,11 +131,23 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
   clientId: string; initialSession: Session | null; offline?: boolean; recheck?: (userId: string) => Promise<boolean>;
 }) {
   const [session, setSession] = useState(initialSession);
+  /** A session read at start-up is the profile's first reading already; only a Google answer may need another (§64). */
+  const [profileStatus, setProfileStatus] = useState<ProfileStatus>('ready');
+  /** Bumped whenever the signed-in account changes or ends: answers to older requests are then ignored. */
+  const generation = useRef(0);
+  /** Bumped by every profile read and save, so only the latest one is applied. */
+  const profileRequest = useRef(0);
+  const [householdWriting, setHouseholdWriting] = useState(false);
+  const householdGuard = useRef<HouseholdGuard>(null);
+  const noticeRef = useRef<HTMLParagraphElement>(null);
   // An app opened offline becomes the signed-in app in place once the session is confirmed (§3.3).
   const [givenSession, setGivenSession] = useState(initialSession);
   if (initialSession !== givenSession) {
+    generation.current++;
+    profileRequest.current++;
     setGivenSession(initialSession);
     setSession(initialSession);
+    setProfileStatus('ready');
   }
   const [hint] = useState(readOfflineHint);
   const [invitationToken, setInvitationToken] = useState(() => new URLSearchParams(location.hash.slice(1)).get('invite'));
@@ -134,6 +157,24 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
   const [busy, setBusy] = useState(false);
   const [confirmAccountDeletion, setConfirmAccountDeletion] = useState(false);
   const navigate = useNavigate();
+
+  /** Reads the session again for a profile the Google answer left incomplete (once, or when the family retries). */
+  const readProfile = useCallback(async (userId: string) => {
+    const request = ++profileRequest.current;
+    setProfileStatus('pending');
+    try {
+      const response = await appFetch('/api/auth/session', { cache: 'no-store' });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const read = await response.json() as Session;
+      if (request !== profileRequest.current) return;
+      if (read.userId !== userId) throw new Error('another account');
+      // The request number changes with every sign-in and sign-out, so this is still the account that asked.
+      setSession((current) => mergeProfile(current!, read));
+      setProfileStatus('ready');
+    } catch {
+      if (request === profileRequest.current) setProfileStatus('failed');
+    }
+  }, []);
 
   const signIn = useCallback(async (credential: string) => {
     setBusy(true);
@@ -146,7 +187,11 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
       });
       const signedIn = await checked(response).json() as Session;
       clearOtherAccountData(signedIn.userId);
+      generation.current++;
+      profileRequest.current++;
       setSession(signedIn);
+      if (completeProfile(signedIn)) setProfileStatus('ready');
+      else void readProfile(signedIn.userId);
     } catch {
       setMessage(SIGN_IN_FAILED);
     } finally {
@@ -155,6 +200,8 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
   }, []);
 
   function clearSession() {
+    generation.current++;
+    profileRequest.current++;
     clearOfflineData();
     setSession(null);
     setPreferredHouseholdId('');
@@ -171,7 +218,14 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
     return () => window.removeEventListener(UNAUTHORIZED_EVENT, expired);
   }, []);
 
+  /** AuthApp's own steps ask the household page first: unsaved edits are only dropped once the family agrees. */
+  function mayLeaveHousehold() {
+    const guard = householdGuard.current;
+    return !guard || guard.leave();
+  }
+
   async function deleteAccount() {
+    if (!mayLeaveHousehold()) return;
     setBusy(true);
     setMessage('');
     try {
@@ -192,6 +246,7 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
   }
 
   async function signOut() {
+    if (!mayLeaveHousehold()) return false;
     setBusy(true);
     setMessage('');
     try {
@@ -207,9 +262,17 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
     }
   }
 
-  async function acceptInvitation(token: string) {
+  /** Shows what AuthApp is doing in the shared notice and moves focus there, since the pressed button is now disabled. */
+  function progress(text: string) {
     setBusy(true);
-    setMessage('');
+    setMessage(text);
+    noticeRef.current!.focus();
+  }
+
+  async function acceptInvitation(token: string) {
+    if (!mayLeaveHousehold()) return;
+    const started = generation.current;
+    progress('加入家庭中…');
     try {
       const response = await fetch('/api/households/invitations/redeem', {
         method: 'POST',
@@ -217,87 +280,117 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
         body: JSON.stringify({ token }),
       });
       const household: { id: string; name: string } = await checked(response).json();
+      // Signed out or another account meanwhile: the answer must not use up the link or move anyone.
+      if (started !== generation.current) return;
       navigate({ search: location.search }, { replace: true });
       setInvitationToken(null);
       setPreferredHouseholdId(household.id);
       setHouseholdVersion((version) => version + 1);
       setMessage(`已加入${household.name}。`);
     } catch {
-      setMessage('無法接受家庭邀請，請確認連結與登入的 Google 帳號。');
+      if (started === generation.current) setMessage('無法接受家庭邀請，請確認連結與登入的 Google 帳號。');
     } finally {
       setBusy(false);
     }
   }
 
-  async function claim(current: Session) {
-    setBusy(true);
-    setMessage('');
+  /** Claiming answered (201, 403 or 409): the entry goes for good, keeping every newer field of the session. */
+  const closeClaim = () => setSession((current) => ({ ...current!, canClaimLegacy: false }));
+
+  async function claim() {
+    if (!mayLeaveHousehold()) return;
+    const started = generation.current;
+    progress('認領中…');
     try {
       const response = await fetch('/api/households/legacy/claim', { method: 'POST' });
+      if (started !== generation.current) return;
       if (response.status === 401) {
         clearSession();
         setMessage(SESSION_EXPIRED);
         return;
       }
       if (response.status === 403 || response.status === 409) {
-        setSession({ ...current, canClaimLegacy: false });
+        closeClaim();
         setMessage(response.status === 403 ? '這個 Google 帳號無法認領舊家庭。' : '舊家庭已被認領。');
         return;
       }
       checked(response);
-      setSession({ ...current, canClaimLegacy: false });
+      closeClaim();
       setMessage('已認領舊家庭。');
       setHouseholdVersion((version) => version + 1);
     } catch {
-      setMessage('無法認領舊家庭，請再試一次。');
+      if (started === generation.current) setMessage('無法認領舊家庭，請再試一次。');
     } finally {
       setBusy(false);
     }
   }
 
+  /** The one PUT for the global profile; its 200 is merged here, so it lands even if the editor is gone by then. */
+  function saveProfile(profile: { displayName: string; avatarId: string }) {
+    const started = generation.current;
+    return saveJson<{ id: string; displayName: string; avatarId: string }>('/api/auth/profile', profile, (saved) => {
+      if (started !== generation.current) return;
+      // Newer than any session read still in flight.
+      profileRequest.current++;
+      setProfileStatus('ready');
+      setSession((current) => current!.userId === saved.id
+        ? { ...current!, displayName: saved.displayName, avatarId: saved.avatarId } : current);
+    }, () => {
+      // §403: the profile belongs to the signed-in account, so the sign-in is checked again; a 401 there signs out.
+      appFetch('/api/auth/session', { cache: 'no-store' }).catch(() => undefined);
+      return 'failed';
+    });
+  }
+
   if (location.pathname === OAUTH_AUTHORIZE_PATH) return <OAuthAuthorize session={session} updateSession={setSession}
     message={message} signOut={signOut} signIn={<div inert={busy}><GoogleButton clientId={clientId} onCredential={signIn} /></div>} />;
 
-  const status = <p className="notice" role="status">{message}</p>;
   if (session === null) {
     return <SignInPage invited={Boolean(invitationToken)} busy={busy} message={message}
       googleButton={<GoogleButton clientId={clientId} onCredential={signIn} />} />;
   }
 
+  const locked = busy || householdWriting;
   const offlineHousehold = hint?.userId === session.userId ? { id: hint.householdId, name: hint.householdName } : undefined;
   return <HouseholdApp key={`${session.userId}:${householdVersion}`} preferredHouseholdId={preferredHouseholdId} email={session.email}
     userId={session.userId} offlineHousehold={offlineHousehold} startOffline={offline}
     revalidate={offline ? () => recheck!(session.userId) : undefined}
-    notice={<>
-      {invitationToken && <section className="card invite-card" aria-label="家庭邀請">
+    guard={householdGuard} authBusy={busy} onWriting={setHouseholdWriting} onOffline={() => setMessage('')}
+    notice={(ready) => <>
+      {ready && invitationToken && <section className="card invite-card" aria-label="家庭邀請">
         <p><strong>收到家庭邀請</strong></p>
-        <button className="btn primary" disabled={busy} onClick={() => void acceptInvitation(invitationToken)}>接受家庭邀請</button>
+        <button className="btn primary" disabled={locked} onClick={() => void acceptInvitation(invitationToken)}>接受家庭邀請</button>
       </section>}
-      {status}
+      <p ref={noticeRef} className="notice" role="status" tabIndex={-1}>{message}</p>
     </>}
-    account={<>
-      <p><strong>{session.email}</strong><br /><span className="muted">Google 帳號</span></p>
-      <div className="actions">
-        <button className="btn secondary" disabled={busy} onClick={() => void signOut()}>登出</button>
-        <button className="btn ghost" disabled={busy} onClick={() => {
-          setMessage('');
-          setConfirmAccountDeletion(true);
-        }}>刪除個人帳號</button>
-      </div>
-      {confirmAccountDeletion && <div>
-        <p>刪除後會登出所有裝置、退出家庭並解除 LINE 綁定。家庭的共用清單會保留，你的署名將移除。</p>
+    account={{
+      profile: {
+        displayName: session.displayName, avatarId: session.avatarId, status: profileStatus,
+        retry: () => void readProfile(session.userId), save: saveProfile,
+      },
+      actions: <>
         <div className="actions">
-          <button className="btn danger" disabled={busy} onClick={() => void deleteAccount()}>確認刪除個人帳號</button>
-          <button className="btn secondary" disabled={busy} onClick={() => {
+          <button className="btn secondary" disabled={locked} onClick={() => void signOut()}>登出</button>
+          <button className="btn ghost" disabled={locked} onClick={() => {
             setMessage('');
-            setConfirmAccountDeletion(false);
-          }}>取消</button>
+            setConfirmAccountDeletion(true);
+          }}>刪除個人帳號</button>
         </div>
-      </div>}
-    </>}
+        {confirmAccountDeletion && <div>
+          <p>刪除後會登出所有裝置、退出家庭並解除 LINE 綁定。家庭的共用清單會保留，你的署名將移除。</p>
+          <div className="actions">
+            <button className="btn danger" disabled={locked} onClick={() => void deleteAccount()}>確認刪除個人帳號</button>
+            <button className="btn secondary" disabled={locked} onClick={() => {
+              setMessage('');
+              setConfirmAccountDeletion(false);
+            }}>取消</button>
+          </div>
+        </div>}
+      </>,
+    }}
     legacy={session.canClaimLegacy && <>
       <p className="muted">以前用配對碼建立的家庭，可以認領到這個 Google 帳號。</p>
-      <button className="btn secondary" disabled={busy} onClick={() => void claim(session)}>認領舊家庭</button>
+      <button className="btn secondary" disabled={locked} onClick={() => void claim()}>認領舊家庭</button>
     </>} />;
 }
 

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import AuthApp from './AuthApp';
@@ -40,22 +40,33 @@ test('phase one keeps its pairing form', async () => {
 
 test('Google sign-in submits the credential and lets the eligible owner claim and sign out', async () => {
   const initialize = installGoogle();
-  const fetcher = vi.fn()
-    .mockResolvedValueOnce(json(phaseTwo))
-    .mockResolvedValueOnce(response(401))
-    .mockResolvedValueOnce(json(signedIn))
-    .mockResolvedValueOnce(json([]))
-    .mockResolvedValueOnce(json({ householdId: 'legacy-id' }, 201))
-    .mockResolvedValueOnce(json([{ id: 'legacy-id', name: '舊家庭', role: 'owner' }]))
-    .mockResolvedValueOnce(json([]))
-    .mockResolvedValueOnce(json([]))
-    .mockResolvedValueOnce(json([])) // OAuth grants
-    .mockResolvedValueOnce(json([])) // MCP tokens after claiming the household
-    .mockResolvedValueOnce(json(signedIn)) // OAuth session check
-    .mockResolvedValueOnce(json([])) // OAuth grants
-    .mockResolvedValueOnce(json([])) // MCP tokens on returning to household settings
-    .mockResolvedValueOnce(json(signedIn)) // OAuth session check
-    .mockResolvedValueOnce(response(204));
+  let signedInYet = false;
+  let claimed = false;
+  const profile = { ...signedIn, displayName: '小葵', avatarId: 'milk' };
+  const legacyHousehold = { id: 'legacy-id', name: '舊家庭', role: 'owner' };
+  const fetcher = vi.fn(async (path: string, options?: RequestInit) => {
+    switch (`${options?.method ?? 'GET'} ${path}`) {
+      case 'GET /api/auth/config': return json(phaseTwo);
+      // 401 before signing in; afterwards the same account, for the OAuth card's own check.
+      case 'GET /api/auth/session': return signedInYet ? json(profile) : response(401);
+      case 'POST /api/auth/google':
+        signedInYet = true;
+        return json(profile);
+      case 'GET /api/households': return json(claimed ? [legacyHousehold] : []);
+      case 'POST /api/households/legacy/claim':
+        claimed = true;
+        return json({ householdId: 'legacy-id' }, 201);
+      case 'GET /api/households/legacy-id/members':
+        return json([{ userId: 'owner-id', email: 'owner@gmail.com', role: 'owner', displayName: '小葵', avatarId: 'milk', roleLabel: null }]);
+      case 'GET /api/households/legacy-id/inventory':
+      case 'GET /api/households/legacy-id/shopping':
+      case 'GET /api/households/legacy-id/invitations':
+      case 'GET /api/households/legacy-id/oauth-grants':
+      case 'GET /api/households/legacy-id/mcp-tokens': return json([]);
+      case 'POST /api/auth/logout': return response(204);
+      default: throw new Error(`${options?.method} ${path}`);
+    }
+  });
   vi.stubGlobal('fetch', fetcher);
   render(<AuthApp />);
   const user = userEvent.setup();
@@ -65,18 +76,25 @@ test('Google sign-in submits the credential and lets the eligible owner claim an
     method: 'POST',
     body: JSON.stringify({ credential: 'google-token' }),
   }));
-  expect(screen.getByText('owner@gmail.com', { selector: 'strong' })).toBeInTheDocument();
+  const account = (await screen.findByRole('heading', { name: '帳號' })).closest('section')!;
+  expect(within(account).getByText('owner@gmail.com')).toBeInTheDocument();
+  expect(within(account).getByText('小葵', { selector: 'strong' })).toBeInTheDocument();
   expect(screen.queryByLabelText('家庭配對碼')).not.toBeInTheDocument();
+  // A complete Google answer needs no second session read.
+  expect(fetcher.mock.calls.filter(([path]) => path === '/api/auth/session')).toHaveLength(1);
 
   await user.click(screen.getByRole('button', { name: '認領舊家庭' }));
   expect(await screen.findByText('已認領舊家庭。')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '認領舊家庭' })).not.toBeInTheDocument();
   expect(fetcher).toHaveBeenCalledWith('/api/households/legacy/claim', { method: 'POST' });
   expect(await screen.findByLabelText('目前家庭')).toHaveValue('legacy-id');
+  expect(await screen.findByText('owner@gmail.com', { selector: 'li p' })).toBeInTheDocument();
   await user.click(screen.getByRole('link', { name: '庫存' }));
   expect(await screen.findByRole('heading', { name: '冰箱還是空的' })).toBeInTheDocument();
 
   await user.click(screen.getByRole('link', { name: '家庭' }));
+  expect(await screen.findByText('owner@gmail.com', { selector: 'li p' })).toBeInTheDocument();
+  expect(fetcher.mock.calls.filter(([path]) => path === '/api/households/legacy-id/members')).toHaveLength(2);
   await user.click(screen.getByRole('button', { name: '登出' }));
   expect(await screen.findByRole('button', { name: '使用 Google 登入' })).toBeInTheDocument();
   expect(fetcher).toHaveBeenCalledWith('/api/auth/logout', { method: 'POST' });
@@ -88,7 +106,8 @@ test('a returning account without claim permission can sign out', async () => {
     .mockResolvedValueOnce(json({ ...signedIn, canClaimLegacy: false }))
     .mockResolvedValueOnce(json([])));
   render(<AuthApp />);
-  expect(await screen.findByText('owner@gmail.com', { selector: 'strong' })).toBeInTheDocument();
+  const account = (await screen.findByRole('heading', { name: '帳號' })).closest('section')!;
+  expect(await within(account).findByText('owner@gmail.com')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: '登出' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '認領舊家庭' })).not.toBeInTheDocument();
 });

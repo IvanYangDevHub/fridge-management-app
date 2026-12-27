@@ -1,0 +1,254 @@
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { FoodAvatar } from './FoodAvatar';
+import { appFetch, isNetworkError } from './network';
+import { AVATARS, codePoints, DISPLAY_NAME, HOUSEHOLD_NAME, ROLE_LABEL, textError, type AvatarId, type TextRule } from './profile';
+
+/**
+ * How a #64 PUT ended for the form that sent it. `gone`: somebody else takes over (a 401 signs out, a lost connection
+ * closes the household page, a 403 checks the household again), so the form does nothing more.
+ */
+export type SaveResult = 'saved' | 'invalid' | 'failed' | 'gone';
+
+export const DISCARD_PROMPT = '有尚未儲存的變更，要放棄嗎？';
+
+/** Sends one #64 PUT and hands a 200 body to `apply`; other answers become a SaveResult. */
+export async function saveJson<T>(path: string, body: unknown, apply: (saved: T) => void, forbidden: () => SaveResult): Promise<SaveResult> {
+  try {
+    const response = await appFetch(path, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (response.ok) {
+      apply(await response.json() as T);
+      return 'saved';
+    }
+    if (response.status === 400) return 'invalid';
+    if (response.status === 403) return forbidden();
+    return response.status === 401 ? 'gone' : 'failed';
+  } catch (error) {
+    return isNetworkError(error) ? 'gone' : 'failed';
+  }
+}
+
+/** True when the browser grows a textarea with its content by itself (CSS field-sizing). */
+const sizesItself = () => typeof globalThis.CSS?.supports === 'function' && CSS.supports('field-sizing', 'content');
+
+/** Grows a one-row textarea to fit a long single-line value where field-sizing is not supported. */
+function fitHeight(element: HTMLTextAreaElement) {
+  if (sizesItself()) return;
+  element.style.height = 'auto';
+  element.style.height = `${element.scrollHeight + element.offsetHeight - element.clientHeight}px`;
+}
+
+type EditorProps = {
+  label: string;
+  rule: TextRule;
+  /** What "無法儲存…" names when the server fails. */
+  subject: string;
+  hint: string;
+  value: string;
+  onChange: (value: string) => void;
+  onSave: (value: string) => Promise<SaveResult>;
+  onCancel: () => void;
+  /** Another write (or claiming / joining) holds the household page. */
+  locked: boolean;
+  /** The value cannot be sent yet (a profile field still waits for confirmation). */
+  blocked?: boolean;
+  /** Where focus returns when a discard is refused: the editor reports its last edited control here. */
+  lastField: RefObject<HTMLElement | null>;
+  /** Tells the page whether a save is in flight, so switching and other writes wait. */
+  onSaving: (saving: boolean) => void;
+  children?: ReactNode;
+};
+
+/**
+ * A single-line value in an auto-growing textarea (§版面): counts code points, refuses line breaks and NUL, never cuts
+ * text off, and keeps the draft through every failure.
+ */
+function TextEditor({ label, rule, subject, hint, value, onChange, onSave, onCancel, locked, blocked = false, lastField, onSaving, children }: EditorProps) {
+  const id = useId();
+  const [error, setError] = useState('');
+  const [invalid, setInvalid] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const form = useRef<HTMLFormElement>(null);
+  const errorRef = useRef<HTMLParagraphElement>(null);
+  const live = useRef(true);
+  const [focusOn, setFocusOn] = useState<'field' | 'error' | 'form' | null>('field');
+
+  useEffect(() => () => { live.current = false; }, []);
+  useLayoutEffect(() => {
+    if (focusOn === 'field') field.current!.focus();
+    else if (focusOn === 'error') errorRef.current!.focus();
+    else if (focusOn === 'form') form.current!.focus();
+    setFocusOn(null);
+  }, [focusOn]);
+  useLayoutEffect(() => fitHeight(field.current!), [value]);
+  useEffect(() => {
+    const resize = () => fitHeight(field.current!);
+    window.addEventListener('resize', resize);
+    return () => window.removeEventListener('resize', resize);
+  }, []);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    // Enter submits even when the save button is disabled, so a profile waiting for confirmation is stopped here too.
+    if (blocked) return;
+    const problem = textError(value, rule);
+    if (problem) {
+      setError(problem);
+      setInvalid(true);
+      setFocusOn('field');
+      return;
+    }
+    setSaving(true);
+    onSaving(true);
+    setError('');
+    setFocusOn('form');
+    const result = await onSave(value.trim());
+    onSaving(false);
+    if (!live.current) return;
+    setSaving(false);
+    if (result === 'invalid') {
+      setError('請檢查輸入內容後再試一次。');
+      setInvalid(true);
+      setFocusOn('field');
+    } else if (result === 'failed') {
+      setError(`無法儲存${subject}，請再試一次。`);
+      setFailed(true);
+      setFocusOn('error');
+    }
+  }
+
+  function enter(event: KeyboardEvent<HTMLTextAreaElement>) {
+    // A single-line value: Enter saves instead of starting a new line, except while an IME is composing.
+    if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    form.current!.requestSubmit();
+  }
+
+  const described = [`${id}-hint`, `${id}-count`, error && `${id}-error`].filter(Boolean).join(' ');
+  return <form ref={form} className="stack editor" tabIndex={-1} noValidate aria-busy={saving} onSubmit={(event) => void submit(event)}>
+    <div className="field-head"><label htmlFor={id}>{label}</label><small id={`${id}-count`}>{codePoints(value.trim())} / {rule.max} 字</small></div>
+    <textarea ref={field} id={id} className="field" rows={1} value={value} required={rule.min > 0} aria-describedby={described}
+      aria-invalid={invalid || undefined} disabled={saving || locked} onKeyDown={enter} onChange={(event) => {
+        lastField.current = event.currentTarget;
+        setInvalid(false);
+        if (!failed) setError('');
+        onChange(event.target.value);
+      }} />
+    <p className="hint" id={`${id}-hint`}>{hint}</p>
+    {children && <fieldset className="editor-extra" disabled={saving || locked}>{children}</fieldset>}
+    {error && <p ref={errorRef} className="field-error" role="alert" id={`${id}-error`} tabIndex={-1}>{error}</p>}
+    <div className="wrap">
+      <button type="submit" className="btn primary" disabled={saving || locked || blocked}>{saving ? '儲存中…' : failed ? '重試' : '儲存'}</button>
+      <button type="button" className="btn secondary" disabled={saving} onClick={onCancel}>取消</button>
+    </div>
+  </form>;
+}
+
+type Shared = Pick<EditorProps, 'onCancel' | 'locked' | 'lastField' | 'onSaving'> & { onDirty: (dirty: boolean) => void };
+
+/** Reports whether the draft differs from what is saved, whenever that changes. */
+function useDirty(dirty: boolean, onDirty: (dirty: boolean) => void) {
+  useLayoutEffect(() => onDirty(dirty), [dirty]);
+}
+
+/** Owners rename the household (1–100 code points). */
+export function HouseholdNameEditor({ name, onSave, onDirty, ...shared }: Shared & { name: string; onSave: (name: string) => Promise<SaveResult> }) {
+  const [value, setValue] = useState(name);
+  useDirty(value !== name, onDirty);
+  return <TextEditor label="家庭名稱" rule={HOUSEHOLD_NAME} subject="家庭名稱" hint="請輸入 1–100 字。" value={value} onChange={setValue}
+    onSave={onSave} {...shared} />;
+}
+
+/** Every member's own label in this household (0–20 code points); saving it empty clears it. */
+export function RoleLabelEditor({ label, onSave, onDirty, ...shared }: Shared & { label: string; onSave: (label: string) => Promise<SaveResult> }) {
+  const [value, setValue] = useState(label);
+  useDirty(value !== label, onDirty);
+  return <TextEditor label="我的角色標籤" rule={ROLE_LABEL} subject="角色標籤" hint="只顯示在這個家庭。留空儲存即可清除。" value={value}
+    onChange={setValue} onSave={onSave} {...shared} />;
+}
+
+const tick = <svg className="tick" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"
+  strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M5 12 10 17 19 7" /></svg>;
+
+/** The confirmed account values, field by field; a missing field shows a stand-in that must be chosen before saving. */
+export type ProfileBase = { displayName?: string; avatarId?: AvatarId };
+
+/** The global display name and portrait, sent together in one PUT so a profile is never half updated. */
+export function ProfileEditor({ base, shownName, checking, onSave, onDirty, ...shared }: Shared & {
+  base: ProfileBase;
+  /** What the account shows while the name is unconfirmed (the e-mail's local part). */
+  shownName: string;
+  /** The household roster that may still confirm a missing field is loading. */
+  checking: boolean;
+  onSave: (profile: { displayName: string; avatarId: AvatarId }) => Promise<SaveResult>;
+}) {
+  const pickId = useId();
+  const [name, setName] = useState(base.displayName ?? shownName);
+  const [avatar, setAvatar] = useState<AvatarId>(base.avatarId ?? 'onigiri');
+  const [typed, setTyped] = useState(false);
+  const [picked, setPicked] = useState(false);
+  const group = useRef<HTMLDivElement>(null);
+  const [focusChoice, setFocusChoice] = useState(false);
+
+  // A confirmed value arriving late (the roster's own row) replaces only what the user has not touched yet.
+  const [seen, setSeen] = useState(base);
+  if (seen.displayName !== base.displayName || seen.avatarId !== base.avatarId) {
+    setSeen(base);
+    if (!typed && base.displayName !== undefined) setName(base.displayName);
+    if (!picked && base.avatarId !== undefined) {
+      setAvatar(base.avatarId);
+      setFocusChoice(group.current!.contains(document.activeElement));
+    }
+  }
+  useLayoutEffect(() => {
+    if (!focusChoice) return;
+    setFocusChoice(false);
+    group.current!.querySelector<HTMLElement>('[aria-checked=true]')!.focus();
+  }, [focusChoice]);
+
+  const needName = base.displayName === undefined && !typed;
+  const needAvatar = base.avatarId === undefined && !picked;
+  // An unconfirmed field the user chose on purpose is a change too, even when it still shows the stand-in.
+  useDirty(name !== (base.displayName ?? shownName) || avatar !== (base.avatarId ?? 'onigiri')
+    || typed && base.displayName === undefined || picked && base.avatarId === undefined, onDirty);
+
+  function pick(id: AvatarId, focus: boolean) {
+    setAvatar(id);
+    setPicked(true);
+    const button = group.current!.querySelector<HTMLElement>(`[data-avatar=${id}]`)!;
+    shared.lastField.current = button;
+    if (focus) button.focus();
+  }
+
+  function arrows(event: KeyboardEvent<HTMLDivElement>) {
+    const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    const index = AVATARS.findIndex((entry) => entry.id === avatar);
+    pick(AVATARS[(index + step + AVATARS.length) % AVATARS.length].id, true);
+  }
+
+  return <TextEditor label="顯示名稱" rule={DISPLAY_NAME} subject="個人資料" hint="名稱和大頭貼會套用到所有家庭。請輸入 1–40 字。" value={name}
+    onChange={(value) => { setName(value); setTyped(true); }} blocked={needName || needAvatar}
+    onSave={(displayName) => onSave({ displayName, avatarId: avatar })} {...shared}>
+    <strong id={pickId}>選擇大頭貼</strong>
+    <div ref={group} className="choices" role="radiogroup" aria-labelledby={pickId} onKeyDown={arrows}>
+      {AVATARS.map((entry) => <button key={entry.id} type="button" role="radio" data-avatar={entry.id} aria-checked={avatar === entry.id}
+        tabIndex={avatar === entry.id ? 0 : -1} onClick={() => pick(entry.id, false)}>
+        <FoodAvatar id={entry.id} /><span>{entry.name}</span>{tick}
+      </button>)}
+    </div>
+    {(needName || needAvatar) && <div className="wrap profile-gate" role="status">
+      {checking ? '正在確認個人資料…' : <>
+        <span>無法確認原有資料，儲存後會套用到所有家庭。</span>
+        {needName && <button type="button" className="btn secondary" onClick={() => {
+          setTyped(true);
+          // Focus goes back to the name, which now counts as chosen.
+          group.current!.closest('form')!.querySelector('textarea')!.focus();
+        }}>使用此名稱</button>}
+        {needAvatar && <button type="button" className="btn secondary" onClick={() => pick('onigiri', true)}>使用飯糰</button>}
+      </>}
+    </div>}
+  </TextEditor>;
+}

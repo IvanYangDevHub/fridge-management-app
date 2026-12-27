@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import AuthApp from './AuthApp';
 import { UNAUTHORIZED_EVENT } from './network';
 
-const signedIn = { userId: 'owner-id', email: 'owner@gmail.com', canClaimLegacy: false };
+const signedIn = { userId: 'owner-id', email: 'owner@gmail.com', canClaimLegacy: false, displayName: '小葵', avatarId: 'milk' };
 const phaseTwo = { mode: 'phase-two', googleClientId: 'test-google-client' };
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
 const response = (status: number) => new Response(null, { status });

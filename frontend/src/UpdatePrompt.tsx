@@ -12,6 +12,9 @@ type ServiceWorkerUpdate = {
   apply: () => Promise<void>;
 };
 
+/** Asked before the new version reloads the page: unsaved household edits are kept unless the family discards them. */
+export const LeaveContext = createContext<() => boolean>(() => true);
+
 export const UpdateContext = createContext<ServiceWorkerUpdate>({ available: false, dismiss: () => {}, apply: () => Promise.resolve() });
 
 /** Registers the service worker once for the whole app (registerType 'prompt': nothing reloads by itself). */
@@ -31,6 +34,7 @@ const takeOverTimeout = 10_000;
 /** §4: the light "有新版本可用" prompt above the tab bar, never moving focus or reloading on its own. */
 export function UpdatePrompt() {
   const sw = useContext(UpdateContext);
+  const leave = useContext(LeaveContext);
   const [updating, setUpdating] = useState(false);
   const [failed, setFailed] = useState(false);
   const [silent, announce] = useAnnouncer();
@@ -39,7 +43,7 @@ export function UpdatePrompt() {
   useEffect(() => () => clearTimeout(timer.current), []);
 
   async function update() {
-    if (updating) return;
+    if (updating || !leave()) return;
     setUpdating(true);
     try {
       if (!navigator.onLine) throw new Error('offline');
