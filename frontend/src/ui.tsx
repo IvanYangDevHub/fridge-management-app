@@ -110,14 +110,15 @@ export function Empty({ icon, title, text, children }: { icon: ReactNode; title:
   </div>;
 }
 
-export function Skeleton({ rows, label }: { rows: number; label: string }) {
+/** `id`: the progress can take focus (a load the family asked for, whose control went with the content). */
+export function Skeleton({ rows, label, id }: { rows: number; label: string; id?: string }) {
   return <>
     <div className="card" aria-hidden="true">
       {Array.from({ length: rows }, (_, index) => <div className="row" key={index}>
         <div className="body"><div className="sk sk-title" /><div className="sk sk-meta" /></div><div className="sk sk-button" />
       </div>)}
     </div>
-    <p className="sr-only" role="status">{label}</p>
+    <p className="sr-only" role="status" id={id} tabIndex={id ? -1 : undefined}>{label}</p>
   </>;
 }
 

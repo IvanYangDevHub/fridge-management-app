@@ -957,7 +957,8 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; a
   min-height: var(--touch); min-width: var(--touch); max-width: 100%;
   line-height: 1.5; white-space: normal; padding-block: var(--s2);
 }
-.household-settings [tabindex="-1"]:focus { outline: none; }
+/* Focus moved by the page (a busy form, an error, a notice) stays visible, as every keyboard focus does. */
+.household-settings [tabindex="-1"]:focus { outline: 2px solid var(--primary); outline-offset: 2px; }
 .household-settings .wrap { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; }
 .household-settings .split { justify-content: space-between; }
 .household-settings .cut { border-top: 1px solid var(--border); padding-top: var(--s3); }

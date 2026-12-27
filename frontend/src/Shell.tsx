@@ -31,8 +31,11 @@ export type ListsOptions = {
   userId?: string;
   /** The app was opened offline from the offline hint (§3.3). */
   startOffline?: boolean;
-  /** Runs first when the connection comes back, for example to check the session; false stops the sync. */
-  beforeSync?: () => Promise<boolean>;
+  /**
+   * Runs first when the connection comes back, for example to check the session; false stops the sync. `live()` turns
+   * false once the network drops again during this sync, so nothing it reads may reopen a page closed since.
+   */
+  beforeSync?: (live: () => boolean) => Promise<boolean>;
 };
 
 /** Both family lists, read once for the whole app so every page shares them. */
@@ -54,9 +57,11 @@ export function useLists(scope: ListScope, options: ListsOptions = {}) {
   const shopping = useListSync(scope, readShopping, saveShopping, '採買清單已儲存', report, { list: 'shopping', owner, onFetched });
   const beforeSync = useRef(options.beforeSync);
   beforeSync.current = options.beforeSync;
-  const connection = useConnection(async () => {
-    if (beforeSync.current && !await beforeSync.current()) return false;
-    const [inventorySynced, shoppingSynced] = await Promise.all([inventory.sync(), shopping.sync()]);
+  const connection = useConnection(async (live) => {
+    // Gone again while it ran: nothing is synced for a connection that dropped.
+    if (beforeSync.current && (!await beforeSync.current(live) || !live())) return false;
+    // Its reads carry `live`: a later failure of a superseded run tells the newer connection nothing.
+    const [inventorySynced, shoppingSynced] = await Promise.all([inventory.sync(live), shopping.sync(live)]);
     return inventorySynced && shoppingSynced;
   }, options.startOffline);
   const fetchedAt = [inventory.fetchedAt, shopping.fetchedAt].filter((time) => time !== null);

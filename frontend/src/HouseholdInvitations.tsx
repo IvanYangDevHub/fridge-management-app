@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import { appFetch } from './network';
+import { useDraft, useHouseholdScope, type Release } from './householdScope';
 
 type PendingInvitation = { id: string; email: string; expiresAt: string };
 type CreatedInvitation = PendingInvitation & { token: string };
@@ -21,7 +21,10 @@ export default function HouseholdInvitations({ householdId, householdName }: {
   const [pending, setPending] = useState<PendingInvitation[] | null>(null);
   const [issued, setIssued] = useState<CreatedInvitation | null>(null);
   const [email, setEmail] = useState('');
+  /** This card's own request (reading the pending list or a write), one at a time. */
   const [busy, setBusy] = useState(false);
+  /** The same, known at once: two clicks in the same render cannot both start. */
+  const busyNow = useRef(false);
   const [error, setError] = useState('');
   const [copyState, setCopyState] = useState<'idle' | 'copied'>('idle');
   // Copy and share share one line: only the latest failure is shown.
@@ -30,6 +33,12 @@ export default function HouseholdInvitations({ householdId, householdName }: {
   const [canShare] = useState(() => typeof navigator.share === 'function');
   const inviteLinkId = useId();
   const inviteInputRef = useRef<HTMLInputElement>(null);
+  const emailRef = useRef<HTMLInputElement>(null);
+  const scope = useHouseholdScope();
+  // An e-mail typed but not sent goes with this card (switching households, reading the list again, leaving): the
+  // household page asks once for every draft first (§草稿的生命週期).
+  useDraft('invitation', email.trim() !== '', () => setEmail(''), emailRef);
+  const held = busy || scope.locked;
   const copiedTimer = useRef<number>(undefined);
   const announceTimer = useRef<number>(undefined);
   // Bumped whenever the shown link is replaced or the page is left, so a copy or share still
@@ -66,11 +75,29 @@ export default function HouseholdInvitations({ householdId, householdName }: {
     announceTimer.current = window.setTimeout(() => setLiveMessage(text), 50);
   }
 
-  async function load() {
+  /** Starts this card's request unless another one of it still runs; a write also needs the page's operation lock. */
+  function start(kind: 'read' | 'write'): Release | null {
+    if (busyNow.current) return null;
+    const release = kind === 'write' ? scope.begin() : scope.ready() ? () => {} : null;
+    if (!release) return null;
+    busyNow.current = true;
     setBusy(true);
     setError('');
+    return () => {
+      release();
+      busyNow.current = false;
+      setBusy(false);
+    };
+  }
+
+  async function load() {
+    // Reading the pending list writes nothing, so it does not hold the household page (§互斥): an endpoint that never
+    // answers keeps only this card waiting. It still waits for this card's own write and that write for it, and an
+    // answer after this card went (another household, another page) lands nowhere.
+    const finish = start('read');
+    if (!finish) return;
     try {
-      const response = await appFetch(path);
+      const response = await scope.fetch(path);
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       setPending(await response.json() as PendingInvitation[]);
       resetLinkFeedback();
@@ -78,16 +105,17 @@ export default function HouseholdInvitations({ householdId, householdName }: {
     } catch {
       setError('無法載入待處理的邀請，請再試一次。');
     } finally {
-      setBusy(false);
+      finish();
     }
   }
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setBusy(true);
-    setError('');
+    if (!email.trim()) return;
+    const finish = start('write');
+    if (!finish) return;
     try {
-      const response = await appFetch(path, {
+      const response = await scope.fetch(path, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: email.trim() }),
@@ -101,15 +129,15 @@ export default function HouseholdInvitations({ householdId, householdName }: {
     } catch {
       setError('無法建立邀請，請再試一次。');
     } finally {
-      setBusy(false);
+      finish();
     }
   }
 
   async function revoke(id: string) {
-    setBusy(true);
-    setError('');
+    const finish = start('write');
+    if (!finish) return;
     try {
-      const response = await appFetch(`${path}/${id}`, { method: 'DELETE' });
+      const response = await scope.fetch(`${path}/${id}`, { method: 'DELETE' });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       setPending((current) => current!.filter((invitation) => invitation.id !== id));
       if (issued?.id === id) {
@@ -119,7 +147,7 @@ export default function HouseholdInvitations({ householdId, householdName }: {
     } catch {
       setError('無法撤銷邀請，請確認邀請狀態後再試。');
     } finally {
-      setBusy(false);
+      finish();
     }
   }
 
@@ -195,16 +223,21 @@ export default function HouseholdInvitations({ householdId, householdName }: {
   }
 
   return <div className="stack">
-    <button className="secondary" disabled={busy} onClick={() => void load()}>
+    <button className="secondary" disabled={held} onClick={() => void load()}>
       {pending === null ? '管理家庭邀請' : '重新載入待處理邀請'}
     </button>
     {error && <p role="alert">{error}</p>}
     {pending !== null && <>
       <form className="form-grid" onSubmit={create}>
         <label className="full">受邀者的 Google Email
-          <input type="email" value={email} maxLength={254} required onChange={(event) => setEmail(event.target.value)} />
+          {/* Read-only while anything holds the page: a step whose discard was agreed (joining, another write, this card's
+            own) would otherwise lose what is typed meanwhile without asking (§草稿的生命週期). */}
+          <input ref={emailRef} type="email" value={email} maxLength={254} required readOnly={scope.locked} onChange={(event) => {
+            scope.edited('invitation', event.currentTarget);
+            setEmail(event.target.value);
+          }} />
         </label>
-        <button className="primary" disabled={busy || !email.trim()}>建立邀請</button>
+        <button className="primary" disabled={held || !email.trim()}>建立邀請</button>
       </form>
       {issued && <div className="invite-link">
         <label htmlFor={inviteLinkId}>邀請連結
@@ -232,7 +265,7 @@ export default function HouseholdInvitations({ householdId, householdName }: {
               <strong>{invitation.email}</strong>
               <p>到期 <time dateTime={invitation.expiresAt}>{new Date(invitation.expiresAt).toLocaleString('zh-TW')}</time></p>
             </div>
-            <button className="secondary" disabled={busy} onClick={() => void revoke(invitation.id)}>撤銷邀請</button>
+            <button className="secondary" disabled={held} onClick={() => void revoke(invitation.id)}>撤銷邀請</button>
           </li>)}
         </ul>}
     </>}

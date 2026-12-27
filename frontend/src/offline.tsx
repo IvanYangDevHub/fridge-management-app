@@ -22,11 +22,17 @@ const settleDelay = 2000;
 const fadeDuration = 180;
 const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 
-export function useConnection(sync: () => Promise<boolean>, startOffline = false): Connection {
+/**
+ * `sync` reads everything again; `live()` stays true only while the network has not dropped since this run began, so a
+ * read inside it (the household list) can tell its answer belongs to a connection that is gone (§其他掛載邊界).
+ */
+export function useConnection(sync: (live: () => boolean) => Promise<boolean>, startOffline = false): Connection {
   const [status, setStatus] = useState<ConnectionStatus>(() => startOffline || !navigator.onLine ? 'offline' : 'online');
   const current = useRef(status);
-  const running = useRef<Promise<boolean> | null>(null);
-  // Bumped when the network drops, so a sync that started before cannot report the connection as back.
+  /** The run in flight, shared by every trigger; let go once the network drops, so it only ever belongs to the connection now. */
+  const running = useRef<{ promise: Promise<boolean>; abandon: () => void; live: () => boolean } | null>(null);
+  // Bumped when the network drops (an `offline` event or a request that could not reach the server), so a sync that
+  // started before can neither report the connection as back nor apply what it still reads (its session check).
   const generation = useRef(0);
   const syncNow = useRef(sync);
   syncNow.current = sync;
@@ -36,29 +42,51 @@ export function useConnection(sync: () => Promise<boolean>, startOffline = false
     setStatus(next);
   }, []);
 
+  /**
+   * The run in flight is over: its `live()` turns false at once, so nothing it still reads applies, and whoever waits
+   * on it (a retry button) is free for the next run, which starts at once rather than after the old one's requests.
+   */
+  const drop = useCallback((next: ConnectionStatus) => {
+    generation.current++;
+    running.current?.abandon();
+    running.current = null;
+    change(next);
+  }, [change]);
+
   const reconnect = useCallback(() => {
-    if (running.current) return running.current;
+    // A run begun before the network dropped again belongs to a connection that is gone: drop() let it go, so it never
+    // stands in for a new one.
+    if (running.current) return running.current.promise;
     if (current.current !== 'offline' && current.current !== 'failed') return Promise.resolve(true);
     const run = generation.current;
+    const live = () => generation.current === run;
     change('syncing');
+    let abandon = () => {};
+    const superseded = new Promise<boolean>((resolve) => { abandon = () => resolve(false); });
     // A sync that throws or rejects counts as failed, so the bar leaves "syncing" and retrying starts a new run.
-    const promise = new Promise<boolean>((resolve) => resolve(syncNow.current())).catch(() => false).then((ok) => {
+    const synced = new Promise<boolean>((resolve) => resolve(syncNow.current(live))).catch(() => false);
+    const promise = Promise.race([synced, superseded]).then((ok) => {
+      // A run the network dropped during was already let go by drop(); otherwise it is still the one running.
+      if (!live()) return false;
       running.current = null;
-      if (generation.current !== run) return false;
       change(ok ? 'done' : navigator.onLine ? 'failed' : 'offline');
       return ok;
     });
-    running.current = promise;
+    running.current = { promise, abandon, live };
     return promise;
   }, [change]);
 
   useEffect(() => {
-    function lost() {
-      generation.current++;
-      change('offline');
-    }
-    // A sync reads through the same requests; its own failures are reported by its result instead.
-    const failedRequest = () => { if (current.current !== 'syncing') change('offline'); };
+    const lost = () => drop('offline');
+    /**
+     * A request that could not reach the server ends the run in flight as the `offline` event does (§其他掛載邊界): its
+     * session check, still unanswered, may no longer apply. One the run sent itself (the event names the run) fails it,
+     * with its retry, as its result would have; any other request means the network is gone.
+     */
+    const failedRequest = (event: Event) => {
+      const own = running.current !== null && (event as CustomEvent<unknown>).detail === running.current.live;
+      drop(own && navigator.onLine ? 'failed' : 'offline');
+    };
     const back = () => void reconnect();
     const visible = () => { if (document.visibilityState === 'visible') void reconnect(); };
     window.addEventListener('offline', lost);
@@ -71,7 +99,7 @@ export function useConnection(sync: () => Promise<boolean>, startOffline = false
       window.removeEventListener(NETWORK_ERROR_EVENT, failedRequest);
       document.removeEventListener('visibilitychange', visible);
     };
-  }, [change, reconnect]);
+  }, [drop, reconnect]);
 
   useEffect(() => {
     if (status !== 'done' && status !== 'leaving') return;
@@ -236,14 +264,19 @@ export function OfflineRetry({ icon, title, text, retry, hint, takeFocus = false
   const [feedback, setFeedback] = useState('');
   const running = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const card = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   useEffect(() => () => clearTimeout(timer.current), []);
   useLayoutEffect(() => {
     // Replacing content that held focus leaves it on the body; it goes to this notice instead (§3.2).
     if (takeFocus && document.activeElement === document.body) heading.current!.focus();
-    // Once the connection is back this notice gives way to the content; focus on its button goes to the page heading.
-    return () => focusPageHeading(button.current);
+    // Once the connection is back this notice gives way to the content: focus that goes with it (on its heading or its
+    // button) moves to the page heading; focus the family put elsewhere stays there.
+    const notice = card.current!;
+    return () => {
+      if (notice.contains(document.activeElement)) document.querySelector<HTMLElement>('main h1')?.focus();
+    };
   }, []);
 
   async function press() {
@@ -262,7 +295,7 @@ export function OfflineRetry({ icon, title, text, retry, hint, takeFocus = false
     timer.current = setTimeout(() => setFeedback('仍然沒有網路，請連線後再試。'), 50);
   }
 
-  return <div className="card empty offline-empty">
+  return <div ref={card} className="card empty offline-empty">
     <div className="empty-icon">{icon}</div>
     <h2 ref={heading} tabIndex={-1}>{title}</h2>
     <p>{text}</p>

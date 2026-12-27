@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { CopyField } from './HouseholdMcpTokens';
-import { appFetch, UNAUTHORIZED_EVENT } from './network';
+import { useHouseholdScope } from './householdScope';
+import { UNAUTHORIZED_EVENT } from './network';
 import { cleanName } from './oauth';
 import { Banner } from './ui';
 
@@ -34,8 +35,8 @@ function identify(item: Grant, grants: Grant[]) {
   return `${client}，授權識別碼 ${item.grantId.slice(0, length)}`;
 }
 
-export default function HouseholdOAuthGrants({ userId, householdId, householdName, onForbidden }: {
-  userId: string | undefined; householdId: string; householdName: string; onForbidden: () => void;
+export default function HouseholdOAuthGrants({ userId, householdId, householdName, onMissed, onForbidden }: {
+  userId: string | undefined; householdId: string; householdName: string; onMissed?: () => void; onForbidden: () => void;
 }) {
   const path = `/api/households/${householdId}/oauth-grants`;
   const [list, setList] = useState<'loading' | 'ready' | 'error' | 'forbidden'>('loading');
@@ -49,6 +50,7 @@ export default function HouseholdOAuthGrants({ userId, householdId, householdNam
   const controller = useRef<AbortController>(null);
   const focus = useRef('');
   const timer = useRef<number>(undefined);
+  const scope = useHouseholdScope();
 
   useLayoutEffect(() => {
     if (!focus.current) return;
@@ -76,16 +78,16 @@ export default function HouseholdOAuthGrants({ userId, householdId, householdNam
     let rows: Grant[] = [];
     try {
       const method = reason === 'revoke' ? 'DELETE' : 'GET';
-      const response = await appFetch(url, { method, signal, cache: 'no-store' });
+      const response = await scope.fetch(url, { method, signal, cache: 'no-store' });
       const isList = response.status === 200 && method === 'GET';
       const missingGrant = method === 'DELETE' && response.status === 404;
       if (isList || missingGrant) {
         const data: Grant[] = isList ? await response.json() : [];
         // Another household member sees a different list and gets 404 for this user's grants.
-        const session = await appFetch('/api/auth/session', { method: 'GET', signal, cache: 'no-store' });
+        const session = await scope.fetch('/api/auth/session', { method: 'GET', signal, cache: 'no-store' });
         if (!session.ok) throw new Error('Session check failed');
         const account = await session.json();
-        if (signal.aborted) return;
+        if (signal.aborted || !scope.alive.current) return;
         if (!userId || account.userId !== userId) {
           window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
           return;
@@ -97,7 +99,7 @@ export default function HouseholdOAuthGrants({ userId, householdId, householdNam
     } catch {
       // Network errors and unreadable lists use the same retry actions.
     }
-    if (signal.aborted) return;
+    if (signal.aborted || !scope.alive.current) return;
     setLock(null);
     if (code === 403) {
       clearTimeout(timer.current);
@@ -143,7 +145,8 @@ export default function HouseholdOAuthGrants({ userId, householdId, householdNam
     }
     window.addEventListener('pageshow', restore);
     return () => {
-      controller.current!.abort();
+      // A revocation already sent is not cut short by leaving the card (§互斥): it keeps the page's lock until answered.
+      if (lock.current !== 'revoke') controller.current!.abort();
       clearTimeout(timer.current);
       window.removeEventListener('pageshow', restore);
     };
@@ -157,6 +160,8 @@ export default function HouseholdOAuthGrants({ userId, householdId, householdNam
 
   function revoke(item: Grant, index: number) {
     if (lock.current) return;
+    const release = scope.begin();
+    if (!release) return;
     setLock('revoke');
     setFailed(false);
     void request(path + '/' + encodeURIComponent(item.grantId), 'revoke', (code) => {
@@ -178,6 +183,9 @@ export default function HouseholdOAuthGrants({ userId, householdId, householdNam
         announce(message);
       });
       if (code === 404) load('removed');
+    }).finally(() => {
+      if (!scope.alive.current) onMissed?.();
+      release();
     });
   }
 
@@ -210,7 +218,7 @@ export default function HouseholdOAuthGrants({ userId, householdId, householdNam
       {open && <div className="confirm-block" id={'oauth-confirm-' + id}>
         <p id={'oauth-prompt-' + id}>撤銷「{name}」（{description}）後，這個 App 無法再用這次授權存取「{householdName}」，而且無法復原。其他授權與 MCP Token 不受影響。</p>
         <div className="confirm-actions">
-          <button id="oauth-confirm-revoke" className={revoking ? 'primary is-busy' : 'primary'} aria-disabled={!!busy}
+          <button id="oauth-confirm-revoke" className={revoking ? 'primary is-busy' : 'primary'} aria-disabled={!!busy || scope.locked}
             onClick={() => revoke(item, index)}>{revoking ? <><i className="spinner" aria-hidden="true" />撤銷中…</> : '確認撤銷'}</button>
           <button id="oauth-cancel" className="secondary" aria-describedby={'oauth-prompt-' + id} aria-disabled={!!busy} onClick={cancel}>取消</button>
         </div>
@@ -240,7 +248,7 @@ export default function HouseholdOAuthGrants({ userId, householdId, householdNam
         </div> : list === 'error' ? <Banner className="banner" title="無法載入已授權的應用程式" text="請確認網路連線後再試一次。">
           <button className="btn danger" onClick={() => load('reload')}>重試</button>
         </Banner> : list === 'forbidden' ? <Banner className="banner" title="無法管理這個家庭的授權" text={`你可能已不是「${householdName}」的成員。請重新載入家庭清單。`}>
-          <button className="btn danger" onClick={onForbidden}>重新載入家庭清單</button>
+          <button className="btn danger" aria-disabled={scope.locked || undefined} onClick={onForbidden}>重新載入家庭清單</button>
         </Banner> : !grants.length ? <p className="muted">還沒有授權任何 AI 應用程式。在支援 MCP 授權的 App 加入上方網址，並在授權頁選擇「{householdName}」後，就會出現在這裡。</p>
           : <ul aria-labelledby={title} aria-busy={busy === 'refresh'}>{grants.map(row)}</ul>}
       </div>

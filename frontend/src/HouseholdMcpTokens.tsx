@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { flushSync } from 'react-dom';
-import { appFetch } from './network';
+import { useDraft, useHouseholdScope } from './householdScope';
 import { Banner, icons } from './ui';
 
 const MCP_TOKEN_LIMIT = 10;
@@ -122,8 +122,8 @@ function Connection({ issued, announce, onCopied }: { onCopied: () => void; issu
   </>;
 }
 
-export default function HouseholdMcpTokens({ householdId, householdName, onForbidden }: {
-  householdId: string; householdName: string; onForbidden: () => void;
+export default function HouseholdMcpTokens({ householdId, householdName, revision = 0, onMissed, onForbidden }: {
+  householdId: string; householdName: string; revision?: number; onMissed?: () => void; onForbidden: () => void;
 }) {
   const path = `/api/households/${householdId}/mcp-tokens`;
   const [list, setList] = useState<'loading' | 'ready' | 'error' | 'forbidden'>('loading');
@@ -135,6 +135,11 @@ export default function HouseholdMcpTokens({ householdId, householdName, onForbi
   const [live, setLive] = useState('');
   const [busy, setBusy] = useState<Busy>(null);
   const [candidates, setCandidates] = useState<Candidates | null>(null);
+  /**
+   * The name in the field was sent and its outcome is still awaited: the POST, or the check of the list that follows an
+   * unanswered one. A refresh the family asks for, or one after a definite refusal (409), sends no name.
+   */
+  const [sent, setSent] = useState(false);
   // A hide prompt temporarily covers the active DELETE target. Keep its ID and
   // error so cancelling or finishing the hide can restore that row's confirmation.
   const [confirmId, setConfirmId] = useState('');
@@ -151,6 +156,12 @@ export default function HouseholdMcpTokens({ householdId, householdName, onForbi
   const disabled = list !== 'ready' || full;
   const creating = busy === 'create' || busy === 'verify';
   const refreshing = busy === 'refresh' || busy === 'verify';
+  const scope = useHouseholdScope();
+  const nameField = useRef<HTMLInputElement>(null);
+  // A token name not sent yet goes with this card; once sent it is no longer a draft, so switching households while
+  // the token is generated still aborts it without asking (§其他掛載邊界). Only the sending itself counts: a refresh of
+  // the list (even one showing 確認中…) leaves the name in the field unsent.
+  useDraft('token', name.trim() !== '' && !sent, () => setName(''), nameField);
 
   useLayoutEffect(() => {
     if (!focus.current) return;
@@ -192,6 +203,7 @@ export default function HouseholdMcpTokens({ householdId, householdName, onForbi
   function reset() {
     invalidate();
     setBusy(null);
+    setSent(false);
     setIssued(null);
     clearConfirmation();
     setError('');
@@ -208,16 +220,20 @@ export default function HouseholdMcpTokens({ householdId, householdName, onForbi
     let status = 0;
     let data: T | undefined;
     try {
-      const response = await appFetch(url, { ...init, signal });
-      if (response.ok && response.status !== 204) data = await response.json();
+      const response = await scope.fetch(url, { ...init, signal });
       status = response.status;
+      if (response.ok && status !== 204) data = await response.json();
     } catch {
-      // A missing or unreadable POST response leaves the outcome unknown.
+      // Keep any received status for metadata invalidation even when the secret is unreadable.
     }
-    if (signal.aborted) return;
+    // A transport may finish a POST even after abort. Only invalidate metadata, never forward the secret.
+    if (!scope.alive.current && (init.method === 'DELETE' || status === 201)) onMissed?.();
+    if (signal.aborted || !scope.alive.current) return;
     setLock(null);
     if (status === 403) {
       reset();
+      // The form goes with the permission (§403): its name is not kept as a draft nobody can see, edit or focus.
+      setName('');
       pending.current = null;
       setCandidates(null);
       setTokens([]);
@@ -245,6 +261,7 @@ export default function HouseholdMcpTokens({ householdId, householdName, onForbi
     setError(reason === 'limit' ? '已達 10 把上限，正在更新清單…'
       : snapshot ? '沒有收到伺服器回應，正在確認 Token 是否已產生…' : '');
     void request<Token[]>(path, {}, (code, rows) => {
+      setSent(false);
       if (code !== 200 || !Array.isArray(rows)) {
         setList('error');
         setError(snapshot ? '無法確認 Token 是否已產生。請重新載入清單後再確認。' : '');
@@ -283,6 +300,15 @@ export default function HouseholdMcpTokens({ householdId, householdName, onForbi
     });
   }
 
+  const seenRevision = useRef(revision);
+  useLayoutEffect(() => {
+    if (seenRevision.current === revision || (busy && busy !== 'refresh')) return;
+    seenRevision.current = revision;
+    clearConfirmation();
+    setList('loading');
+    load('initial');
+  }, [revision, busy]);
+
   useLayoutEffect(() => {
     load('initial');
     function leave() {
@@ -294,7 +320,9 @@ export default function HouseholdMcpTokens({ householdId, householdName, onForbi
     window.addEventListener('pagehide', leave);
     window.addEventListener('pageshow', restore);
     return () => {
-      invalidate();
+      // A revocation already sent is not cut short by leaving the card (§互斥): it keeps the page's lock until answered.
+      if (lock.current === 'revoke') window.clearTimeout(timer.current);
+      else invalidate();
       window.removeEventListener('pagehide', leave);
       window.removeEventListener('pageshow', restore);
     };
@@ -309,7 +337,11 @@ export default function HouseholdMcpTokens({ householdId, householdName, onForbi
       focus.current = 'mcp-name';
       return;
     }
+    // The one write switching households may abort: it holds the page's lock as a cancellable one.
+    const release = scope.begin(true);
+    if (!release) return;
     setLock('create');
+    setSent(true);
     clearConfirmation();
     setCandidates(null);
     setStatus('');
@@ -321,6 +353,7 @@ export default function HouseholdMcpTokens({ householdId, householdName, onForbi
     }, (code, result) => {
       if (code === 201 && result?.token) {
         pending.current = null;
+        setSent(false);
         // Never keep the POST response in the list after the reveal is dismissed.
         const { token, mcpEndpoint, ...metadata } = result;
         setTokens([metadata, ...tokens]);
@@ -335,12 +368,13 @@ export default function HouseholdMcpTokens({ householdId, householdName, onForbi
         return;
       }
       pending.current = null;
+      setSent(false);
       if (code === 409) load('limit');
       else if (code === 400) {
         setError(invalidName);
         focus.current = 'mcp-name';
       } else setError('無法產生 Token，請再試一次。');
-    });
+    }).finally(release);
   }
 
   function hide() {
@@ -362,6 +396,8 @@ export default function HouseholdMcpTokens({ householdId, householdName, onForbi
 
   function revoke(item: Token, index: number) {
     if (lock.current) return;
+    const release = scope.begin();
+    if (!release) return;
     setLock('revoke');
     setFailedId('');
     void request(`${path}/${item.id}`, { method: 'DELETE' }, (code) => {
@@ -385,7 +421,7 @@ export default function HouseholdMcpTokens({ householdId, householdName, onForbi
       const next = remaining[index] ?? remaining[index - 1];
       if (!hideOpen.current) focus.current = next ? `mcp-revoke-${next.id}` : 'mcp-name';
       if (code === 404) load('removed');
-    });
+    }).finally(release);
   }
 
   function row(item: Token, index: number) {
@@ -415,7 +451,7 @@ export default function HouseholdMcpTokens({ householdId, householdName, onForbi
       {confirming && <div className="confirm-block" id={`mcp-confirm-${id}`}>
         <p id={`mcp-prompt-${id}`}>撤銷「{name}」（<code className="mcp-prefix">{tokenPrefix}…</code>）後，Agent 無法再用這把 Token 發出新請求，而且無法復原。之後要再連線，需要產生新的 Token。</p>
         <div className="confirm-actions">
-          <button id="mcp-confirm-revoke" className={revoking ? 'primary is-busy' : 'primary'} aria-disabled={!!busy}
+          <button id="mcp-confirm-revoke" className={revoking ? 'primary is-busy' : 'primary'} aria-disabled={!!busy || scope.locked}
             onClick={() => revoke(item, index)}>{revoking ? <><i className="spinner" aria-hidden="true" />撤銷中…</> : '確認撤銷'}</button>
           <button id="mcp-cancel" className="secondary" aria-describedby={`mcp-prompt-${id}`} aria-disabled={!!busy} onClick={cancel}>取消</button>
         </div>
@@ -445,14 +481,18 @@ export default function HouseholdMcpTokens({ householdId, householdName, onForbi
           focus.current = 'mcp-hide-cancel';
         }}>我已複製，隱藏 Token</button>}
       </div> : list !== 'forbidden' && <form className="form-grid mcp-create" id="mcp-form" noValidate onSubmit={create}>
-        <label className="full">Token 名稱<input id="mcp-name" maxLength={MCP_TOKEN_NAME_MAX} placeholder="例如 Grok Bot"
-          autoComplete="off" enterKeyHint="done" value={name} disabled={disabled} readOnly={!!busy && !disabled}
+        <label className="full">Token 名稱<input ref={nameField} id="mcp-name" maxLength={MCP_TOKEN_NAME_MAX} placeholder="例如 Grok Bot"
+          autoComplete="off" enterKeyHint="done" value={name} disabled={disabled} readOnly={(!!busy || scope.locked) && !disabled}
           aria-describedby={['mcp-name-hint', full && 'mcp-limit', error && 'mcp-create-error'].filter(Boolean).join(' ')}
-          aria-invalid={error === invalidName} onChange={(event) => { setName(event.target.value); setError(''); }} />
+          aria-invalid={error === invalidName} onChange={(event) => {
+            scope.edited('token', event.currentTarget);
+            setName(event.target.value);
+            setError('');
+          }} />
           <small id="mcp-name-hint">用來分辨是哪個 Agent 在連線，最多 50 字。</small></label>
         {full && <p className="mcp-limit" id="mcp-limit">{icons.alert}<span>{limitMessage}</span></p>}
         <button className={creating ? 'primary is-busy' : 'primary'} id="mcp-submit" type="submit"
-          disabled={disabled || (!busy && !name.trim())} aria-disabled={!!busy}>
+          disabled={disabled || (!busy && !name.trim())} aria-disabled={!!busy || scope.locked}>
           {creating ? <><i className="spinner" aria-hidden="true" />{busy === 'create' ? '產生中…' : '確認中…'}</> : '產生 Token'}
         </button>
         {error && <p className="field-error" role={refreshing ? 'status' : 'alert'} id="mcp-create-error">{error}</p>}
@@ -485,7 +525,7 @@ export default function HouseholdMcpTokens({ householdId, householdName, onForbi
         </div> : list === 'error' ? <Banner className="banner" title="無法載入 Token 清單" text="請確認網路連線後再試一次。">
           <button className="btn danger" onClick={() => load('retry')}>重試</button>
         </Banner> : list === 'forbidden' ? <Banner className="banner" title="無法管理這個家庭的 Token" text={`你可能已不是「${householdName}」的成員。請重新載入家庭清單。`}>
-          <button className="btn danger" onClick={onForbidden}>重新載入家庭清單</button>
+          <button className="btn danger" aria-disabled={scope.locked || undefined} onClick={onForbidden}>重新載入家庭清單</button>
         </Banner> : !tokens.length ? <p className="muted">尚未建立 API Token。產生一把後，Agent 就能連線到「{householdName}」。</p>
           : <ul aria-labelledby="mcp-list-title" aria-busy={refreshing}>{tokens.map(row)}</ul>}
       </div>

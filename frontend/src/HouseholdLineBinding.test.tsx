@@ -42,8 +42,16 @@ test('members generate a private LINE command for the household they select and 
   expect(generate()).toBeDisabled();
   expect(fetcher).toHaveBeenCalledWith('/api/households/home/line-binding', { method: 'POST' });
 
-  await user.selectOptions(selection, 'cottage');
+  // A blocking write (§互斥): its POST is not aborted, so switching households waits until it is answered.
+  expect(selection).toBeDisabled();
+  fireEvent.change(selection, { target: { value: 'cottage' } });
+  expect(screen.getByText('將 LINE 綁定到「台中家」後，到期查詢與提醒都會使用這個家庭。')).toBeInTheDocument();
   await act(async () => finishHome(json({ command: '綁定 private-home-code' })));
+  expect(screen.getByLabelText('LINE 綁定指令')).toHaveValue('綁定 private-home-code');
+  expect(selection).toBeEnabled();
+
+  // Switching afterwards never shows the previous household's command.
+  await user.selectOptions(selection, 'cottage');
   expect(screen.queryByLabelText('LINE 綁定指令')).not.toBeInTheDocument();
   expect(screen.getByText('將 LINE 綁定到「台北家」後，到期查詢與提醒都會使用這個家庭。')).toBeInTheDocument();
   await user.click(generate());

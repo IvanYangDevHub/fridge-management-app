@@ -399,15 +399,18 @@ test('a profile save that cannot reach the server takes the household page offli
   expect(screen.queryByText('無法儲存個人資料，請再試一次。')).toBeNull();
 });
 
-test('a body that is not JSON is a failure the family can retry', async () => {
+test('a body that is not JSON is a failure the family can retry once the session shows the save did not land', async () => {
   const server = serve();
   server.handle = (call) => call.method === 'PUT' ? new Response('<html>', { status: 200 }) : undefined;
   const user = userEvent.setup();
   render(<AuthApp />);
   const account = await accountCard();
   await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  await user.type(within(account).getByLabelText('顯示名稱'), '醬');
   await user.click(within(account).getByRole('button', { name: '儲存' }));
   expect(await within(account).findByText('無法儲存個人資料，請再試一次。')).toBeInTheDocument();
+  // The session was read back before offering the retry, and it still has the old name.
+  expect(server.calls.filter((call) => call.path === '/api/auth/session' && call.init?.cache === 'no-store' && call.init.signal)).not.toHaveLength(0);
 });
 
 test('a profile answer for another account keeps the draft and fails, and one after signing out changes nothing', async () => {
@@ -638,19 +641,19 @@ test('before the household list is read the own row is still on the way: no stan
   };
   const user = userEvent.setup();
   render(<AuthApp />);
-  const account = await accountCard();
-  // Not knowing yet whether there is a household is not having none.
+  expect(await screen.findByText('正在載入家庭…')).toBeInTheDocument();
+  // Not knowing yet whether there is a household is not having none; the account card waits with the household list.
   expect(document.querySelector('.household-chip')).not.toHaveTextContent('尚未建立家庭');
+  expect(screen.queryByRole('heading', { name: '帳號' })).toBeNull();
+
+  await act(async () => finishHouseholds(json(server.households)));
+  expect(document.querySelector('.household-chip')).toHaveTextContent('木村家的冰箱');
+  const account = await accountCard();
   await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
   expect(within(account).getByText('正在確認個人資料…')).toBeInTheDocument();
   expect(within(account).queryByText('無法確認原有資料，儲存後會套用到所有家庭。')).toBeNull();
   expect(within(account).queryByRole('button', { name: '使用此名稱' })).toBeNull();
-  expect(within(account).queryByRole('button', { name: '使用飯糰' })).toBeNull();
   expect(within(account).getByRole('button', { name: '儲存' })).toBeDisabled();
-
-  await act(async () => finishHouseholds(json(server.households)));
-  expect(document.querySelector('.household-chip')).toHaveTextContent('木村家的冰箱');
-  expect(within(account).getByText('正在確認個人資料…')).toBeInTheDocument();
   expect(within(account).queryByRole('button', { name: '使用飯糰' })).toBeNull();
   await act(async () => finishMembers(json([ownRow('owner'), kazu])));
   await waitFor(() => expect(within(account).getByLabelText('顯示名稱')).toHaveValue('小葵'));
@@ -663,26 +666,28 @@ test('before the household list is read the own row is still on the way: no stan
   expect(puts(server)[0].body).toEqual({ displayName: '小葵', avatarId: 'milk' });
 });
 
-test('a household list that fails before it is ever read leaves the profile unconfirmed, field by field', async () => {
+test('a household list that fails before it is ever read hides the account card until a retry reads it', async () => {
   const server = serve();
-  server.session = { userId: 'aoi', email: 'aoi.k@example.com', canClaimLegacy: false };
+  server.session = { userId: 'aoi', email: 'aoi.k@example.com', canClaimLegacy: true };
   server.handle = (call) => call.path === '/api/households' && call.method === 'GET' ? empty(500) : undefined;
   const user = userEvent.setup();
   render(<AuthApp />);
   expect(await screen.findByText('無法載入家庭')).toBeInTheDocument();
   expect(document.querySelector('.household-chip')).not.toHaveTextContent('尚未建立家庭');
+  // Neither the account (its editor, sign-out and deletion) nor claiming shows on a household list that is not verified.
+  expect(screen.queryByRole('heading', { name: '帳號' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '登出' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '認領舊家庭' })).toBeNull();
+
+  server.handle = undefined;
+  await user.click(screen.getByRole('button', { name: '重試' }));
   const account = await accountCard();
   await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
-  expect(within(account).queryByText('正在確認個人資料…')).toBeNull();
-  expect(within(account).getAllByText('無法確認原有資料，儲存後會套用到所有家庭。')).not.toHaveLength(0);
-  await user.click(within(account).getByRole('button', { name: '使用此名稱' }));
-  await user.click(within(account).getByRole('button', { name: '使用飯糰' }));
-  await user.click(within(account).getByRole('button', { name: '儲存' }));
-  expect(await within(account).findByText('個人資料已儲存，已套用到所有家庭。')).toBeInTheDocument();
-  expect(puts(server)[0].body).toEqual({ displayName: 'aoi.k', avatarId: 'onigiri' });
+  await waitFor(() => expect(within(account).getByLabelText('顯示名稱')).toHaveValue('小葵'));
+  expect(screen.getByRole('button', { name: '認領舊家庭' })).toBeInTheDocument();
 });
 
-test('a permission check whose household list fails leaves the profile unconfirmed instead of waiting for a roster no longer shown', async () => {
+test('a permission check whose household list fails hides the account card instead of waiting for a roster no longer shown', async () => {
   const server = serve();
   server.session = { userId: 'aoi', email: 'aoi.k@example.com', canClaimLegacy: false };
   let finishMembers!: (response: Response) => void;
@@ -690,7 +695,7 @@ test('a permission check whose household list fails leaves the profile unconfirm
   server.handle = (call) => {
     if (call.path === '/api/households/home/members' && !finishMembers)
       return new Promise<Response>((resolve) => { finishMembers = resolve; });
-    if (call.path === '/api/households' && call.method === 'GET' && ++reads > 1) return empty(500);
+    if (call.path === '/api/households' && call.method === 'GET' && ++reads === 2) return empty(500);
   };
   const user = userEvent.setup();
   render(<AuthApp />);
@@ -703,16 +708,17 @@ test('a permission check whose household list fails leaves the profile unconfirm
   await act(async () => finishMembers(empty(403)));
   expect(await screen.findByText('無法載入家庭')).toBeInTheDocument();
   expect(reads).toBe(2);
-  expect(within(account).queryByText('正在確認個人資料…')).toBeNull();
-  expect(within(account).getAllByText('無法確認原有資料，儲存後會套用到所有家庭。')).not.toHaveLength(0);
-  await user.click(within(account).getByRole('button', { name: '使用此名稱' }));
-  await user.click(within(account).getByRole('button', { name: '使用飯糰' }));
-  await user.click(within(account).getByRole('button', { name: '儲存' }));
-  expect(await within(account).findByText('個人資料已儲存，已套用到所有家庭。')).toBeInTheDocument();
-  expect(puts(server)[0].body).toEqual({ displayName: 'aoi.k', avatarId: 'onigiri' });
+  expect(account).not.toBeInTheDocument();
+  expect(screen.queryByRole('heading', { name: '帳號' })).toBeNull();
+  // Read again, the roster confirms the profile.
+  await user.click(screen.getByRole('button', { name: '重試' }));
+  const again = await accountCard();
+  await user.click(within(again).getByRole('button', { name: '編輯個人資料' }));
+  await waitFor(() => expect(within(again).getByLabelText('顯示名稱')).toHaveValue('小葵'));
+  expect(within(again).queryByText('正在確認個人資料…')).toBeNull();
 });
 
-test('a household list read again that fails while the roster is on the way leaves the profile unconfirmed', async () => {
+test('a household list read again that fails while the roster is on the way hides the account card', async () => {
   const server = serve();
   server.session = { userId: 'aoi', email: 'aoi.k@example.com', canClaimLegacy: false };
   let fail = false;
@@ -731,9 +737,11 @@ test('a household list read again that fails while the roster is on the way leav
   await act(async () => { window.dispatchEvent(new Event('offline')); });
   await act(async () => { window.dispatchEvent(new Event('online')); });
   expect(await screen.findByText('無法載入家庭')).toBeInTheDocument();
-  await user.click(within(await accountCard()).getByRole('button', { name: '編輯個人資料' }));
-  expect(within(await accountCard()).queryByText('正在確認個人資料…')).toBeNull();
-  expect(within(await accountCard()).getAllByText('無法確認原有資料，儲存後會套用到所有家庭。')).not.toHaveLength(0);
+  expect(screen.queryByRole('heading', { name: '帳號' })).toBeNull();
+  // The reconnect failed on the household list, so a retry reconnects, and the card returns with the list.
+  fail = false;
+  await user.click(screen.getByRole('button', { name: '重試' }));
+  expect(await accountCard()).toBeInTheDocument();
 });
 
 test('a roster read again after a transfer that fails no longer confirms the profile with the row it kept', async () => {
@@ -951,8 +959,8 @@ test('while permissions are checked after a refused write, the row read before c
   await user.click(screen.getByRole('button', { name: '確認移除成員' }));
   expect(await screen.findByText('正在載入家庭…')).toBeInTheDocument();
   expect(within(account).queryByText('小葵', { selector: 'strong' })).toBeNull();
-  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
-  expect(within(account).getByText('正在確認個人資料…')).toBeInTheDocument();
+  // R2-01: nor can a profile be opened while the household list is checked.
+  expect(within(account).getByRole('button', { name: '編輯個人資料' })).toBeDisabled();
 });
 
 test.each(['delete', 'create'] as const)('a %s answered after a permission check already opened the next household keeps that roster confirming the profile', async (write) => {
@@ -1018,14 +1026,22 @@ async function sendWrite(server: ReturnType<typeof serve>, write: Write, answer:
   await waitFor(() => expect(puts(server, writes[write].path)).toHaveLength(1));
 }
 
-test.each(Object.keys(writes) as Write[])('a %s answered 200 with a body that cannot be applied shows the failure and goes nowhere offline', async (write) => {
+test.each(Object.keys(writes) as Write[])('a %s answered 200 with a body that cannot be applied, read back without it, shows the failure and goes nowhere offline', async (write) => {
   const server = serve();
   render(<AuthApp />);
   await accountCard();
   await screen.findByRole('button', { name: '編輯角色標籤' });
   const events = countEvents();
-  await sendWrite(server, write, () => json(null));
+  // R2-06: such a body says nothing about whether the write landed, so it is read back; somebody else's value is there.
+  await sendWrite(server, write, () => {
+    if (write === 'profile') server.session!.displayName = '小桃';
+    else if (write === 'rename') server.households[0].name = '別的名字';
+    else server.members.home[0].roleLabel = '別的';
+    return json(null);
+  });
   expect(await screen.findByText(writes[write].failure)).toBeInTheDocument();
+  expect(server.calls.filter((call) => call.init?.cache === 'no-store' && call.method === 'GET')).not.toHaveLength(0);
+  expect(puts(server, writes[write].path)).toHaveLength(1);
   expect(screen.getByRole('button', { name: '重試' })).toBeEnabled();
   expect(screen.queryByRole('heading', { name: '家庭設定需要網路連線' })).toBeNull();
   expect(events).toEqual({ unauthorized: 0, networkError: 0 });
@@ -1036,6 +1052,8 @@ test('a profile save whose request fails without a network error is a failure, n
   render(<AuthApp />);
   await accountCard();
   const events = countEvents();
+  // Somebody else's save meanwhile: reading the session back shows this one did not land.
+  server.session!.displayName = '小桃';
   await sendWrite(server, 'profile', () => { throw new DOMException('aborted', 'AbortError'); });
   expect(await screen.findByText(writes.profile.failure)).toBeInTheDocument();
   expect(events).toEqual({ unauthorized: 0, networkError: 0 });
@@ -1126,4 +1144,19 @@ test('a profile read answered 200 with a body that is not a session is a failure
   expect(await within(account).findByText('無法載入個人資料，請再試一次。')).toBeInTheDocument();
   expect(events).toEqual({ unauthorized: 0, networkError: 0 });
   expect(screen.queryByRole('heading', { name: '家庭設定需要網路連線' })).toBeNull();
+});
+
+test.each(['unreadable', 'another 2xx'])('a profile save whose %s answer comes after signing out reads no session back', async (answer) => {
+  const server = serve();
+  const finish = await sendProfile(server);
+  act(() => { window.dispatchEvent(new Event(UNAUTHORIZED_EVENT)); });
+  expect(await screen.findByRole('heading', { name: '登入' })).toBeInTheDocument();
+  const sessionReads = () => server.calls.filter((call) => call.path === '/api/auth/session').length;
+  const reads = sessionReads();
+  const events = countEvents();
+  await act(async () => finish(answer === 'unreadable' ? new Response('<html>', { status: 200 }) : empty(204)));
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  expect(sessionReads()).toBe(reads);
+  expect(events).toEqual({ unauthorized: 0, networkError: 0 });
+  expect(screen.getByText('登入已過期，請重新登入。')).toBeInTheDocument();
 });

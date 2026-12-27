@@ -192,8 +192,25 @@ test('a late delete cannot affect the next household', async () => {
   fireEvent.click(button('確認撤銷'));
   rerender(<HouseholdOAuthGrants userId="me" key="other" householdId="other" householdName="別家" onForbidden={vi.fn()} />);
   await act(async () => finish(status(204)));
-  expect(fetcher.mock.calls[2][1].signal.aborted).toBe(true);
+  // A revocation already sent runs to its answer (it keeps the household page's lock meanwhile), which lands nowhere.
+  expect(fetcher.mock.calls[2][1].signal.aborted).toBe(false);
   expect(await screen.findByText('撤銷')).toBeVisible();
+});
+
+test('a revocation answered 404 after the card left checks no session for it', async () => {
+  let finish!: (r: Response) => void;
+  const fetcher = initialList([grant]).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }))
+    .mockResolvedValueOnce(json([grant])).mockResolvedValueOnce(json({ userId: 'me' }));
+  const { rerender } = start(fetcher);
+  fireEvent.click(await screen.findByText('撤銷'));
+  fireEvent.click(button('確認撤銷'));
+  rerender(<HouseholdOAuthGrants userId="me" key="other" householdId="other" householdName="別家" onForbidden={vi.fn()} />);
+  expect(await screen.findByText('撤銷')).toBeVisible();
+  const calls = fetcher.mock.calls.length;
+  await act(async () => finish(status(404)));
+  // The card that asked is gone: the check that would confirm its 404 is never sent, with whoever is signed in now.
+  expect(fetcher).toHaveBeenCalledTimes(calls);
+  expect(screen.getByText('撤銷')).toBeVisible();
 });
 
 test('a disabled focus target falls back to the list heading', async () => {

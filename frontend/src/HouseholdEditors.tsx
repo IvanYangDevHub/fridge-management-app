@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { FoodAvatar } from './FoodAvatar';
 import { currentFetch, isNetworkError } from './network';
 import { AVATARS, codePoints, DISPLAY_NAME, HOUSEHOLD_NAME, ROLE_LABEL, textError, type AvatarId, type TextRule } from './profile';
@@ -11,30 +11,109 @@ export type SaveResult = 'saved' | 'invalid' | 'failed' | 'gone';
 
 export const DISCARD_PROMPT = '有尚未儲存的變更，要放棄嗎？';
 
+/** A #64 PUT (or the read that confirms it) never hangs on "儲存中…": after this long its outcome is unknown. */
+export const SAVE_TIMEOUT = 15_000;
+
+/** What applying a value read back means: one that does not say what was saved confirms nothing. */
+const READ_BACK: Record<SaveResult | 'unclear', SaveResult> = { saved: 'saved', invalid: 'invalid', failed: 'failed', gone: 'gone', unclear: 'failed' };
+
 /**
- * Sends one #64 PUT and hands a 200 body to `apply`; other answers become a SaveResult. `apply` returns a result of
- * its own when the 200 cannot count as saved (it names another account or household, or somebody else takes over).
- * A 401 signs out and a lost connection goes offline only while `current()` holds (still the account that saved);
- * only the request itself can be a lost connection: a 200 that cannot be read or applied is a failure to show.
+ * Sends one #64 PUT and hands its 200 body to `apply`; other answers become a SaveResult. `apply` returns a result of
+ * its own when the 200 cannot count as saved (somebody else takes over), or `unclear` when the body does not say what
+ * was saved (it names another account or household, or lacks a field the contract requires).
+ * Only a 200 is the contract's success. When the outcome is unknown (another 2xx, a body that cannot be read or does
+ * not say, no answer in time) the write may have landed, so before the family may send it again `verify` reads the
+ * latest value: one that matches what was sent is applied as saved, anything else is a failure to retry. A read refused
+ * with 403, or one showing that this account's permissions changed, goes to `forbidden` as the PUT's own 403 would, and
+ * a read answered 401 or never reaching the server is `gone` as theirs is. Nothing is ever sent again by itself.
+ * A 401 signs out and a lost connection goes offline only while `current()` holds (still the account that saved).
  */
-export async function saveJson<T>(path: string, body: unknown, apply: (saved: T) => SaveResult | void, forbidden: () => SaveResult,
-  current: () => boolean): Promise<SaveResult> {
-  let response: Response;
-  try {
-    response = await currentFetch(current, path, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  } catch (error) {
-    return isNetworkError(error) ? 'gone' : 'failed';
-  }
-  if (response.ok) {
+export async function saveJson<T>(path: string, body: unknown, apply: (saved: T) => SaveResult | 'unclear' | void, forbidden: () => SaveResult,
+  current: () => boolean, verify: () => Promise<Verified<T>>): Promise<SaveResult> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), SAVE_TIMEOUT);
+  /** What applying a value gives; a value that does not say what was saved is read back once (`unclear`). */
+  const applied = (saved: T): SaveResult | 'unclear' => {
     try {
-      return apply(await response.json() as T) ?? 'saved';
+      return apply(saved) ?? 'saved';
     } catch {
-      return 'failed';
+      return 'unclear';
     }
+  };
+  const confirm = async (): Promise<SaveResult> => {
+    const read = await verify();
+    if (read === 'forbidden') return forbidden();
+    // The value read back confirms the write or nothing: it is never read back again.
+    return typeof read === 'object' ? READ_BACK[applied(read.latest)] : read;
+  };
+  try {
+    let response: Response;
+    try {
+      response = await currentFetch(current, path, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: controller.signal,
+      });
+    } catch (error) {
+      // Only the request itself can be a lost connection; a timeout leaves the outcome unknown.
+      if (isNetworkError(error)) return 'gone';
+      return confirm();
+    }
+    if (response.status === 200) {
+      let saved: T;
+      try {
+        saved = await response.json() as T;
+      } catch {
+        return confirm();
+      }
+      const result = applied(saved);
+      return result === 'unclear' ? confirm() : result;
+    }
+    if (response.ok) return confirm();
+    if (response.status === 400) return 'invalid';
+    if (response.status === 403) return forbidden();
+    return response.status === 401 ? 'gone' : 'failed';
+  } finally {
+    clearTimeout(timer);
   }
-  if (response.status === 400) return 'invalid';
-  if (response.status === 403) return forbidden();
-  return response.status === 401 ? 'gone' : 'failed';
+}
+
+/**
+ * What reading the latest value after an unknown outcome showed: the value the write would have saved, nothing that
+ * confirms it (`failed`), a refusal of the household (`forbidden`), or a sign-out or lost connection (`gone`).
+ */
+export type Verified<T> = { latest: T } | 'failed' | 'forbidden' | 'gone';
+
+/**
+ * Reads the latest value after a PUT whose outcome is unknown; `pick` returns what the write would have saved,
+ * undefined when the server does not show it, or `forbidden` when what it shows contradicts the permissions the write
+ * was sent with (the household gone, another role, this account listed twice), checked before the value itself.
+ * Nothing is read once `current()` no longer holds (`gone`). A read that fails or takes too long confirms nothing; a
+ * 403, a 401 or a lost connection is told apart, so the save hands it to the handler its PUT would have used.
+ */
+export async function readBack<T>(path: string, current: () => boolean, pick: (data: unknown) => T | 'forbidden' | undefined): Promise<Verified<T>> {
+  // Signed out, another account or the page gone since the write was sent: nothing is read with whoever is signed in
+  // now, and somebody else has taken over.
+  if (!current()) return 'gone';
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), SAVE_TIMEOUT);
+  try {
+    let response: Response;
+    try {
+      response = await currentFetch(current, path, { cache: 'no-store', signal: controller.signal });
+    } catch (error) {
+      // Only the request itself can be a lost connection (currentFetch has told the app); a timeout confirms nothing.
+      return isNetworkError(error) ? 'gone' : 'failed';
+    }
+    if (response.status === 403) return 'forbidden';
+    if (response.status === 401) return 'gone';
+    if (response.status !== 200) return 'failed';
+    const latest = pick(await response.json());
+    if (latest === 'forbidden') return 'forbidden';
+    return latest === undefined ? 'failed' : { latest };
+  } catch {
+    return 'failed';
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** True when the browser grows a textarea with its content by itself (CSS field-sizing). */
@@ -62,9 +141,12 @@ type EditorProps = {
   /** The value cannot be sent yet (a profile field still waits for confirmation). */
   blocked?: boolean;
   /** Where focus returns when a discard is refused: the editor reports its last edited control here. */
-  lastField: RefObject<HTMLElement | null>;
-  /** Tells the page whether a save is in flight, so switching and other writes wait. */
-  onSaving: (saving: boolean) => void;
+  onEdit: (field: HTMLElement) => void;
+  /**
+   * Tells the page whether a save is in flight, so switching and other writes wait; false when the page's operation
+   * lock is already held, and the save is then not sent.
+   */
+  onSaving: (saving: boolean) => boolean;
   children?: ReactNode;
 };
 
@@ -72,11 +154,14 @@ type EditorProps = {
  * A single-line value in an auto-growing textarea (§版面): counts code points, refuses line breaks and NUL, never cuts
  * text off, and keeps the draft through every failure.
  */
-function TextEditor({ label, rule, subject, hint, value, onChange, onSave, onCancel, locked, blocked = false, lastField, onSaving, children }: EditorProps) {
+function TextEditor({ label, rule, subject, hint, value, onChange, onSave, onCancel, locked, blocked = false, onEdit, onSaving, children }: EditorProps) {
   const id = useId();
-  const [error, setError] = useState('');
-  const [invalid, setInvalid] = useState(false);
+  /** The value as it is now does not pass (checked on submit, or a 400): cleared as soon as the field changes. */
+  const [fieldError, setFieldError] = useState('');
+  /** The last save failed on the server: its message stays until another submit, and the button offers "重試". */
+  const [serverError, setServerError] = useState('');
   const [failed, setFailed] = useState(false);
+  const error = fieldError || serverError;
   const [saving, setSaving] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
   const form = useRef<HTMLFormElement>(null);
@@ -108,25 +193,26 @@ function TextEditor({ label, rule, subject, hint, value, onChange, onSave, onCan
     if (blocked) return;
     const problem = textError(value, rule);
     if (problem) {
-      setError(problem);
-      setInvalid(true);
+      // The field's own problem replaces a server failure's message; the retry stays offered.
+      setFieldError(problem);
+      setServerError('');
       setFocusOn('field');
       return;
     }
+    if (!onSaving(true)) return;
     setSaving(true);
-    onSaving(true);
-    setError('');
+    setFieldError('');
+    setServerError('');
     setFocusOn('form');
     const result = await onSave(value.trim());
     onSaving(false);
     if (!live.current) return;
     setSaving(false);
     if (result === 'invalid') {
-      setError('請檢查輸入內容後再試一次。');
-      setInvalid(true);
+      setFieldError('請檢查輸入內容後再試一次。');
       setFocusOn('field');
     } else if (result === 'failed') {
-      setError(`無法儲存${subject}，請再試一次。`);
+      setServerError(`無法儲存${subject}，請再試一次。`);
       setFailed(true);
       setFocusOn('error');
     }
@@ -143,10 +229,9 @@ function TextEditor({ label, rule, subject, hint, value, onChange, onSave, onCan
   return <form ref={form} className="stack editor" tabIndex={-1} noValidate aria-busy={saving} onSubmit={(event) => void submit(event)}>
     <div className="field-head"><label htmlFor={id}>{label}</label><small id={`${id}-count`}>{codePoints(value.trim())} / {rule.max} 字</small></div>
     <textarea ref={field} id={id} className="field" rows={1} value={value} required={rule.min > 0} aria-describedby={described}
-      aria-invalid={invalid || undefined} disabled={saving || locked} onKeyDown={enter} onChange={(event) => {
-        lastField.current = event.currentTarget;
-        setInvalid(false);
-        if (!failed) setError('');
+      aria-invalid={Boolean(fieldError) || undefined} disabled={saving || locked} onKeyDown={enter} onChange={(event) => {
+        onEdit(event.currentTarget);
+        setFieldError('');
         onChange(event.target.value);
       }} />
     <p className="hint" id={`${id}-hint`}>{hint}</p>
@@ -159,7 +244,7 @@ function TextEditor({ label, rule, subject, hint, value, onChange, onSave, onCan
   </form>;
 }
 
-type Shared = Pick<EditorProps, 'onCancel' | 'locked' | 'lastField' | 'onSaving'> & { onDirty: (dirty: boolean) => void };
+type Shared = Pick<EditorProps, 'onCancel' | 'locked' | 'onEdit' | 'onSaving'> & { onDirty: (dirty: boolean) => void };
 
 /** Reports whether the draft differs from what is saved, whenever that changes. */
 function useDirty(dirty: boolean, onDirty: (dirty: boolean) => void) {
@@ -189,8 +274,10 @@ const tick = <svg className="tick" viewBox="0 0 24 24" fill="none" stroke="curre
 export type ProfileBase = { displayName?: string; avatarId?: AvatarId };
 
 /** The global display name and portrait, sent together in one PUT so a profile is never half updated. */
-export function ProfileEditor({ base, shownName, checking, onSave, onDirty, ...shared }: Shared & {
+export function ProfileEditor({ base, shownName, checking, paused = false, onSave, onDirty, ...shared }: Shared & {
   base: ProfileBase;
+  /** The household list is being checked again (§強制失效): the draft stays editable, but it cannot be sent meanwhile. */
+  paused?: boolean;
   /** What the account shows while the name is unconfirmed (the e-mail's local part). */
   shownName: string;
   /** The household roster that may still confirm a missing field is loading. */
@@ -231,7 +318,7 @@ export function ProfileEditor({ base, shownName, checking, onSave, onDirty, ...s
     setAvatar(id);
     setPicked(true);
     const button = group.current!.querySelector<HTMLElement>(`[data-avatar=${id}]`)!;
-    shared.lastField.current = button;
+    shared.onEdit(button);
     if (focus) button.focus();
   }
 
@@ -244,7 +331,7 @@ export function ProfileEditor({ base, shownName, checking, onSave, onDirty, ...s
   }
 
   return <TextEditor label="顯示名稱" rule={DISPLAY_NAME} subject="個人資料" hint="名稱和大頭貼會套用到所有家庭。請輸入 1–40 字。" value={name}
-    onChange={(value) => { setName(value); setTyped(true); }} blocked={needName || needAvatar}
+    onChange={(value) => { setName(value); setTyped(true); }} blocked={needName || needAvatar || paused}
     onSave={(displayName) => onSave({ displayName, avatarId: avatar })} {...shared}>
     <strong id={pickId}>選擇大頭貼</strong>
     <div ref={group} className="choices" role="radiogroup" aria-labelledby={pickId} onKeyDown={arrows}>

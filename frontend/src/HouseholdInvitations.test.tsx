@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import HouseholdApp from './HouseholdApp';
+import HouseholdInvitations from './HouseholdInvitations';
 import styles from './styles.css?raw';
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -78,11 +79,15 @@ async function createInvitation() {
   await settle();
 }
 
-/** Opens the invitations, creates one, and switches to fake timers once its link is on screen. */
-async function openWithLink() {
+/**
+ * Opens the invitations, creates one, and switches to fake timers once its link is on screen. `alone` renders the card
+ * by itself, for a household name the household list would not accept (the list must name every household).
+ */
+async function openWithLink(alone = false) {
   const user = userEvent.setup();
-  const view = render(<RouterProvider router={createMemoryRouter(
-    [{ path: '*', element: <HouseholdApp preferredHouseholdId="home" /> }], { initialEntries: ['/household'] })} />);
+  const view = render(alone ? <HouseholdInvitations householdId="home" householdName={householdName} />
+    : <RouterProvider router={createMemoryRouter(
+      [{ path: '*', element: <HouseholdApp preferredHouseholdId="home" /> }], { initialEntries: ['/household'] })} />);
   await user.click(await screen.findByRole('button', { name: '管理家庭邀請' }));
   await user.type(await screen.findByLabelText('受邀者的 Google Email'), 'family@gmail.com');
   await user.click(screen.getByRole('button', { name: '建立邀請' }));
@@ -300,7 +305,7 @@ describe('sharing the invitation link', () => {
     householdName = '';
     const share = vi.fn(async () => {});
     setShare(share);
-    await openWithLink();
+    await openWithLink(true);
     await press(shareButton());
     expect(share).toHaveBeenCalledWith({
       title: '邀請你加入鮮日子',

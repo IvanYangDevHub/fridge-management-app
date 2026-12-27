@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
 import { useRef, useState } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { NETWORK_ERROR_EVENT } from './network';
@@ -45,9 +45,6 @@ test('coming back online syncs once, says so for 2 s, fades out and unlocks writ
   const manual = result.current.reconnect();
   expect(sync).toHaveBeenCalledTimes(1);
   expect(result.current).toMatchObject({ status: 'syncing', readOnly: true });
-  // The sync's own failed requests do not turn it back to offline.
-  fire(NETWORK_ERROR_EVENT);
-  expect(result.current.status).toBe('syncing');
   await act(async () => run.resolve(true));
   expect(await manual).toBe(true);
   expect(result.current).toMatchObject({ status: 'done', readOnly: false });
@@ -60,6 +57,54 @@ test('coming back online syncs once, says so for 2 s, fades out and unlocks writ
   // Online, there is nothing to sync.
   expect(await act(() => result.current.reconnect())).toBe(true);
   expect(sync).toHaveBeenCalledTimes(1);
+});
+
+test('a request failing during a sync ends it at once: its own fails it, with a retry, any other one is offline', async () => {
+  const runs = [deferred(), deferred(), deferred(), deferred()];
+  const lives: (() => boolean)[] = [];
+  const sync = vi.fn((live: () => boolean) => {
+    lives.push(live);
+    return runs[sync.mock.calls.length - 1].promise;
+  });
+  const { result } = renderHook(() => useConnection(sync, true));
+  const failed = (detail?: unknown) => act(() => { window.dispatchEvent(new CustomEvent(NETWORK_ERROR_EVENT, { detail })); });
+
+  // The sync's own request (the event names its run) fails it, as its result would, without waiting for that result.
+  let outcome!: Promise<boolean>;
+  act(() => { outcome = result.current.reconnect(); });
+  await failed(lives[0]);
+  expect(lives[0]()).toBe(false);
+  expect(await outcome).toBe(false);
+  expect(result.current.status).toBe('failed');
+  await act(async () => runs[0].resolve(true));
+  expect(result.current.status).toBe('failed');
+
+  // Another request: the network is gone, and the next run starts at once.
+  act(() => { outcome = result.current.reconnect(); });
+  expect(sync).toHaveBeenCalledTimes(2);
+  await failed();
+  expect(lives[1]()).toBe(false);
+  expect(await outcome).toBe(false);
+  expect(result.current).toMatchObject({ status: 'offline', readOnly: true });
+  act(() => { outcome = result.current.reconnect(); });
+  expect(sync).toHaveBeenCalledTimes(3);
+
+  // Its own request failing with the device offline is offline too.
+  setOnline(false);
+  await failed(lives[2]);
+  expect(await outcome).toBe(false);
+  expect(result.current.status).toBe('offline');
+  setOnline(true);
+
+  // The next sync starts clean, and the ended ones answering late change nothing.
+  act(() => { outcome = result.current.reconnect(); });
+  await act(async () => {
+    runs[1].resolve(true);
+    runs[2].resolve(true);
+    runs[3].resolve(true);
+  });
+  expect(await outcome).toBe(true);
+  expect(result.current.status).toBe('done');
 });
 
 test('with reduced motion the "updated" bar goes away without fading', async () => {
@@ -365,4 +410,51 @@ test('a notice replacing focused content takes focus on its heading; otherwise f
   cleanup();
   render(<OfflineRetry icon={icons.household} title="家庭設定需要網路連線" text="說明" retry={retry} />);
   expect(document.body).toHaveFocus();
+});
+
+function Reconnecting({ sync }: { sync: () => Promise<boolean> }) {
+  const connection = useConnection(sync, true);
+  return <main><h1 tabIndex={-1}>庫存</h1><OfflineBar connection={connection} updatedAt={at} silent={false} />
+    <OfflineRetry icon={icons.wifiOff} title="目前沒有網路" text="本機還沒有可以瀏覽的清單資料。" retry={connection.reconnect} /></main>;
+}
+
+test('a reconnect the network dropped during ends at once for its retry buttons, even with its requests unanswered', async () => {
+  vi.useFakeTimers();
+  const runs: ReturnType<typeof deferred>[] = [];
+  const sync = vi.fn(() => {
+    runs.push(deferred());
+    return runs[runs.length - 1].promise;
+  });
+  render(<Reconnecting sync={sync} />);
+  const notice = () => document.querySelector('.offline-empty .btn')!;
+  // The notice's retry starts a run whose requests never answer.
+  fireEvent.click(notice());
+  expect(notice()).toHaveTextContent('重試中…');
+  fire('offline');
+  await act(async () => vi.advanceTimersByTimeAsync(600));
+  expect(notice()).toHaveTextContent(/^重試$/);
+  expect(notice()).not.toHaveAttribute('aria-disabled');
+  await act(async () => vi.advanceTimersByTimeAsync(50));
+  expect(screen.getByText('仍然沒有網路，請連線後再試。')).toBeInTheDocument();
+  // Pressed again, it starts the new connection's own run.
+  fireEvent.click(notice());
+  expect(sync).toHaveBeenCalledTimes(2);
+  await act(async () => runs[1].resolve(false));
+  await act(async () => vi.advanceTimersByTimeAsync(600));
+  expect(bar()).toHaveTextContent('已恢復連線，但無法更新資料');
+
+  // The bar's retry starts a run that never answers either; the network drops and the next run fails again.
+  const barButton = () => within(bar()).getByRole('button');
+  fireEvent.click(barButton());
+  expect(barButton()).toHaveAttribute('aria-disabled', 'true');
+  fire('offline');
+  await act(async () => vi.advanceTimersByTimeAsync(0));
+  expect(within(bar()).queryByRole('button')).toBeNull();
+  fire('online');
+  expect(sync).toHaveBeenCalledTimes(4);
+  await act(async () => runs[3].resolve(false));
+  expect(barButton()).toHaveTextContent(/^重試$/);
+  expect(barButton()).not.toHaveAttribute('aria-disabled');
+  fireEvent.click(barButton());
+  expect(sync).toHaveBeenCalledTimes(5);
 });

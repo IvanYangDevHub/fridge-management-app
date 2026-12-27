@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import AuthApp from './AuthApp';
+import { UNAUTHORIZED_EVENT } from './network';
 
 const phaseTwo = { mode: 'phase-two', googleClientId: 'test-google-client' };
 const session = { userId: 'alice', email: 'alice@gmail.com', canClaimLegacy: false };
@@ -135,7 +136,7 @@ test('failed household reads and creation can be retried safely', async () => {
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
 
-test.each(['resolve', 'reject'])('signing out ignores a household lookup that later %ss', async (outcome) => {
+test.each(['resolve', 'reject'])('the session ending ignores a household lookup that later %ss', async (outcome) => {
   let finishLookup!: (response: Response) => void;
   let failLookup!: (error: Error) => void;
   let signal!: AbortSignal;
@@ -153,7 +154,12 @@ test.each(['resolve', 'reject'])('signing out ignores a household lookup that la
   vi.stubGlobal('fetch', fetcher);
   render(<AuthApp />);
   expect(await screen.findByText('正在載入家庭…')).toBeInTheDocument();
-  await userEvent.click(screen.getByRole('button', { name: '登出' }));
+  // The skeleton is committed before the app's effects run: the lookup being sent shows they have, so the app now
+  // listens for the session ending.
+  await waitFor(() => expect(fetcher).toHaveBeenCalledWith('/api/households', expect.anything()));
+  // The account card (and its 登出) waits with the household list, so the session ends by itself here.
+  expect(screen.queryByRole('button', { name: '登出' })).toBeNull();
+  act(() => { window.dispatchEvent(new Event(UNAUTHORIZED_EVENT)); });
   expect(await screen.findByRole('heading', { name: '登入' })).toBeInTheDocument();
   expect(signal.aborted).toBe(true);
   await act(async () => {

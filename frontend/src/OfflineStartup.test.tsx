@@ -3,6 +3,7 @@ import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import AuthApp from './AuthApp';
+import { UNAUTHORIZED_EVENT } from './network';
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
 const empty = (status: number) => new Response(null, { status });
@@ -50,6 +51,32 @@ function serve() {
   });
   vi.stubGlobal('fetch', fetcher);
   return server;
+}
+/** The GIS stand-in of Landing.test: the rendered button answers with a credential once clicked. */
+function installGoogle() {
+  let receive: (response: { credential: string }) => void;
+  const initialize = vi.fn(({ callback }: { client_id: string; callback: typeof receive }) => { receive = callback; });
+  const renderButton = vi.fn((node: HTMLElement) => {
+    const button = document.createElement('button');
+    button.textContent = '使用 Google 登入';
+    button.onclick = () => receive({ credential: 'google-token' });
+    node.append(button);
+  });
+  vi.stubGlobal('google', { accounts: { id: { initialize, renderButton } } });
+  return initialize;
+}
+const configCalls = (server: { calls: string[] }) => server.calls.filter((call) => call === 'GET /api/auth/config').length;
+/** Signs in again from the sign-in page: the Google button must have been set up with the real client ID. */
+async function signInAgain(server: ReturnType<typeof serve>, initialize: ReturnType<typeof installGoogle>) {
+  expect(initialize).toHaveBeenLastCalledWith(expect.objectContaining({ client_id: 'client' }));
+  expect(initialize).not.toHaveBeenCalledWith(expect.objectContaining({ client_id: '' }));
+  server.handle = (path) => path === '/api/auth/google'
+    ? json({ userId: 'alice', email: 'alice@gmail.com', canClaimLegacy: false, displayName: 'Alice', avatarId: 'milk' }) : undefined;
+  fireEvent.click(screen.getByRole('button', { name: '使用 Google 登入' }));
+  await settle();
+  expect(server.calls).toContain('POST /api/auth/google');
+  expect(screen.getByText('鮮奶', { selector: 'strong' })).toBeInTheDocument();
+  expect(bar()).toBeNull();
 }
 const setOnline = (online: boolean) => Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => online });
 const tick = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
@@ -633,4 +660,109 @@ test('opened offline on the household page, the page opens only after the sessio
   await settle();
   expect(server.calls.slice(0, 3)).toEqual(['GET /api/auth/config', 'GET /api/auth/session', 'GET /api/households']);
   expect(screen.getByLabelText('目前家庭')).toHaveValue('home');
+});
+
+test('a session that expires while a reconnect checks it stays signed out, whatever that check answers later', async () => {
+  const initialize = installGoogle();
+  const server = await openOffline();
+  server.offline = false;
+  let answer!: () => void;
+  server.handle = (path) => path === '/api/auth/session'
+    ? new Promise<Response>((resolve) => { answer = () => resolve(json({ userId: 'alice', email: 'alice@gmail.com', canClaimLegacy: false })); })
+    : undefined;
+  await act(async () => { window.dispatchEvent(new Event('online')); });
+  await settle();
+  // Another app request is answered 401 before the reconnect's session read.
+  act(() => { window.dispatchEvent(new Event(UNAUTHORIZED_EVENT)); });
+  await settle();
+  expect(screen.getByRole('heading', { name: '登入' })).toBeInTheDocument();
+  server.handle = undefined;
+  await act(async () => answer());
+  await settle();
+  expect(screen.getByRole('heading', { name: '登入' })).toBeInTheDocument();
+  expect(screen.getByText('登入已過期，請重新登入。')).toBeInTheDocument();
+  expect(localStorage.length).toBe(0);
+  expect(server.calls).not.toContain('GET /api/households');
+  // The product mode is read again for the sign-in page, which signs in without reloading.
+  expect(configCalls(server)).toBe(3);
+  await signInAgain(server, initialize);
+  // Online now: a later 401 keeps the client ID it has and reads nothing again.
+  server.handle = undefined;
+  act(() => { window.dispatchEvent(new Event(UNAUTHORIZED_EVENT)); });
+  await settle();
+  expect(screen.getByRole('heading', { name: '登入' })).toBeInTheDocument();
+  expect(configCalls(server)).toBe(3);
+  expect(initialize).toHaveBeenLastCalledWith(expect.objectContaining({ client_id: 'client' }));
+});
+
+test('a session that expires after a slow start opened offline stays signed out when the start answers late', async () => {
+  const initialize = installGoogle();
+  localStorage.setItem(HINT, hint());
+  localStorage.setItem(cacheKey('alice', 'home'), cache([milk], [salt]));
+  const server = serve();
+  let answer!: () => void;
+  server.handle = (path) => path === '/api/auth/session'
+    ? new Promise<Response>((resolve) => {
+      const previous = answer;
+      answer = () => { previous?.(); resolve(json({ userId: 'alice', email: 'alice@gmail.com', canClaimLegacy: false })); };
+    })
+    : undefined;
+  render(<AuthApp />);
+  // Still unanswered after 10 s: the app opens offline, and its reconnect's session read waits as well.
+  await tick(10_000);
+  await settle();
+  expect(screen.getByText('鮮奶', { selector: 'strong' })).toBeInTheDocument();
+  act(() => { window.dispatchEvent(new Event(UNAUTHORIZED_EVENT)); });
+  await settle();
+  expect(screen.getByRole('heading', { name: '登入' })).toBeInTheDocument();
+  server.handle = undefined;
+  await act(async () => answer());
+  await settle();
+  expect(screen.getByRole('heading', { name: '登入' })).toBeInTheDocument();
+  expect(localStorage.length).toBe(0);
+  // The start, its reconnect and the sign-in page's own read.
+  expect(configCalls(server)).toBe(3);
+  await signInAgain(server, initialize);
+});
+
+test('a session that expires offline, with the product mode unreachable, offers a retry and then signs in', async () => {
+  const initialize = installGoogle();
+  const server = await openOffline();
+  let fail!: () => void;
+  server.handle = (path) => path === '/api/auth/config'
+    ? new Promise<Response>((_, reject) => { fail = () => reject(new TypeError('Failed to fetch')); })
+    : undefined;
+  // Two 401s in a row read the product mode once.
+  act(() => { window.dispatchEvent(new Event(UNAUTHORIZED_EVENT)); });
+  act(() => { window.dispatchEvent(new Event(UNAUTHORIZED_EVENT)); });
+  await settle();
+  expect(screen.getByRole('heading', { name: '登入' })).toBeInTheDocument();
+  expect(screen.getByText('登入已過期，請重新登入。')).toBeInTheDocument();
+  expect(configCalls(server)).toBe(2);
+  // Until it answers, Google Identity Services is not set up, and nothing fails yet.
+  expect(initialize).not.toHaveBeenCalled();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  await act(async () => fail());
+  await settle();
+  expect(screen.getByRole('alert')).toHaveTextContent('無法載入 Google 登入，請再試一次。');
+  expect(initialize).not.toHaveBeenCalled();
+  server.handle = undefined;
+  server.offline = false;
+  fireEvent.click(screen.getByRole('button', { name: '重試' }));
+  await settle();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(screen.getByText('登入已過期，請重新登入。')).toBeInTheDocument();
+  expect(configCalls(server)).toBe(3);
+  await signInAgain(server, initialize);
+});
+
+test('a session that expires offline, the product now in phase one, opens the pairing form', async () => {
+  const server = await openOffline();
+  server.handle = (path) => path === '/api/auth/config' ? json({ mode: 'phase-one' }) : undefined;
+  act(() => { window.dispatchEvent(new Event(UNAUTHORIZED_EVENT)); });
+  await settle();
+  expect(screen.queryByRole('heading', { name: '登入' })).not.toBeInTheDocument();
+  expect(document.querySelector('.side-foot')).toHaveTextContent(/^尚未連線$/);
+  await openTab('家庭');
+  expect(screen.getByLabelText('家庭配對碼')).toBeInTheDocument();
 });
