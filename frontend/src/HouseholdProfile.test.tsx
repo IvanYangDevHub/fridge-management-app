@@ -585,6 +585,72 @@ test('a household list read again that fails while the roster is on the way leav
   expect(within(await accountCard()).getAllByText('無法確認原有資料，儲存後會套用到所有家庭。')).not.toHaveLength(0);
 });
 
+test('a roster read again after a transfer that fails no longer confirms the profile with the row it kept', async () => {
+  const server = serve();
+  server.session = { userId: 'aoi', email: 'aoi.k@example.com', canClaimLegacy: false };
+  let transferred = false;
+  server.handle = (call) => {
+    if (call.method === 'POST' && call.path === '/api/households/home/members/kazu/transfer') {
+      transferred = true;
+      return empty(204);
+    }
+    if (call.path === '/api/households/home/members' && transferred) return empty(500);
+  };
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  const account = await accountCard();
+  // The own row read as it is now confirms both fields the session lacks.
+  await waitFor(() => expect(within(account).getByText('小葵', { selector: 'strong' })).toBeInTheDocument());
+  confirmAnswer(true);
+  await user.click(screen.getByRole('button', { name: '轉移擁有權' }));
+  await user.click(screen.getByRole('button', { name: '確認轉移擁有權' }));
+  expect(await screen.findByText('無法載入家庭成員，請再試一次。')).toBeInTheDocument();
+
+  // The kept row is no base any more: each field is a stand-in until the family chooses it.
+  await waitFor(() => expect(within(account).queryByText('小葵', { selector: 'strong' })).toBeNull());
+  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  expect(within(account).getAllByText('無法確認原有資料，儲存後會套用到所有家庭。')).not.toHaveLength(0);
+  expect(within(account).getByLabelText('顯示名稱')).toHaveValue('aoi.k');
+  await user.click(within(account).getByRole('button', { name: '儲存' }));
+  expect(puts(server)).toHaveLength(0);
+  await user.click(within(account).getByRole('button', { name: '使用此名稱' }));
+  await user.click(within(account).getByRole('button', { name: '使用飯糰' }));
+  await user.click(within(account).getByRole('button', { name: '儲存' }));
+  expect(await within(account).findByText('個人資料已儲存，已套用到所有家庭。')).toBeInTheDocument();
+  expect(puts(server).map((call) => call.body)).toEqual([{ displayName: 'aoi.k', avatarId: 'onigiri' }]);
+});
+
+test('a roster that disagrees about the role, or is read again, never lends the account card the row it kept', async () => {
+  const server = serve();
+  server.session = { userId: 'aoi', email: 'aoi.k@example.com', canClaimLegacy: false };
+  // The roster says member while the household list, read again, still says owner: the roster fails with its rows kept.
+  server.members.home = [ownRow('member'), { ...kazu, role: 'owner' }];
+  let next: ((response: Response) => void) | undefined;
+  server.handle = (call) => call.path === '/api/households/home/members' && server.members.home[0].role === 'owner'
+    ? new Promise<Response>((resolve) => { next = resolve; }) : undefined;
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  const account = await accountCard();
+  expect(await screen.findByText('無法載入家庭成員，請再試一次。')).toBeInTheDocument();
+  await waitFor(() => expect(within(account).queryByText('小葵', { selector: 'strong' })).toBeNull());
+  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  expect(within(account).getAllByText('無法確認原有資料，儲存後會套用到所有家庭。')).not.toHaveLength(0);
+  expect(within(account).getByLabelText('顯示名稱')).toHaveValue('aoi.k');
+
+  // While the roster is read again the kept row is still no base; the row read as it is now is.
+  server.members.home = [ownRow('owner'), kazu];
+  await user.click(screen.getByRole('button', { name: '重新載入成員' }));
+  expect(within(account).getByText('正在確認個人資料…')).toBeInTheDocument();
+  expect(within(account).getByRole('button', { name: '儲存' })).toBeDisabled();
+  await act(async () => next!(json(server.members.home)));
+  await waitFor(() => expect(within(account).queryByText('正在確認個人資料…')).toBeNull());
+  expect(within(account).queryByText('無法確認原有資料，儲存後會套用到所有家庭。')).toBeNull();
+  expect(within(account).getByLabelText('顯示名稱')).toHaveValue('小葵');
+  await user.click(within(account).getByRole('button', { name: '儲存' }));
+  expect(await within(account).findByText('個人資料已儲存，已套用到所有家庭。')).toBeInTheDocument();
+  expect(puts(server).map((call) => call.body)).toEqual([{ displayName: '小葵', avatarId: 'milk' }]);
+});
+
 test('a portrait confirmed late moves the selection, and focus with it, unless the family already picked one', async () => {
   const server = serve();
   server.session = { userId: 'aoi', email: 'aoi@example.com', canClaimLegacy: false, displayName: '小葵' };

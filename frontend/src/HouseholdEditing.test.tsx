@@ -819,6 +819,100 @@ test.each(['resolve', 'reject'])('an invitation answer that later %ss after the 
   expect(screen.queryByText('無法接受家庭邀請，請確認連結與登入的 Google 帳號。')).toBeNull();
 });
 
+test.each(['resolve', 'reject'])('an invitation answer that %ss after going offline shows nothing and keeps the link for another try', async (outcome) => {
+  const server = serve();
+  history.replaceState(null, '', '/household#invite=token-1');
+  let finish: ((response: Response) => void) | undefined;
+  let fail!: (error: Error) => void;
+  server.handle = (call) => call.path === '/api/households/invitations/redeem' && !finish
+    ? new Promise<Response>((resolve, reject) => { finish = resolve; fail = reject; }) : undefined;
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await ready();
+  await user.click(screen.getByRole('button', { name: '接受家庭邀請' }));
+  expect(screen.getByText('加入家庭中…')).toHaveFocus();
+  await act(async () => { window.dispatchEvent(new Event('offline')); });
+  expect(await screen.findByRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
+  expect(screen.queryByText('加入家庭中…')).toBeNull();
+  const reads = sent(server, 'GET', '/api/households').length;
+  await act(async () => {
+    if (outcome === 'resolve') finish!(json({ id: 'cottage', name: '台中小屋' }, 201));
+    else fail(new Error('late'));
+  });
+  expect(location.hash).toBe('#invite=token-1');
+  expect(screen.queryByText('已加入台中小屋。')).toBeNull();
+  expect(screen.queryByText('無法接受家庭邀請，請確認連結與登入的 Google 帳號。')).toBeNull();
+  // The household page is not mounted again while offline.
+  expect(sent(server, 'GET', '/api/households')).toHaveLength(reads);
+  expect(screen.getByRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
+
+  // Back online nothing comes back by itself; the family accepts again, and that answer is shown.
+  await act(async () => { window.dispatchEvent(new Event('online')); });
+  const accept = await screen.findByRole('button', { name: '接受家庭邀請' });
+  expect(accept).toBeEnabled();
+  expect(screen.queryByText('已加入台中小屋。')).toBeNull();
+  expect(sent(server, 'POST', '/api/households/invitations/redeem')).toHaveLength(1);
+  await user.click(accept);
+  expect(await screen.findByText('已加入台中小屋。')).toBeInTheDocument();
+  expect(sent(server, 'POST', '/api/households/invitations/redeem')).toHaveLength(2);
+  expect(location.hash).toBe('');
+  expect(await screen.findByLabelText('目前家庭')).toHaveValue('cottage');
+});
+
+test.each(['resolve', 'reject'])('a claim that %ss after going offline shows nothing, and an answer after a newer claim leaves it locked', async (outcome) => {
+  const server = serve();
+  server.session.canClaimLegacy = true;
+  const answers: { finish: (response: Response) => void; fail: (error: Error) => void }[] = [];
+  server.handle = (call) => call.path === '/api/households/legacy/claim'
+    ? new Promise<Response>((finish, fail) => { answers.push({ finish, fail }); }) : undefined;
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await ready();
+  await user.click(screen.getByRole('button', { name: '認領舊家庭' }));
+  expect(screen.getByText('認領中…')).toHaveFocus();
+  await act(async () => { window.dispatchEvent(new Event('offline')); });
+  expect(await screen.findByRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
+  expect(screen.queryByText('認領中…')).toBeNull();
+
+  // Back online the entry is open again; a second claim starts before the first one answers.
+  await act(async () => { window.dispatchEvent(new Event('online')); });
+  await user.click(await screen.findByRole('button', { name: '認領舊家庭' }));
+  expect(screen.getByText('認領中…')).toHaveFocus();
+  await act(async () => {
+    if (outcome === 'resolve') answers[0].finish(json({ householdId: 'home' }, 201));
+    else answers[0].fail(new Error('late'));
+  });
+  expect(screen.queryByText('已認領舊家庭。')).toBeNull();
+  expect(screen.queryByText('無法認領舊家庭，請再試一次。')).toBeNull();
+  expect(screen.getByText('認領中…')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '認領舊家庭' })).toBeDisabled();
+  await act(async () => answers[1].finish(json({ householdId: 'home' }, 201)));
+  expect(await screen.findByText('已認領舊家庭。')).toBeInTheDocument();
+  expect(sent(server, 'POST', '/api/households/legacy/claim')).toHaveLength(2);
+});
+
+test('a rename answered after going offline keeps its name but does not bring the cleared message back', async () => {
+  const server = serve();
+  let finish!: (response: Response) => void;
+  server.handle = (call) => call.method === 'PUT' && call.path === '/api/households/home'
+    ? new Promise<Response>((resolve) => { finish = resolve; }) : undefined;
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  const current = await section('目前家庭');
+  await user.click(within(current).getByRole('button', { name: '編輯家庭名稱' }));
+  fireEvent.change(within(current).getByLabelText('家庭名稱'), { target: { value: '木村家' } });
+  await user.click(within(current).getByRole('button', { name: '儲存' }));
+  await act(async () => { window.dispatchEvent(new Event('offline')); });
+  expect(await screen.findByRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
+  await act(async () => finish(json({ id: 'home', name: '木村家', role: 'owner' })));
+  server.households[0].name = '木村家';
+  await act(async () => { window.dispatchEvent(new Event('online')); });
+  const back = await section('目前家庭');
+  expect(await within(back).findByText('木村家', { selector: 'strong' })).toBeInTheDocument();
+  expect(screen.queryByText('家庭名稱已儲存。')).toBeNull();
+  expect(within(back).getByRole('button', { name: '編輯家庭名稱' })).toBeEnabled();
+});
+
 test('the invite card waits for a current household list and is gone offline, together with the notices', async () => {
   const server = serve();
   history.replaceState(null, '', '/household#invite=token-1');

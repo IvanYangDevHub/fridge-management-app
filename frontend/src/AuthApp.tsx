@@ -269,10 +269,39 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
     noticeRef.current!.focus();
   }
 
+  /**
+   * Numbers each join or claim. Going offline (or stale) moves it on, so an answer arriving after that neither shows a
+   * notice, uses up the invitation link nor mounts the household page again: once reconnected, the family submits again.
+   */
+  const operation = useRef(0);
+  /** A join or claim is waiting for its answer. */
+  const waiting = useRef(false);
+
+  function begin(text: string) {
+    progress(text);
+    waiting.current = true;
+    return { started: generation.current, id: ++operation.current };
+  }
+  /** Still the same account and the latest join or claim, not dropped by going offline. */
+  const current = (step: { started: number; id: number }) => step.started === generation.current && step.id === operation.current;
+  /** Unlocks unless going offline already did, possibly before a newer join or claim began. */
+  function finish(step: { id: number }) {
+    if (step.id !== operation.current) return;
+    waiting.current = false;
+    setBusy(false);
+  }
+  /** Offline or stale: notices that may name a household go, and a join or claim in flight is dropped (§提示). */
+  function dropPrivate() {
+    setMessage('');
+    if (!waiting.current) return;
+    waiting.current = false;
+    operation.current++;
+    setBusy(false);
+  }
+
   async function acceptInvitation(token: string) {
     if (!mayLeaveHousehold()) return;
-    const started = generation.current;
-    progress('加入家庭中…');
+    const step = begin('加入家庭中…');
     try {
       const response = await fetch('/api/households/invitations/redeem', {
         method: 'POST',
@@ -280,17 +309,17 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
         body: JSON.stringify({ token }),
       });
       const household: { id: string; name: string } = await checked(response).json();
-      // Signed out or another account meanwhile: the answer must not use up the link or move anyone.
-      if (started !== generation.current) return;
+      // Signed out, another account or offline meanwhile: the answer must not use up the link or move anyone.
+      if (!current(step)) return;
       navigate({ search: location.search }, { replace: true });
       setInvitationToken(null);
       setPreferredHouseholdId(household.id);
       setHouseholdVersion((version) => version + 1);
       setMessage(`已加入${household.name}。`);
     } catch {
-      if (started === generation.current) setMessage('無法接受家庭邀請，請確認連結與登入的 Google 帳號。');
+      if (current(step)) setMessage('無法接受家庭邀請，請確認連結與登入的 Google 帳號。');
     } finally {
-      setBusy(false);
+      finish(step);
     }
   }
 
@@ -299,11 +328,10 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
 
   async function claim() {
     if (!mayLeaveHousehold()) return;
-    const started = generation.current;
-    progress('認領中…');
+    const step = begin('認領中…');
     try {
       const response = await fetch('/api/households/legacy/claim', { method: 'POST' });
-      if (started !== generation.current) return;
+      if (!current(step)) return;
       if (response.status === 401) {
         clearSession();
         setMessage(SESSION_EXPIRED);
@@ -319,9 +347,9 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
       setMessage('已認領舊家庭。');
       setHouseholdVersion((version) => version + 1);
     } catch {
-      if (started === generation.current) setMessage('無法認領舊家庭，請再試一次。');
+      if (current(step)) setMessage('無法認領舊家庭，請再試一次。');
     } finally {
-      setBusy(false);
+      finish(step);
     }
   }
 
@@ -358,7 +386,7 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
   return <HouseholdApp key={`${session.userId}:${householdVersion}`} preferredHouseholdId={preferredHouseholdId} email={session.email}
     userId={session.userId} offlineHousehold={offlineHousehold} startOffline={offline}
     revalidate={offline ? () => recheck!(session.userId) : undefined}
-    guard={householdGuard} authBusy={busy} onWriting={setHouseholdWriting} onOffline={() => setMessage('')}
+    guard={householdGuard} authBusy={busy} onWriting={setHouseholdWriting} onOffline={dropPrivate}
     notice={(ready) => <>
       {ready && invitationToken && <section className="card invite-card" aria-label="家庭邀請">
         <p><strong>收到家庭邀請</strong></p>

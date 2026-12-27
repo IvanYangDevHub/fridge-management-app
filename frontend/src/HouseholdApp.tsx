@@ -186,8 +186,13 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
     }
   }
 
+  /** Bumped by going offline (or stale): a write answered after that lands, but its cleared message stays cleared. */
+  const away = useRef(0);
+  /** The value of `away` when the write holding the page began. */
+  const writeAway = useRef(0);
   /** Household writes hold the page one at a time; their controls are disabled meanwhile. */
   function setWritingNow(value: boolean) {
+    if (value) writeAway.current = away.current;
     writingNow.current = value;
     setWriting(value);
   }
@@ -304,6 +309,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
   // Leaving for good: unsaved drafts are dropped without asking, and notices naming a household go with them.
   useEffect(() => {
     if (!offline) return;
+    away.current++;
     closeEditors(true);
     setSuccess(null);
     setPermission('');
@@ -325,7 +331,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
     close: () => closeEditors(Boolean(selected)),
     saved(kind, message) {
       closeEditors(Boolean(selected));
-      setSuccess({ kind, message });
+      if (writeAway.current === away.current) setSuccess({ kind, message });
     },
     onDirty: (value) => { dirty.current = value; },
     onSaving: setWritingNow,

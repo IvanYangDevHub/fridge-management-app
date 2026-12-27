@@ -159,7 +159,9 @@ export default function HouseholdMembership({ householdId, householdName, role, 
 
   const state: RosterState = loadState === 'loaded' ? (members.length ? 'ready' : 'empty') : loadState;
   const mine = members.find((member) => member.userId === userId);
-  useEffect(() => onRoster(state, mine), [state, mine]);
+  // Only a roster read as it is now confirms the own row for the account card (§個人資料逐欄合併): a row kept from before
+  // a failed, refused or pending read is not a base the profile may be saved with.
+  useEffect(() => onRoster(state, state === 'ready' ? mine : undefined), [state, mine]);
 
   // Opening an editor puts any pending management confirmation away.
   useEffect(() => {
