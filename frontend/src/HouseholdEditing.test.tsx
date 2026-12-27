@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import AuthApp from './AuthApp';
 import { ROSTER_TIMEOUT } from './HouseholdMembership';
 import { UNAUTHORIZED_EVENT } from './network';
+import { onPage } from './Shell';
 import styles from './styles.css?raw';
 
 const sw = vi.hoisted(() => ({
@@ -248,6 +249,36 @@ test('a management write refused with 403 drops the confirmation and checks perm
   expect(within(again).queryByRole('button', { name: '確認移除成員' })).toBeNull();
   expect(within(again).queryByRole('button', { name: '移除成員' })).toBeNull();
   expect(within(again).getByRole('button', { name: '退出家庭' })).toBeInTheDocument();
+});
+
+test.each(['refused', 'disagreeing'])('once a %s roster is settled by the re-read, a later refused management write checks permissions again', async (first) => {
+  const server = serve();
+  server.handle = (call) => {
+    if (call.method === 'GET' && call.path === '/api/households/home/members' && sent(server, 'GET', '/api/households').length === 1) {
+      return first === 'refused' ? empty(403) : json([ownRow('member'), { ...kazu, role: 'owner' }]);
+    }
+    return call.method === 'DELETE' && call.path === '/api/households/home/members/kazu' ? empty(403) : undefined;
+  };
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  expect(await screen.findByText('權限已變更，請重新載入家庭。')).toBeInTheDocument();
+  // The re-read roster agrees with the household list: the owner controls are back and the check is settled.
+  const members = await ready();
+  expect(sent(server, 'GET', '/api/households')).toHaveLength(2);
+  expect(sent(server, 'GET', '/api/households/home/members')).toHaveLength(2);
+
+  // Ownership then moves elsewhere: removing is refused, which is a new change and is checked again.
+  server.households[0].role = 'member';
+  server.members.home = [ownRow('member'), { ...kazu, role: 'owner' }];
+  await user.click(within(members).getByRole('button', { name: '移除成員' }));
+  await user.click(within(members).getByRole('button', { name: '確認移除成員' }));
+  expect(await screen.findByText('權限已變更，請重新載入家庭。')).toHaveFocus();
+  await waitFor(() => expect(sent(server, 'GET', '/api/households')).toHaveLength(3));
+  const again = await section('成員');
+  expect(await within(again).findByRole('button', { name: '退出家庭' })).toBeInTheDocument();
+  expect(within(again).queryByRole('button', { name: '移除成員' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '編輯家庭名稱' })).toBeNull();
+  expect(sent(server, 'GET', '/api/households')).toHaveLength(3);
 });
 
 test('a roster 403 reads the household list again', async () => {
@@ -518,6 +549,43 @@ test('one editor at a time: switching editors, households or pages asks before u
   expect(screen.queryByLabelText('我的角色標籤')).toBeNull();
   expect(sent(server, 'PUT', '/api/households/cottage/members/me')).toHaveLength(0);
   expect(confirm).toHaveBeenCalledTimes(6);
+});
+
+test('a draft on the household page opened with a trailing slash is kept when leaving, not when moving within the page', async () => {
+  history.replaceState(null, '', '/household/');
+  const server = serve();
+  const confirm = confirmAnswer(false, true);
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await ready();
+  await user.click(screen.getByRole('button', { name: '編輯家庭名稱' }));
+  await user.type(screen.getByLabelText('家庭名稱'), '!');
+
+  // The same page without the slash is not leaving it: nothing is asked and the draft stays.
+  await user.click(screen.getByRole('link', { name: '家庭' }));
+  expect(location.pathname).toBe('/household');
+  expect(confirm).not.toHaveBeenCalled();
+  expect(screen.getByLabelText('家庭名稱')).toHaveValue('木村家的冰箱!');
+  history.back();
+  await waitFor(() => expect(location.pathname).toBe('/household/'));
+  expect(screen.getByLabelText('家庭名稱')).toHaveValue('木村家的冰箱!');
+
+  // Another tab: kept, then discarded.
+  await user.click(screen.getByRole('link', { name: '庫存' }));
+  expect(confirm).toHaveBeenCalledTimes(1);
+  expect(location.pathname).toBe('/household/');
+  expect(screen.getByLabelText('家庭名稱')).toHaveValue('木村家的冰箱!');
+  await user.click(screen.getByRole('link', { name: '庫存' }));
+  expect(location.pathname).toBe('/inventory');
+  expect(confirm).toHaveBeenCalledTimes(2);
+  expect(sent(server, 'PUT', '/api/households/home')).toHaveLength(0);
+});
+
+test('page rules match a page the way the router opens it', () => {
+  for (const path of ['/household', '/household/', '/Household', '/household//']) expect(onPage(path, '/household')).toBe(true);
+  for (const path of ['/households', '/household/x', '/today', '/']) expect(onPage(path, '/household')).toBe(false);
+  expect(onPage('/today/', '/today')).toBe(true);
+  expect(onPage('/inventory/', '/today')).toBe(false);
 });
 
 test('a clean editor closes without asking, and closing the page warns only with unsaved changes', async () => {

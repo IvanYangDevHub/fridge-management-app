@@ -11,7 +11,7 @@ import { appFetch, isNetworkError, NETWORK_ERROR_EVENT } from './network';
 import { OfflineRetry } from './offline';
 import { clearListCaches, clearOfflineData, readOfflineHint, writeOfflineHint } from './offlineData';
 import { HOUSEHOLD_NAME, isAvatarId, isDisplayName, textError, utf16Room, type AvatarId } from './profile';
-import { Shell, useLists } from './Shell';
+import { onPage, Shell, useLists } from './Shell';
 import { Banner, Empty, icons, Section, Skeleton } from './ui';
 import { LeaveContext } from './UpdatePrompt';
 
@@ -169,7 +169,10 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
   }
   useEffect(() => onWriting?.(writing), [writing]);
 
-  /** The household list was already read again for a permission change the family has not acted on since. */
+  /**
+   * The household list was already read again for a permission change that nothing has settled since: neither the
+   * family (opening an editor, switching households) nor a roster whose own row agrees with the household list.
+   */
   const recheckedPermission = useRef(false);
   /**
    * A 403 or a contradiction about this account's role: editors close and the household list is read again (§403),
@@ -319,8 +322,8 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
   useLayoutEffect(() => () => { guardRef.current = null; }, []);
 
   // Links, the tab bar, back and forward: leaving the household page asks before unsaved edits are lost.
-  const blocker = useBlocker(({ currentLocation, nextLocation }) => currentLocation.pathname === '/household'
-    && nextLocation.pathname !== '/household' && hasDraft() && !leave());
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => onPage(currentLocation.pathname, '/household')
+    && !onPage(nextLocation.pathname, '/household') && hasDraft() && !leave());
   useEffect(() => {
     if (blocker.state === 'blocked') blocker.reset();
   }, [blocker.state]);
@@ -419,6 +422,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
           householdId={selected.id} householdName={selected.name} role={selected.role}
           self={account?.profile.status === 'ready' ? globalProfile(account.profile) : {}}
           onForbidden={permissionChanged}
+          onAgreed={() => { recheckedPermission.current = false; }}
           onRoster={(state, mine) => setRoster({ state, mine })}
           onRemove={(id) => {
             const rest = households.filter((household) => household.id !== id);

@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { Link, Navigate, NavLink, Route, Routes, ScrollRestoration, useLocation, useNavigate } from 'react-router';
+import { Link, matchPath, Navigate, NavLink, Route, Routes, ScrollRestoration, useLocation, useNavigate } from 'react-router';
 import { useAddQueue, type QueuedFood } from './addQueue';
 import { FoodSheet, type SheetRequest } from './FoodSheet';
 import { UseFoodSheet } from './UseFoodSheet';
@@ -138,6 +138,12 @@ function Redirect() {
   return <Navigate to={{ pathname: '/today', search, hash }} replace />;
 }
 
+/**
+ * Whether `pathname` shows the page routed at `path`, matched the way <Routes> matches it (a trailing slash or another
+ * letter case still opens the same page), so page rules never miss a page the router shows.
+ */
+export const onPage = (pathname: string, path: string) => matchPath(path, pathname) !== null;
+
 export function Shell({ lists, householdName, email, unset, notice, household }: {
   lists: Lists; householdName: string; email?: string; unset: ReactNode; notice?: ReactNode; household: ReactNode;
 }) {
@@ -235,7 +241,7 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
   }
   function openAdd(trigger: HTMLElement | null = null, name?: string) {
     const filter = inventoryFilter.current;
-    openSheet({ mode: 'add', name, trigger, location: pathname === '/inventory' && filter !== 'all' ? filter : 'fridge' });
+    openSheet({ mode: 'add', name, trigger, location: onPage(pathname, '/inventory') && filter !== 'all' ? filter : 'fridge' });
   }
   const openEdit = (item: FoodItem, trigger: HTMLElement | null) => openSheet({ mode: 'edit', item, trigger });
   function openUse(item: FoodItem, trigger: HTMLElement | null) {
@@ -533,10 +539,10 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
     startSyncing: (entry) => setTransferSyncing((entries) => [...entries, entry]),
     endSyncing: (batch) => setTransferSyncing((entries) => entries.filter((entry) => entry.batch !== batch)),
   };
-  const fab = lists.ready && lists.inventory.ready && (pathname === '/today' || pathname === '/inventory');
+  const fab = lists.ready && lists.inventory.ready && (onPage(pathname, '/today') || onPage(pathname, '/inventory'));
   // §1.5: the household page and a list page without any copy to show explain being offline themselves.
-  const pageList = pathname === '/shopping' ? lists.shopping : lists.inventory;
-  const offlineBar = pathname !== '/household' && !pageList.unreachable;
+  const pageList = onPage(pathname, '/shopping') ? lists.shopping : lists.inventory;
+  const offlineBar = !onPage(pathname, '/household') && !pageList.unreachable;
   // Classes rather than :has(), which the stylesheet does not use: the "+" and the inventory tools make room for these.
   const shellState = (lists.toast ? ' toast-visible' : '') + (offlineBar && connection.status !== 'online' ? ' offline-visible' : '')
     + (updateAvailable ? ' update-visible' : '');

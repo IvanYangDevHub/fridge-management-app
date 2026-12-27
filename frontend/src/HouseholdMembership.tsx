@@ -55,7 +55,7 @@ export function useFocusLater() {
   return (find: () => HTMLElement | null) => setTarget({ find });
 }
 
-export default function HouseholdMembership({ householdId, householdName, role, userId, self, page, onRemove, onTransfer, onForbidden, onRoster }: {
+export default function HouseholdMembership({ householdId, householdName, role, userId, self, page, onRemove, onTransfer, onForbidden, onAgreed, onRoster }: {
   householdId: string;
   householdName: string;
   role: Member['role'];
@@ -67,6 +67,8 @@ export default function HouseholdMembership({ householdId, householdName, role, 
   onTransfer: (id: string) => void;
   /** The household answered 403, or the roster contradicts the household list: permissions are checked again. */
   onForbidden: () => SaveResult;
+  /** The own row agrees with the household list about this account's role: a later 403 is a new permission change. */
+  onAgreed: () => void;
   onRoster: (state: RosterState, mine: Member | undefined) => void;
 }) {
   const [members, setMembers] = useState<Member[]>([]);
@@ -134,7 +136,11 @@ export default function HouseholdMembership({ householdId, householdName, role, 
    * roster that can be retried, never one whose rows carry the old permission. True when the roles disagree.
    */
   function checkRole(own: Member['role'] | undefined) {
-    if (!own || own === roleNow.current) return false;
+    if (!own) return false;
+    if (own === roleNow.current) {
+      onAgreed();
+      return false;
+    }
     onForbidden();
     setLoadState('failed');
     return true;

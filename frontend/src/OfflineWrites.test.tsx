@@ -421,6 +421,18 @@ test('a sync failing on the server keeps the lists and offers a retry', async ()
   expectLocked(screen.getByRole('button', { name: '移除 鹽' }));
 });
 
+test.each(['/household', '/household/'])('going offline on the household page at %s, whose guide explains it, shows no bar', async (path) => {
+  const server = serve();
+  await renderAt(path);
+  goOffline(server);
+  await settle();
+  expect(document.getElementById('offline-status')).toBeNull();
+  expect(document.querySelector('.shell')).not.toHaveClass('offline-visible');
+  fireEvent.click(screen.getByRole('link', { name: '庫存' }));
+  await settle();
+  expect(bar()).toBeInTheDocument();
+});
+
 test('the bar is not shown on the household page, nor on a list page that has nothing to show', async () => {
   const server = serve();
   server.offline = true;
