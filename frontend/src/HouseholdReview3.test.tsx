@@ -6,6 +6,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import AuthApp from './AuthApp';
 import { NETWORK_ERROR_EVENT, UNAUTHORIZED_EVENT } from './network';
+import { readCachedList } from './offlineData';
 import { useLists } from './Shell';
 
 vi.mock('virtual:pwa-register', () => ({ registerSW: () => vi.fn() }));
@@ -395,4 +396,57 @@ test('Codex r33: a reconnect\'s list read failing while it is still the current 
   expect(events.networkError).toBe(1);
   expect(result.current.connection.status).not.toBe('done');
   expect(result.current.connection.status).not.toBe('syncing');
+});
+
+// ── Codex review round 34 ──────────────────────────────────────────────────────────────────────────────────────────
+
+test('Codex r34: a reconnect\'s list reads answering after the connection dropped again show, cache and time nothing', async () => {
+  localStorage.setItem(HINT, JSON.stringify({ v: 1, userId: 'aoi', householdId: 'home', householdName: '木村家的冰箱', savedAt: 1 }));
+  const reads: ReturnType<typeof later>[] = [];
+  vi.stubGlobal('fetch', vi.fn(() => {
+    const request = later();
+    reads.push(request);
+    return request.promise;
+  }));
+  const { result } = renderHook(() => useLists({ householdId: 'home', code: '' }, { userId: 'aoi', startOffline: true }));
+  await waitFor(() => expect(reads).toHaveLength(2));
+  await act(async () => { for (const read of reads.splice(0)) read.fail(new TypeError('Failed to fetch')); });
+  await fire('online');
+  await waitFor(() => expect(reads).toHaveLength(2));
+  // Gone again while both lists are still being read; then both answer late, successfully.
+  await fire('offline');
+  const events = countEvents();
+  await act(async () => { for (const read of reads.splice(0)) read.answer(json([{ id: 'milk', name: '牛奶' }])); });
+
+  expect(result.current.connection.status).toBe('offline');
+  expect(result.current.inventory.entries).toEqual([]);
+  expect(result.current.shopping.entries).toEqual([]);
+  expect(result.current.inventory.unreachable).toBe(true);
+  expect(result.current.updatedAt).toBeNull();
+  expect(readCachedList({ userId: 'aoi', householdId: 'home' }, 'inventory')).toBeNull();
+  expect(readCachedList({ userId: 'aoi', householdId: 'home' }, 'shopping')).toBeNull();
+  expect(events.networkError).toBe(0);
+  // Nor do they start another reconnect.
+  expect(reads).toEqual([]);
+});
+
+test('Codex r34: a current reconnect\'s list reads answering still show and cache the lists', async () => {
+  localStorage.setItem(HINT, JSON.stringify({ v: 1, userId: 'aoi', householdId: 'home', householdName: '木村家的冰箱', savedAt: 1 }));
+  const reads: ReturnType<typeof later>[] = [];
+  vi.stubGlobal('fetch', vi.fn(() => {
+    const request = later();
+    reads.push(request);
+    return request.promise;
+  }));
+  const { result } = renderHook(() => useLists({ householdId: 'home', code: '' }, { userId: 'aoi', startOffline: true }));
+  await waitFor(() => expect(reads).toHaveLength(2));
+  await act(async () => { for (const read of reads.splice(0)) read.fail(new TypeError('Failed to fetch')); });
+  await fire('online');
+  await waitFor(() => expect(reads).toHaveLength(2));
+  await act(async () => { for (const read of reads.splice(0)) read.answer(json([{ id: 'milk', name: '牛奶' }])); });
+
+  expect(result.current.connection.status).toBe('done');
+  expect(result.current.inventory.entries).toEqual([{ id: 'milk', name: '牛奶' }]);
+  expect(result.current.updatedAt).not.toBeNull();
+  expect(readCachedList({ userId: 'aoi', householdId: 'home' }, 'inventory')?.entries).toEqual([{ id: 'milk', name: '牛奶' }]);
 });

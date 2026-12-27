@@ -537,9 +537,9 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const household: unknown = await response.json();
       if (!isHousehold(household)) throw new Error('invalid household');
-      // A household list read meanwhile may already have it: it is listed once, as the server answered it.
-      changeHouseholds((current) => current.some((entry) => entry.id === household.id)
-        ? current.map((entry) => entry.id === household.id ? household : entry) : [...current, household]);
+      // A household list read meanwhile may already have it, read after it was created and so at least as new as this
+      // answer (renamed, or transferred, since): that row stays as it is, and the household is listed once.
+      changeHouseholds((current) => current.some((entry) => entry.id === household.id) ? current : [...current, household]);
       // A roster is reset by its own lifecycle (a household that changes remounts it), never by an answer here: a
       // permission check meanwhile may already show this household with its roster read.
       setSelectedId(household.id);

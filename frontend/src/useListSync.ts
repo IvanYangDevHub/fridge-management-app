@@ -118,7 +118,7 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
 
     /**
      * One read from the server: every GET of this list goes through here. `live` is the reconnect that sent it: once
-     * superseded, its failure changes nothing (the newer reconnect reads for itself) and tells the app nothing.
+     * superseded, neither its answer nor its failure changes anything (the newer reconnect reads for itself).
      */
     async function fetchList(live?: () => boolean): Promise<ReadResult> {
       const seq = ++state.readSeq;
@@ -126,6 +126,9 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
       try {
         const result = await read({ householdId, code }, controller.signal, live);
         if (controller.signal.aborted) return 'closed';
+        // The reconnect that sent it was superseded (or the connection dropped again) meanwhile: its answer, however
+        // late, neither shows, caches nor timestamps anything, nor tells the app the server is reachable.
+        if (live && !live()) return 'failed';
         // A save changed the list meanwhile; the read after that save brings it up to date.
         if (revision !== state.revision) return 'stale';
         // A read sent later has already been shown (or denied); this older answer must not replace it.

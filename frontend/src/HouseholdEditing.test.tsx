@@ -1281,6 +1281,34 @@ test('a household created while permissions are checked is listed once when the 
   expect(sent(server, 'GET', '/api/households')).toHaveLength(2);
 });
 
+test('Codex r34: a household created late keeps the newer name and role the household list read meanwhile', async () => {
+  const server = serve();
+  const held = holdRosterAndWrite(server, 'POST', '/api/households', (call) => {
+    // Created, then renamed and handed to Kazu before the answer to creating it arrives.
+    server.households.push({ id: 'new', name: '海邊別墅', role: 'member' });
+    server.members.new = [ownRow('member'), { ...kazu, role: 'owner' }];
+    return json({ id: 'new', name: call.body!.name as string, role: 'owner' }, 201);
+  });
+  // Its roster is still being read: nothing but the household list says who owns it.
+  const hold = server.handle!;
+  server.handle = (call) => call.path === '/api/households/new/members' ? new Promise<Response>(() => {}) : hold(call);
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await user.click(await screen.findByRole('button', { name: '建立新家庭' }));
+  await user.type(screen.getByLabelText('家庭名稱'), '海邊小屋');
+  await user.click(screen.getByRole('button', { name: '建立家庭' }));
+  await waitFor(() => expect(held.write).toBeDefined());
+
+  await act(async () => held.roster(empty(403)));
+  expect(await screen.findByRole('option', { name: '海邊別墅（成員）' })).toBeInTheDocument();
+  await act(async () => held.write());
+  await waitFor(() => expect(screen.getByLabelText('目前家庭')).toHaveValue('new'));
+  // Neither the name nor the owner's controls come back from the older answer.
+  expect(switcherOptions()).toEqual(['木村家的冰箱（擁有者）', '台中小屋（成員）', '海邊別墅（成員）']);
+  expect(screen.queryByRole('heading', { name: '邀請家人' })).not.toBeInTheDocument();
+  expect(sent(server, 'GET', '/api/households')).toHaveLength(2);
+});
+
 test('a household deleted while permissions are checked leaves the household list that check read, not the one before', async () => {
   const server = serve();
   const held = holdRosterAndWrite(server, 'DELETE', '/api/households/home?confirm=true', () => empty(204));
