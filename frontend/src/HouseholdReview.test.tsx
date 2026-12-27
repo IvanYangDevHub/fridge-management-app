@@ -1549,3 +1549,111 @@ test('R20: leaving during a clean rename keeps the editor until its own save com
   await act(async () => finish(json(server.households[0])));
   expect(screen.getByRole('button', { name: '編輯家庭名稱' })).toBeEnabled();
 });
+
+// ── Round 22 ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+test('R22: a reconnect whose household list is read but whose lists cannot reach the server shows the guide, not refused controls', async () => {
+  const server = serve();
+  let drop = false;
+  server.handle = (call) => {
+    if (drop && call.path === '/api/households/home/inventory') throw new TypeError('Failed to fetch');
+    return undefined;
+  };
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await ready();
+  drop = true;
+  act(() => { window.dispatchEvent(new Event('offline')); });
+  act(() => { window.dispatchEvent(new Event('online')); });
+  await waitFor(() => expect(sent(server, 'GET', '/api/households')).toHaveLength(2));
+  // The household list was read, but the sync failed on the lists: the page stays closed behind the guide.
+  expect(await screen.findByText('家庭設定需要網路連線')).toBeInTheDocument();
+  await waitFor(() => expect(sent(server, 'GET', '/api/households/home/inventory')).toHaveLength(2));
+  expect(screen.getByText('家庭設定需要網路連線')).toBeInTheDocument();
+  expect(screen.queryByLabelText('目前家庭')).toBeNull();
+  expect(screen.queryByRole('button', { name: '產生 LINE 綁定指令' })).toBeNull();
+
+  // Retrying reads the household list again before the page and its writes come back.
+  drop = false;
+  await user.click(screen.getByRole('button', { name: '重試' }));
+  await ready();
+  expect(sent(server, 'GET', '/api/households')).toHaveLength(3);
+  await user.click(screen.getByRole('button', { name: '產生 LINE 綁定指令' }));
+  await waitFor(() => expect(sent(server, 'POST', '/api/households/home/line-binding')).toHaveLength(1));
+});
+
+const tokenRow = (id: number) => ({ id: String(id), name: 'Bot', tokenPrefix: `fd_mcp_${id}`, createdAt: '2026-01-01T00:00:00Z', lastUsedAt: null });
+/** A token name refused with 409, after which the list reads full: the name stays a draft in a disabled field. */
+async function fullTokenName(server: ReturnType<typeof serve>, user: ReturnType<typeof userEvent.setup>) {
+  let full = false;
+  server.handle = (call) => {
+    if (call.path !== '/api/households/home/mcp-tokens') return undefined;
+    if (call.method === 'POST') {
+      full = true;
+      return json({ error: 'token_limit_reached' }, 409);
+    }
+    return full ? json(Array.from({ length: 10 }, (_, i) => tokenRow(i))) : undefined;
+  };
+  const field = await screen.findByPlaceholderText('例如 Grok Bot');
+  await user.type(field, 'Bot');
+  await user.click(screen.getByRole('button', { name: '產生 Token' }));
+  expect(await screen.findByText('10／10 把・已達上限')).toBeInTheDocument();
+  expect(field).toBeDisabled();
+  expect(field).toHaveValue('Bot');
+  return field;
+}
+
+test('R22: declining discard skips a token name disabled at the limit and focuses the next affected draft', async () => {
+  const server = serve();
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await ready();
+  const email = await openInvitations(user);
+  await user.type(email, 'mom@example.com');
+  const token = await fullTokenName(server, user);
+  const confirm = confirmAnswer(false, false);
+  await user.selectOptions(screen.getByLabelText('目前家庭'), 'cottage');
+  expect(screen.getByLabelText('目前家庭')).toHaveValue('home');
+  expect(email).toHaveFocus();
+  await user.click(screen.getByRole('link', { name: '庫存' }));
+  expect(location.pathname).toBe('/household');
+  expect(email).toHaveFocus();
+  expect(token).toHaveValue('Bot');
+  expect(confirm).toHaveBeenCalledTimes(2);
+});
+
+test('R22: declining discard when the only affected draft is disabled focuses the heading of its card', async () => {
+  const server = serve();
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await ready();
+  const token = await fullTokenName(server, user);
+  const confirm = confirmAnswer(false, false);
+  await user.selectOptions(screen.getByLabelText('目前家庭'), 'cottage');
+  const heading = screen.getByRole('heading', { name: 'AI Agent 連線（MCP Token）' });
+  expect(heading).toHaveFocus();
+  await user.click(screen.getByRole('link', { name: '庫存' }));
+  expect(location.pathname).toBe('/household');
+  expect(heading).toHaveFocus();
+  expect(token).toHaveValue('Bot');
+  expect(confirm).toHaveBeenCalledTimes(2);
+});
+
+test('R22: declining a switch while a token is generated focuses the heading of the rename editor it disabled', async () => {
+  serve();
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await ready();
+  await user.click(screen.getByRole('button', { name: '編輯家庭名稱' }));
+  const name = screen.getByLabelText('家庭名稱');
+  await user.type(name, '!');
+  await user.type(await screen.findByPlaceholderText('例如 Grok Bot'), 'Bot');
+  await user.click(screen.getByRole('button', { name: '產生 Token' }));
+  expect(name).toBeDisabled();
+  const confirm = confirmAnswer(false);
+  await user.selectOptions(screen.getByLabelText('目前家庭'), 'cottage');
+  expect(confirm).toHaveBeenCalledTimes(1);
+  expect(screen.getByLabelText('目前家庭')).toHaveValue('home');
+  expect(screen.getByRole('heading', { name: '目前家庭' })).toHaveFocus();
+  expect(name).toHaveValue('木村家的冰箱!');
+});

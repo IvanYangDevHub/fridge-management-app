@@ -268,14 +268,20 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
     const loseCreate = !keepCreate && !!nameNow.current.trim();
     if (!loseEditor && !loseCreate && !lost.length) return true;
     if (window.confirm(DISCARD_PROMPT)) return true;
+    // Focus returns to the draft edited last that would be lost. A disabled one (a token name once the list is full, an
+    // editor while a token is generated) cannot take it: the next one does, or else the heading of its card.
+    let fallback: HTMLElement | null = null;
     for (const [kind, field] of [...fields.current].reverse()) {
       const affected = kind === 'editor' ? loseEditor : kind === 'create' ? loseCreate
         : lost.some((draft) => draft.field() === field);
-      if (affected && field.isConnected) {
+      if (!affected || !field.isConnected) continue;
+      if (!field.matches(':disabled')) {
         field.focus();
-        break;
+        return false;
       }
+      fallback ??= field.closest('section')!.querySelector<HTMLElement>('h2[tabindex]');
     }
+    fallback?.focus();
     return false;
   }
   const unlocked = () => lock.state() === 'free';
@@ -454,7 +460,10 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
     if (connection.status === 'offline') setStale(true);
   }, [connection.status]);
   useEffect(() => {
-    const lost = () => { staleNow.current = true; };
+    // A request that cannot reach the server closes the page for good, also during a reconnect, which turns that
+    // failure into "failed" rather than "offline": the page shows the guide and its retry instead of controls whose
+    // writes would be refused (§3.2).
+    const lost = () => setStale(true);
     window.addEventListener(NETWORK_ERROR_EVENT, lost);
     window.addEventListener('offline', lost);
     return () => {
@@ -647,7 +656,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
   </form>;
 
   const content = status || <>
-    <Section title="目前家庭" className="card stack">
+    <Section title="目前家庭" className="card stack" headingId="household-current-title">
       {selected
         ? <>
           {/* Checking permissions: the switcher and owner controls wait, while a household being created keeps its form. */}
@@ -716,7 +725,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
           onTransfer={(id) => changeHouseholds((current) => current.map((household) =>
             household.id === id ? { ...household, role: 'member' } : household))} />
       </Section>
-      {selected.role === 'owner' && !restricted && <Section title="邀請家人" className="card">
+      {selected.role === 'owner' && !restricted && <Section title="邀請家人" className="card" headingId="household-invitations-title">
         <HouseholdInvitations key={'invitations-' + selected.id} householdId={selected.id} householdName={selected.name} />
       </Section>}
       <Section title="LINE 到期提醒" className="card">
@@ -726,7 +735,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
         <HouseholdOAuthGrants userId={userId} key={`oauth-${selected.id}-${mcpReload}-${oauthReload}`} householdId={selected.id} householdName={selected.name}
           onMissed={() => setOauthReload((value) => value + 1)} onForbidden={reloadHouseholds} />
       </Section>
-      <Section title="AI Agent 連線（MCP Token）" className="card">
+      <Section title="AI Agent 連線（MCP Token）" className="card" headingId="household-mcp-title">
         <HouseholdMcpTokens key={`mcp-${selected.id}-${mcpReload}`} householdId={selected.id} householdName={selected.name}
           revision={tokenRevision[selected.id]}
           onMissed={() => setTokenRevision((previous) => ({ ...previous, [selected.id]: (previous[selected.id] ?? 0) + 1 }))}
@@ -785,7 +794,7 @@ function AccountCard({ account, email, page, roster, focusLater }: {
   };
   const shownName = base.displayName ?? email.split('@')[0];
   const entry = () => document.getElementById('profile-entry');
-  return <Section title="帳號" className="card stack account">
+  return <Section title="帳號" className="card stack account" headingId="account-title">
     {profile.status === 'ready' ? <>
       <div className="identity">
         <FoodAvatar id={base.avatarId} />
