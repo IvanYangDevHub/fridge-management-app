@@ -2,6 +2,7 @@
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { StrictMode } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import AuthApp from './AuthApp';
 import { ROSTER_TIMEOUT } from './HouseholdMembership';
@@ -227,7 +228,7 @@ test('every member sets, changes and clears their own label for this household o
   expect(screen.getByRole('button', { name: '編輯角色標籤' })).toHaveFocus();
 });
 
-test('a label saved while the roster is read again keeps the saved label when the older read lands', async () => {
+test('a label saved after removing and after the transfer re-read keeps the saved label; the label waits for that re-read', async () => {
   const server = serve();
   const user = userEvent.setup();
   render(<AuthApp />);
@@ -237,7 +238,7 @@ test('a label saved while the roster is read again keeps the saved label when th
   expect(await screen.findByRole('heading', { name: '成員' })).toHaveFocus();
   expect(within(members).queryByText('kazu@example.com')).toBeNull();
 
-  // Transferring reads the roster again; that read is still out when the label is saved.
+  // Transferring reads the roster again; the label can be edited once that read has ended.
   server.members.home = [ownRow('owner'), kazu];
   await user.click(screen.getByRole('button', { name: '編輯角色標籤' }));
   await user.click(screen.getByRole('button', { name: '取消' }));
@@ -257,12 +258,84 @@ test('a label saved while the roster is read again keeps the saved label when th
   const again = await ready();
   await user.click(within(again).getByRole('button', { name: '轉移擁有權' }));
   await user.click(within(again).getByRole('button', { name: '確認轉移擁有權' }));
-  const stale = finish;
-  await user.click(await within(again).findByRole('button', { name: '編輯角色標籤' }));
+  expect(await screen.findByRole('button', { name: '退出家庭' })).toHaveFocus();
+  // The label waits for that read, so no draft is started on a list the read could still take away.
+  expect(within(again).getByRole('button', { name: '編輯角色標籤' })).toBeDisabled();
+  await act(async () => finish(json([ownRow('member'), { ...kazu, role: 'owner' }])));
+  await user.click(within(again).getByRole('button', { name: '編輯角色標籤' }));
   await user.type(within(again).getByLabelText('我的角色標籤'), '媽媽{Enter}');
   expect(await within(again).findByText('角色標籤已儲存。')).toBeInTheDocument();
-  await act(async () => stale(json([ownRow('member'), { ...kazu, role: 'owner' }])));
   expect(within(again).getAllByText('媽媽').length).toBe(2);
+});
+
+test('a failed transfer re-read replaces the list only after it ends, and leaves no draft or editor behind', async () => {
+  const server = serve();
+  let finish!: (response: Response) => void;
+  server.handle = (call) => {
+    if (call.path.endsWith('/transfer')) return empty(204);
+    if (call.path === '/api/households/home/members' && sent(server, 'GET', call.path).length === 2) {
+      return new Promise<Response>((resolve) => { finish = resolve; });
+    }
+    return undefined;
+  };
+  const confirm = vi.spyOn(window, 'confirm');
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  const members = await ready();
+  await user.click(within(members).getByRole('button', { name: '轉移擁有權' }));
+  await user.click(screen.getByRole('button', { name: '確認轉移擁有權' }));
+  expect(await screen.findByRole('button', { name: '退出家庭' })).toHaveFocus();
+  expect(within(members).getByText('kazu@example.com')).toBeInTheDocument();
+  const entry = within(members).getByRole('button', { name: '編輯角色標籤' });
+  expect(entry).toBeDisabled();
+  await user.click(entry);
+  expect(screen.queryByLabelText('我的角色標籤')).toBeNull();
+
+  await act(async () => finish(empty(500)));
+  expect(within(members).getByRole('alert')).toHaveTextContent('無法載入家庭成員，請再試一次。');
+  // Nothing unsaved was lost: switching households asks nothing.
+  await user.selectOptions(screen.getByLabelText('目前家庭'), 'cottage');
+  expect(confirm).not.toHaveBeenCalled();
+  await user.selectOptions(screen.getByLabelText('目前家庭'), 'home');
+  expect(await screen.findByText('kazu@example.com')).toBeInTheDocument();
+  expect(within(await section('成員')).getByRole('button', { name: '編輯角色標籤' })).toBeEnabled();
+});
+
+test('a roster still refused after the household list was read again can be retried, without reading the list in a loop', async () => {
+  const server = serve();
+  let refuse = true;
+  server.handle = (call) => refuse && call.path === '/api/households/home/members' ? empty(403) : undefined;
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  expect(await screen.findByText('權限已變更，請重新載入家庭。')).toBeInTheDocument();
+  const members = await section('成員');
+  expect(await within(members).findByRole('alert')).toHaveTextContent('無法載入家庭成員，請再試一次。');
+  expect(within(members).queryByText('正在載入家庭成員…')).toBeNull();
+  expect(sent(server, 'GET', '/api/households')).toHaveLength(2);
+  expect(sent(server, 'GET', '/api/households/home/members')).toHaveLength(2);
+
+  refuse = false;
+  await user.click(within(members).getByRole('button', { name: '重新載入成員' }));
+  expect(await within(members).findByText('kazu@example.com')).toBeInTheDocument();
+  expect(sent(server, 'GET', '/api/households')).toHaveLength(2);
+});
+
+test('under StrictMode, whose effects mount, clean up and mount again, a failed save still ends and can be retried', async () => {
+  const server = serve();
+  let fail = true;
+  server.handle = (call) => fail && call.method === 'PUT' ? empty(500) : undefined;
+  const user = userEvent.setup();
+  render(<StrictMode><AuthApp /></StrictMode>);
+  const current = await section('目前家庭');
+  await user.click(within(current).getByRole('button', { name: '編輯家庭名稱' }));
+  await user.type(within(current).getByLabelText('家庭名稱'), '!');
+  await user.click(within(current).getByRole('button', { name: '儲存' }));
+  expect(await within(current).findByRole('alert')).toHaveTextContent('無法儲存家庭名稱，請再試一次。');
+  expect(within(current).getByLabelText('家庭名稱')).toBeEnabled();
+  fail = false;
+  await user.click(within(current).getByRole('button', { name: '重試' }));
+  expect(await within(current).findByText('家庭名稱已儲存。')).toBeInTheDocument();
+  expect(sent(server, 'PUT', '/api/households/home')).toHaveLength(2);
 });
 
 test('the roster shows loading, empty, failed and timed-out states, and retrying keeps other drafts', async () => {

@@ -72,6 +72,8 @@ export default function HouseholdMembership({ householdId, householdName, role, 
   const [members, setMembers] = useState<Member[]>([]);
   const [loadState, setLoadState] = useState<'loading' | 'loaded' | 'failed'>('loading');
   const [attempt, setAttempt] = useState(0);
+  /** The roster on screen is being read again after a transfer: it stays visible but cannot be edited until the read ends. */
+  const [rereading, setRereading] = useState(false);
   const [confirmation, setConfirmation] = useState<MembershipChange | null>(null);
   const [error, setError] = useState('');
   const request = useRef(0);
@@ -99,7 +101,10 @@ export default function HouseholdMembership({ householdId, householdName, role, 
       try {
         const response = await appFetch(path, { signal: abort.signal });
         if (response.status === 403) {
-          if (id === request.current) onForbidden();
+          if (id !== request.current) return;
+          onForbidden();
+          // The household list is read again only once: if it still shows this household, the roster can be retried.
+          setLoadState('failed');
           return;
         }
         if (!response.ok) throw new Error('HTTP ' + response.status);
@@ -115,6 +120,7 @@ export default function HouseholdMembership({ householdId, householdName, role, 
         if (id === request.current && (timedOut || !abort.signal.aborted)) setLoadState('failed');
       } finally {
         clearTimeout(timer);
+        if (id === request.current) setRereading(false);
       }
     })();
     return () => {
@@ -215,7 +221,9 @@ export default function HouseholdMembership({ householdId, householdName, role, 
               settle((current) => current.map((entry) => entry.userId === member.userId ? { ...entry, role: 'owner' }
                 : entry.userId === userId ? { ...entry, role: 'member' } : entry));
               onTransfer(householdId);
-              // The list stays on screen while it is read again with the new roles.
+              // The list stays on screen while it is read again with the new roles; the role label waits for that read, so
+              // a draft is never started on a list a failed read would take away.
+              setRereading(true);
               setAttempt((value) => value + 1);
               focusLater(() => leave.current);
             },
@@ -233,7 +241,7 @@ export default function HouseholdMembership({ householdId, householdName, role, 
       }} /> : <>
       <div className="wrap split">
         <div><h3>我的角色標籤</h3>{mine.roleLabel ? <span className="badge label">{mine.roleLabel}</span> : <span className="muted">尚未設定</span>}</div>
-        <button ref={roleEntry} type="button" className="btn secondary" disabled={page.locked} onClick={() => page.open('role')}>編輯角色標籤</button>
+        <button ref={roleEntry} type="button" className="btn secondary" disabled={page.locked || rereading} onClick={() => page.open('role')}>編輯角色標籤</button>
       </div>
       <p className="hint">只顯示在這個家庭，不影響管理權限。</p>
     </>}

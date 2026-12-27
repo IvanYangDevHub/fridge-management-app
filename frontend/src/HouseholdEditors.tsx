@@ -74,7 +74,11 @@ function TextEditor({ label, rule, subject, hint, value, onChange, onSave, onCan
   const live = useRef(true);
   const [focusOn, setFocusOn] = useState<'field' | 'error' | 'form' | null>('field');
 
-  useEffect(() => () => { live.current = false; }, []);
+  useEffect(() => {
+    // StrictMode mounts, cleans up and mounts again, so a remount must undo the cleanup.
+    live.current = true;
+    return () => { live.current = false; };
+  }, []);
   useLayoutEffect(() => {
     if (focusOn === 'field') field.current!.focus();
     else if (focusOn === 'error') errorRef.current!.focus();
