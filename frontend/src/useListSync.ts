@@ -3,7 +3,8 @@ import { ListConflict, ListRequestError, type ListScope } from './listRequest';
 import { isNetworkError } from './network';
 import { readCachedList, writeCachedList, type CacheOwner, type ListName } from './offlineData';
 
-type ListRead<T> = (scope: ListScope, signal: AbortSignal) => Promise<T[]>;
+/** `current()` turns false once the reconnect that asked is superseded: the read then tells the app nothing. */
+type ListRead<T> = (scope: ListScope, signal: AbortSignal, current?: () => boolean) => Promise<T[]>;
 type ListSave<T> = (scope: ListScope, previous: T[], next: T[], signal: AbortSignal) => Promise<T[]>;
 export type ListFeedback = { message: string; conflict?: boolean; saved?: boolean };
 /**
@@ -48,7 +49,7 @@ type Requests<T> = {
   reading: Promise<ReadResult> | null;
   refreshDue: boolean;
   refresh: () => Promise<void>;
-  sync: () => Promise<boolean>;
+  sync: (live?: () => boolean) => Promise<boolean>;
   saving: boolean;
   idle: Promise<void>;
   /** Every read gets the next number when it is sent; `appliedSeq` is the newest one shown (or denied, see `denied`). */
@@ -115,12 +116,15 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
     setUnreachable(false);
     setFetchedAt(null);
 
-    /** One read from the server: every GET of this list goes through here. */
-    async function fetchList(): Promise<ReadResult> {
+    /**
+     * One read from the server: every GET of this list goes through here. `live` is the reconnect that sent it: once
+     * superseded, its failure changes nothing (the newer reconnect reads for itself) and tells the app nothing.
+     */
+    async function fetchList(live?: () => boolean): Promise<ReadResult> {
       const seq = ++state.readSeq;
       const revision = state.revision;
       try {
-        const result = await read({ householdId, code }, controller.signal);
+        const result = await read({ householdId, code }, controller.signal, live);
         if (controller.signal.aborted) return 'closed';
         // A save changed the list meanwhile; the read after that save brings it up to date.
         if (revision !== state.revision) return 'stale';
@@ -141,6 +145,7 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
         return 'applied';
       } catch (error) {
         if (controller.signal.aborted) return 'closed';
+        if (live && !live()) return 'failed';
         if (revision !== state.revision) return 'failed';
         // A read sent later has already been shown (or denied); this older failure must not replace it.
         if (seq < state.appliedSeq) return superseded();
@@ -184,12 +189,13 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
 
     /**
      * Reads now, after any read already in flight, and tells whether the list is up to date (§1.4). A read dropped
-     * because of a save is read again (a few times), so a reconnect never ends without fresh data.
+     * because of a save is read again (a few times), so a reconnect never ends without fresh data. `live` is that
+     * reconnect's lifetime, carried by every read it sends.
      */
-    async function sync() {
+    async function sync(live?: () => boolean) {
       await state.reading;
       for (let attempt = 0; attempt < 3; attempt++) {
-        const result = await fetchList();
+        const result = await fetchList(live);
         if (result !== 'stale') return result !== 'failed';
       }
       return false;
@@ -339,9 +345,12 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
     await state.refresh();
   }
 
-  /** Brings the list up to date after the connection returns; true when there is no list to read. */
-  function sync() {
-    return requests.current?.sync() ?? Promise.resolve(true);
+  /**
+   * Brings the list up to date after the connection returns; true when there is no list to read. `live()` is false once
+   * that reconnect is superseded, so its reads no longer tell the app the network is gone.
+   */
+  function sync(live?: () => boolean) {
+    return requests.current?.sync(live) ?? Promise.resolve(true);
   }
 
   /** The newest entries, including a save that finished after the last render. */

@@ -1,4 +1,4 @@
-import { appFetch } from './network';
+import { currentFetch } from './network';
 
 export type ListScope = { householdId?: string; code: string };
 
@@ -12,14 +12,18 @@ export class ListRequestError extends Error {
   }
 }
 
+/**
+ * One request for a family list. `current()` turning false (the reconnect that sent it was superseded) keeps its
+ * network and 401 events from reaching the app, which has moved on (see `currentFetch`).
+ */
 export async function listRequest<T>(scope: ListScope, list: 'inventory' | 'shopping',
   method: 'GET' | 'POST' | 'PUT' | 'DELETE', data?: unknown, signal?: AbortSignal,
-  item?: { id: string; version?: number }): Promise<T> {
+  item?: { id: string; version?: number }, current: () => boolean = () => true): Promise<T> {
   const path = scope.householdId ? `households/${scope.householdId}/${list}` : list;
   const itemPath = item
     ? `/item?id=${encodeURIComponent(item.id)}${item.version === undefined ? '' : `&version=${item.version}`}`
     : '';
-  const response = await appFetch(`/api/${path}${itemPath}`, {
+  const response = await currentFetch(current, `/api/${path}${itemPath}`, {
     method,
     signal,
     headers: { ...(scope.code ? { 'x-household-code': scope.code } : {}), ...(data ? { 'content-type': 'application/json' } : {}) },

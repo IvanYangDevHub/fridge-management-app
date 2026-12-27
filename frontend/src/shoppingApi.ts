@@ -4,8 +4,8 @@ import { appFetch, isNetworkError } from './network';
 
 export type ShoppingItem = { id: string; name: string; completed: boolean; version?: number };
 
-export function readShopping(scope: ListScope, signal: AbortSignal) {
-  return listRequest<ShoppingItem[]>(scope, 'shopping', 'GET', undefined, signal);
+export function readShopping(scope: ListScope, signal: AbortSignal, current?: () => boolean) {
+  return listRequest<ShoppingItem[]>(scope, 'shopping', 'GET', undefined, signal, undefined, current);
 }
 
 export async function saveShopping(scope: ListScope, previous: ShoppingItem[], next: ShoppingItem[],

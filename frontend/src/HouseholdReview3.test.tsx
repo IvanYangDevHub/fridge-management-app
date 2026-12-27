@@ -336,3 +336,63 @@ test('R3-04: the session check of the latest refused profile save still signs ou
   await user.click(within(card).getByRole('button', { name: '儲存' }));
   expect(await screen.findByText('登入已過期，請重新登入。')).toBeInTheDocument();
 });
+
+// ── Codex review round 33 ──────────────────────────────────────────────────────────────────────────────────────────
+
+test.each(['after', 'before'])('Codex r33: a superseded reconnect\'s list reads failing %s the newer reconnect synced leave the connection back', async (when) => {
+  const reads: { path: string; request: ReturnType<typeof later> }[] = [];
+  vi.stubGlobal('fetch', vi.fn((path: string) => {
+    const request = later();
+    reads.push({ path, request });
+    return request.promise;
+  }));
+  const { result } = renderHook(() => useLists({ householdId: 'home', code: '' }, { startOffline: true }));
+  // The opening reads cannot reach the server: the app stays offline.
+  await waitFor(() => expect(reads).toHaveLength(2));
+  await act(async () => { for (const read of reads.splice(0)) read.request.fail(new TypeError('Failed to fetch')); });
+  expect(result.current.connection.status).toBe('offline');
+
+  await fire('online');
+  await waitFor(() => expect(reads).toHaveLength(2));
+  const stale = reads.splice(0);
+  // Gone again while both lists are still being read, then back: a newer reconnect reads both again.
+  await fire('offline');
+  await fire('online');
+  await waitFor(() => expect(reads).toHaveLength(2));
+  expect(reads.map((read) => read.path).sort()).toEqual(['/api/households/home/inventory', '/api/households/home/shopping']);
+  const events = countEvents();
+  const failStale = () => act(async () => { for (const read of stale) read.request.fail(new TypeError('Failed to fetch')); });
+
+  if (when === 'before') await failStale();
+  await act(async () => { for (const read of reads.splice(0)) read.request.answer(json([])); });
+  if (when === 'after') await failStale();
+  expect(result.current.connection.status).toBe('done');
+  expect(result.current.inventory.unreachable).toBe(false);
+  expect(result.current.shopping.unreachable).toBe(false);
+  expect(result.current.ready).toBe(true);
+  expect(events.networkError).toBe(0);
+  // Nothing was sent for the superseded reconnect once it failed.
+  expect(reads).toEqual([]);
+});
+
+test('Codex r33: a reconnect\'s list read failing while it is still the current one still fails it', async () => {
+  const reads: ReturnType<typeof later>[] = [];
+  vi.stubGlobal('fetch', vi.fn(() => {
+    const request = later();
+    reads.push(request);
+    return request.promise;
+  }));
+  const { result } = renderHook(() => useLists({ householdId: 'home', code: '' }, { startOffline: true }));
+  await waitFor(() => expect(reads).toHaveLength(2));
+  await act(async () => { for (const read of reads.splice(0)) read.fail(new TypeError('Failed to fetch')); });
+  await fire('online');
+  await waitFor(() => expect(reads).toHaveLength(2));
+  const events = countEvents();
+  await act(async () => {
+    reads[0].answer(json([]));
+    reads[1].fail(new TypeError('Failed to fetch'));
+  });
+  expect(events.networkError).toBe(1);
+  expect(result.current.connection.status).not.toBe('done');
+  expect(result.current.connection.status).not.toBe('syncing');
+});

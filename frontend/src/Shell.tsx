@@ -60,7 +60,8 @@ export function useLists(scope: ListScope, options: ListsOptions = {}) {
   const connection = useConnection(async (live) => {
     // Gone again while it ran: nothing is synced for a connection that dropped.
     if (beforeSync.current && (!await beforeSync.current(live) || !live())) return false;
-    const [inventorySynced, shoppingSynced] = await Promise.all([inventory.sync(), shopping.sync()]);
+    // Its reads carry `live`: a later failure of a superseded run tells the newer connection nothing.
+    const [inventorySynced, shoppingSynced] = await Promise.all([inventory.sync(live), shopping.sync(live)]);
     return inventorySynced && shoppingSynced;
   }, options.startOffline);
   const fetchedAt = [inventory.fetchedAt, shopping.fetchedAt].filter((time) => time !== null);

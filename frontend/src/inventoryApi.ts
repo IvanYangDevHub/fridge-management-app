@@ -35,8 +35,8 @@ export function safeFood(item: FoodItem): FoodItem {
   };
 }
 
-export function readInventory(scope: ListScope, signal: AbortSignal) {
-  return listRequest<FoodItem[]>(scope, 'inventory', 'GET', undefined, signal);
+export function readInventory(scope: ListScope, signal: AbortSignal, current?: () => boolean) {
+  return listRequest<FoodItem[]>(scope, 'inventory', 'GET', undefined, signal, undefined, current);
 }
 
 export async function saveInventory(scope: ListScope, previous: FoodItem[], next: FoodItem[], signal: AbortSignal) {
