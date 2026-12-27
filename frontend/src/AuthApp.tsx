@@ -371,6 +371,8 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck }: {
       if (!sameAccount()) return 'gone';
       // Another account's profile is not this one saved: the draft stays for another try.
       if (saved.id !== userId) return 'failed';
+      // A name or portrait the backend would not keep cannot replace the known profile: the draft stays for another try.
+      if (!isDisplayName(saved.displayName) || !isAvatarId(saved.avatarId)) return 'failed';
       // Newer than any session read still in flight.
       profileRequest.current++;
       setProfileStatus('ready');

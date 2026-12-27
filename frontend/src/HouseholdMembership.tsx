@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 're
 import { FoodAvatar } from './FoodAvatar';
 import { RoleLabelEditor, saveJson, type ProfileBase, type SaveResult } from './HouseholdEditors';
 import { appFetch } from './network';
+import { isRole, isRoleLabel } from './profile';
 
 export type Member = {
   userId: string; email: string; role: 'owner' | 'member';
@@ -57,7 +58,8 @@ export function useFocusLater() {
   return (find: () => HTMLElement | null) => setTarget({ find });
 }
 
-export default function HouseholdMembership({ householdId, householdName, role, userId, self, page, onRemove, onTransfer, onForbidden, onAgreed, onRoster }: {
+export default function HouseholdMembership({ householdId, householdName, role, userId, self, page, reread, onRemove, onTransfer, onForbidden,
+  onAgreed, onRoster, onMissed }: {
   householdId: string;
   householdName: string;
   role: Member['role'];
@@ -75,6 +77,13 @@ export default function HouseholdMembership({ householdId, householdName, role, 
   /** The own row agrees with the household list about this account's role: a later 403 is a new permission change. */
   onAgreed: () => void;
   onRoster: (state: RosterState, mine: Member | undefined) => void;
+  /** Bumped by the page when a roster read may predate a write: the roster on screen is read again. */
+  reread: number;
+  /**
+   * A write this roster sent landed after it was gone (the family left the household page meanwhile): a roster
+   * mounted since may have been read before the write, so the page has it read again.
+   */
+  onMissed: () => void;
 }) {
   const [members, setMembers] = useState<Member[]>([]);
   const [loadState, setLoadState] = useState<'loading' | 'loaded' | 'failed'>('loading');
@@ -94,6 +103,18 @@ export default function HouseholdMembership({ householdId, householdName, role, 
   const cancel = useRef<HTMLButtonElement>(null);
   const householdPath = '/api/households/' + householdId;
   const path = householdPath + '/members';
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; };
+  }, []);
+
+  // A write answered for a roster that is gone: this one, perhaps read before it, waits for a read that follows it.
+  const [seenReread, setSeenReread] = useState(reread);
+  if (seenReread !== reread) {
+    setSeenReread(reread);
+    setLoadState('loading');
+  }
 
   useEffect(() => {
     const id = ++request.current;
@@ -133,7 +154,7 @@ export default function HouseholdMembership({ householdId, householdName, role, 
       abort.abort();
       clearTimeout(timer);
     };
-  }, [attempt]);
+  }, [attempt, reread]);
 
   /**
    * The roster disagrees with the household list about this account's role: permissions are checked again as for a
@@ -153,6 +174,11 @@ export default function HouseholdMembership({ householdId, householdName, role, 
 
   /** Replaces the roster after a write and drops any read still in flight, so a late answer cannot undo it. */
   function settle(update: (current: Member[]) => Member[]) {
+    // Gone with the household page: the roster shown now is another one, which is read again instead.
+    if (!alive.current) {
+      onMissed();
+      return;
+    }
     request.current++;
     controller.current!.abort();
     setMembers(update);
@@ -211,8 +237,9 @@ export default function HouseholdMembership({ householdId, householdName, role, 
   }
 
   const saveLabel = (label: string) => saveJson<Member>(path + '/me', { roleLabel: label || null }, (saved) => {
-    // Another member's row is not this account's label saved: the draft stays for another try.
-    if (saved.userId !== userId) return 'failed';
+    // Another member's row, or a role or label the backend would not answer, is not this account's label saved: the
+    // draft stays for another try.
+    if (saved.userId !== userId || !isRole(saved.role) || !isRoleLabel(saved.roleLabel)) return 'failed';
     settle((current) => current.map((member) => member.userId === saved.userId
       ? { ...member, role: saved.role, roleLabel: saved.roleLabel } : member));
     // Ownership changed while the label was being edited: the saved row's role wins over the household list's.

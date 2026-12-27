@@ -10,7 +10,7 @@ import HouseholdOAuthGrants from './HouseholdOAuthGrants';
 import { appFetch, isNetworkError, NETWORK_ERROR_EVENT } from './network';
 import { OfflineRetry } from './offline';
 import { clearListCaches, clearOfflineData, readOfflineHint, writeOfflineHint } from './offlineData';
-import { HOUSEHOLD_NAME, isAvatarId, isDisplayName, textError, utf16Room, type AvatarId } from './profile';
+import { HOUSEHOLD_NAME, isAvatarId, isDisplayName, isHouseholdName, textError, utf16Room, type AvatarId } from './profile';
 import { onPage, Shell, useLists } from './Shell';
 import { Banner, Empty, icons, Section, Skeleton } from './ui';
 import { LeaveContext } from './UpdatePrompt';
@@ -96,6 +96,8 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
   const [permission, setPermission] = useState('');
   const [writing, setWriting] = useState(false);
   const [roster, setRoster] = useState<{ state: RosterState; mine?: Member }>({ state: 'loading' });
+  /** Bumped when a member write lands after its roster left with the household page: the roster now shown is read again. */
+  const [membersReread, setMembersReread] = useState(0);
   const writingNow = useRef(false);
   const dirty = useRef(false);
   const lastField = useRef<HTMLElement | null>(null);
@@ -364,7 +366,8 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
   }
   /**
    * Leaving the household page for another tab, which keeps this page mounted: like switching households, every
-   * editor goes, a clean one too. Without a draft nothing is asked, and a write in flight closes its own editor.
+   * editor goes, a clean one too. Without a draft nothing is asked, and a write in flight closes its own editor; a member
+   * write answered after leaving has the roster shown by then read again (onMissed).
    */
   function leavePage() {
     if (hasDraft()) return leave();
@@ -408,8 +411,8 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
 
   const renameHousehold = (household: Household) => (newName: string) => saveJson<Household>(`/api/households/${household.id}`, { name: newName },
     (saved) => {
-      // Another household's row is not this one renamed: the draft stays for another try.
-      if (saved.id !== household.id) return 'failed';
+      // Another household's row, or a name the backend would not keep, is not this one renamed: the draft stays.
+      if (saved.id !== household.id || !isHouseholdName(saved.name)) return 'failed';
       changeHouseholds((current) => current.map((entry) => entry.id === saved.id ? { ...entry, name: saved.name } : entry));
       page.saved('rename', '家庭名稱已儲存。');
       focusLater(byId('household-rename-entry'));
@@ -484,6 +487,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
           onForbidden={permissionChanged}
           onAgreed={() => { recheckedPermission.current = false; }}
           onRoster={(state, mine) => setRoster({ state, mine })}
+          reread={membersReread} onMissed={() => setMembersReread((value) => value + 1)}
           onRemove={(id) => {
             // From the household list as it is now, which a permission check may have read again during the write;
             // with nothing selected the first household left in that list opens. The roster is not reset here: that

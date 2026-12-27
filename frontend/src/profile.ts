@@ -38,3 +38,10 @@ export function textError(value: string, rule: TextRule) {
 
 /** A display name the backend would keep as it is. */
 export const isDisplayName = (value: unknown): value is string => typeof value === 'string' && textError(value, DISPLAY_NAME) === '';
+/** A household name the backend would keep as it is. */
+export const isHouseholdName = (value: unknown): value is string => typeof value === 'string' && textError(value, HOUSEHOLD_NAME) === '';
+/** A role label as #64 answers it: null when cleared, otherwise 0–20 code points on one line. */
+export const isRoleLabel = (value: unknown): value is string | null => value === null
+  || typeof value === 'string' && textError(value, ROLE_LABEL) === '';
+/** A household role as the backend names it. */
+export const isRole = (value: unknown): value is 'owner' | 'member' => value === 'owner' || value === 'member';

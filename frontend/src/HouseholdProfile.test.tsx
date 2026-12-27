@@ -435,6 +435,35 @@ test('a profile answer for another account keeps the draft and fails, and one af
   expect(screen.queryByText('晚到')).toBeNull();
 });
 
+test.each([
+  ['without a display name', { avatarId: 'egg' }],
+  ['with an empty display name', { displayName: '', avatarId: 'egg' }],
+  ['with a display name too long', { displayName: '名'.repeat(41), avatarId: 'egg' }],
+  ['without a portrait', { displayName: '別人' }],
+  ['with an unknown portrait', { displayName: '別人', avatarId: 'pizza' }],
+])('a profile answer for this account %s cannot be applied: the draft stays and it fails', async (_case, fields) => {
+  const server = serve();
+  const answers = [json({ id: 'aoi', email: 'aoi@example.com', ...fields })];
+  server.handle = (call) => call.method === 'PUT' ? answers.shift() : undefined;
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  const account = await accountCard();
+  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  await user.type(within(account).getByLabelText('顯示名稱'), 'X');
+  await user.click(within(account).getByRole('button', { name: '儲存' }));
+  expect(await within(account).findByText('無法儲存個人資料，請再試一次。')).toHaveFocus();
+  expect(within(account).getByLabelText('顯示名稱')).toHaveValue('小葵X');
+  expect(within(account).getByText('小葵', { selector: 'strong' })).toBeInTheDocument();
+  expect(screen.queryByText('別人')).toBeNull();
+  expect(screen.queryByText('個人資料已儲存，已套用到所有家庭。')).toBeNull();
+
+  // Retried, a whole answer is saved as usual.
+  await user.click(within(account).getByRole('button', { name: '重試' }));
+  expect(await within(account).findByText('個人資料已儲存，已套用到所有家庭。')).toBeInTheDocument();
+  expect(within(account).getByText('小葵X', { selector: 'strong' })).toBeInTheDocument();
+  expect(puts(server)).toHaveLength(2);
+});
+
 test('a complete Google answer is ready at once; a partial one reads the session once before the profile can be edited', async () => {
   installGoogle();
   const server = serve();

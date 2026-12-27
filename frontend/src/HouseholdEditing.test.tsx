@@ -1329,7 +1329,14 @@ test('a household joined by invitation opens once; reading the household list ag
 test.each([
   ['rename', '編輯家庭名稱', '家庭名稱', 'PUT /api/households/home', { id: 'cottage', name: '別人的家', role: 'member' }, '無法儲存家庭名稱，請再試一次。'],
   ['role', '編輯角色標籤', '我的角色標籤', 'PUT /api/households/home/members/me', { ...kazu, roleLabel: '別人' }, '無法儲存角色標籤，請再試一次。'],
-])('a %s answer for another row keeps the draft and fails', async (_kind, entry, label, key, answer, failure) => {
+  ['rename', '編輯家庭名稱', '家庭名稱', 'PUT /api/households/home', { id: 'home', role: 'owner' }, '無法儲存家庭名稱，請再試一次。'],
+  ['rename', '編輯家庭名稱', '家庭名稱', 'PUT /api/households/home', { id: 'home', name: ' ', role: 'owner' }, '無法儲存家庭名稱，請再試一次。'],
+  ['rename', '編輯家庭名稱', '家庭名稱', 'PUT /api/households/home', { id: 'home', name: '別'.repeat(101), role: 'owner' }, '無法儲存家庭名稱，請再試一次。'],
+  ['role', '編輯角色標籤', '我的角色標籤', 'PUT /api/households/home/members/me', { userId: 'aoi', role: 'owner' }, '無法儲存角色標籤，請再試一次。'],
+  ['role', '編輯角色標籤', '我的角色標籤', 'PUT /api/households/home/members/me', { userId: 'aoi', role: 'owner', roleLabel: '別'.repeat(21) }, '無法儲存角色標籤，請再試一次。'],
+  ['role', '編輯角色標籤', '我的角色標籤', 'PUT /api/households/home/members/me', { userId: 'aoi', role: 'admin', roleLabel: '別人' }, '無法儲存角色標籤，請再試一次。'],
+  ['role', '編輯角色標籤', '我的角色標籤', 'PUT /api/households/home/members/me', { userId: 'aoi', roleLabel: '別人' }, '無法儲存角色標籤，請再試一次。'],
+])('a %s answer for another row, or one it cannot apply, keeps the draft and fails', async (_kind, entry, label, key, answer, failure) => {
   const server = serve();
   server.handle = (call) => `${call.method} ${call.path}` === key ? json(answer) : undefined;
   const user = userEvent.setup();
@@ -1343,6 +1350,9 @@ test.each([
   expect(screen.queryByText('別人的家')).toBeNull();
   expect(screen.queryByText('別人')).toBeNull();
   expect(screen.queryByText(/已儲存/)).toBeNull();
+  expect(screen.queryByText(/別別/)).toBeNull();
+  expect(screen.getAllByText('木村家的冰箱', { exact: false }).length).toBeGreaterThan(0);
+  expect(screen.queryByText('權限已變更，請重新載入家庭。')).toBeNull();
 });
 
 test.each(['rename', 'role', 'profile', 'create'])('a clean %s editor is gone after leaving the household page and coming back', async (kind) => {
@@ -1452,4 +1462,104 @@ test('a household creation that fails after going offline does not bring a failu
   await waitFor(() => expect(form).toBeEnabled());
   expect(form).toHaveValue('');
   expect(screen.queryByText('無法建立家庭，請再試一次。')).toBeNull();
+});
+
+test.each(['tab', 'offline'])('a member removal answered after the roster left (%s) has the roster shown since read again', async (how) => {
+  const server = serve();
+  let finish!: () => void;
+  server.handle = (call) => call.method === 'DELETE' && call.path === '/api/households/home/members/kazu'
+    ? new Promise<Response>((resolve) => {
+      finish = () => {
+        server.members.home = server.members.home.filter((row) => row.userId !== 'kazu');
+        resolve(empty(204));
+      };
+    }) : undefined;
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  const members = await ready();
+  await user.click(within(members).getByRole('button', { name: '移除成員' }));
+  await user.click(within(members).getByRole('button', { name: '確認移除成員' }));
+  await waitFor(() => expect(finish).toBeDefined());
+
+  if (how === 'tab') {
+    await user.click(screen.getByRole('link', { name: '庫存' }));
+    expect(location.pathname).toBe('/inventory');
+    await user.click(screen.getByRole('link', { name: '家庭' }));
+  } else {
+    await act(async () => { window.dispatchEvent(new Event('offline')); });
+    expect(await screen.findByRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
+    await act(async () => { window.dispatchEvent(new Event('online')); });
+  }
+  // Read again before the removal landed: the member is still listed.
+  expect(await within(await section('成員')).findByText('kazu@example.com')).toBeInTheDocument();
+  const reads = sent(server, 'GET', '/api/households/home/members').length;
+
+  await act(async () => finish());
+  await waitFor(() => expect(screen.queryByText('kazu@example.com')).toBeNull());
+  expect(await screen.findByText('aoi@example.com', { selector: 'li p' })).toBeInTheDocument();
+  expect(sent(server, 'GET', '/api/households/home/members')).toHaveLength(reads + 1);
+  expect(screen.queryByText('權限已變更，請重新載入家庭。')).toBeNull();
+});
+
+test('a transfer answered after leaving the household page has the roster shown since read with the new owner', async () => {
+  const server = serve();
+  let finish!: () => void;
+  server.handle = (call) => call.method === 'POST' && call.path === '/api/households/home/members/kazu/transfer'
+    ? new Promise<Response>((resolve) => {
+      finish = () => {
+        server.members.home = [ownRow('member'), { ...kazu, role: 'owner' }];
+        server.households[0].role = 'member';
+        resolve(empty(204));
+      };
+    }) : undefined;
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  const members = await ready();
+  await user.click(within(members).getByRole('button', { name: '轉移擁有權' }));
+  await user.click(within(members).getByRole('button', { name: '確認轉移擁有權' }));
+  await waitFor(() => expect(finish).toBeDefined());
+  await user.click(screen.getByRole('link', { name: '庫存' }));
+  await user.click(screen.getByRole('link', { name: '家庭' }));
+  expect(await within(await section('成員')).findByRole('button', { name: '移除成員' })).toBeInTheDocument();
+  const reads = sent(server, 'GET', '/api/households/home/members').length;
+
+  await act(async () => finish());
+  await waitFor(() => expect(screen.getByRole('button', { name: '退出家庭' })).toBeEnabled());
+  const kazuRow = screen.getByText('kazu@example.com').closest('li')!;
+  expect(await within(kazuRow).findByText('擁有者')).toBeInTheDocument();
+  expect(within(await screen.findByText('aoi@example.com', { selector: 'li p' }).then((p) => p.closest('li')!)).queryByText('擁有者')).toBeNull();
+  expect(screen.queryByRole('button', { name: '移除成員' })).toBeNull();
+  expect(screen.getByLabelText('目前家庭')).toHaveDisplayValue('木村家的冰箱（成員）');
+  expect(sent(server, 'GET', '/api/households/home/members')).toHaveLength(reads + 1);
+  expect(screen.queryByText('權限已變更，請重新載入家庭。')).toBeNull();
+});
+
+test('a role label answered after going offline and back has the roster shown since read with the saved label', async () => {
+  const server = serve();
+  let finish!: () => void;
+  server.handle = (call) => call.method === 'PUT' && call.path === '/api/households/home/members/me'
+    ? new Promise<Response>((resolve) => {
+      finish = () => {
+        const row = server.members.home.find((entry) => entry.userId === 'aoi')!;
+        row.roleLabel = '媽媽';
+        resolve(json(row));
+      };
+    }) : undefined;
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await ready();
+  await user.click(screen.getByRole('button', { name: '編輯角色標籤' }));
+  fireEvent.change(screen.getByLabelText('我的角色標籤'), { target: { value: '媽媽' } });
+  await user.click(screen.getByRole('button', { name: '儲存' }));
+  await waitFor(() => expect(finish).toBeDefined());
+  await act(async () => { window.dispatchEvent(new Event('offline')); });
+  expect(await screen.findByRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
+  await act(async () => { window.dispatchEvent(new Event('online')); });
+  await ready();
+  expect(screen.getByText('尚未設定')).toBeInTheDocument();
+
+  await act(async () => finish());
+  await waitFor(() => expect(screen.queryByText('尚未設定')).toBeNull());
+  expect(screen.getAllByText('媽媽', { selector: '.badge' })).toHaveLength(2);
+  expect(sent(server, 'GET', '/api/households/home/members')).toHaveLength(3);
 });
