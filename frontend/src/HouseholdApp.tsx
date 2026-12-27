@@ -408,8 +408,9 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
       ownWrite.current = null;
       return true;
     }
-    // Offline already (before React renders the guide): nothing is sent.
-    const release = staleNow.current ? null : lock.take();
+    // Every caller has already checked, at once, that the household list is verified and current (offline or stale
+    // included); only the lock may still be held, by a section's write the editors' Enter can be submitted beside.
+    const release = lock.take();
     if (!release) return false;
     ownWrite.current = { release, editor };
     writeAway.current = away.current;
@@ -504,8 +505,9 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const problem = textError(name, HOUSEHOLD_NAME);
-    // Permissions are being checked: the name being created waits with the rest of the page.
-    if (checking) return;
+    // Permissions are being checked, or the household list is otherwise not verified and current (known before React
+    // renders again): the name being created waits with the rest of the page.
+    if (!summaryNow()) return;
     if (problem) {
       setCreateError(problem);
       focusLater(byId('household-create-name'));
@@ -513,7 +515,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
     }
     // Without a household the form stays beside the profile editor, whose draft creating would close; with one, the
     // new household opens and every section's draft goes.
-    if (!discardWhile(unlocked, true, [...drafts.current]) || !setWritingNow(true)) return;
+    if (!discardWhile(() => unlocked() && summaryNow(), true, [...drafts.current]) || !setWritingNow(true)) return;
     clearSections();
     setCreateError('');
     try {
@@ -649,7 +651,8 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
     onSaving: (saving, household) => !saving ? setWritingNow(false) : (household ? trusted() : summaryNow()) && setWritingNow(true, true),
     manage(affected) {
       const sections = [...drafts.current].filter((draft) => affected === 'all' || draft.section === affected);
-      if (!discardWhile(unlocked, !selected, sections)) return false;
+      // Only while this household may still be written to, checked before asking and again once the discard is agreed.
+      if (!discardWhile(() => unlocked() && trusted(), !selected, sections)) return false;
       sections.forEach((draft) => draft.clear());
       closeEditors(Boolean(selected));
       return true;

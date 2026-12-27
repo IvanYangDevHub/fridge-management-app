@@ -75,6 +75,8 @@ async function readStartup(latest: () => boolean, signal?: AbortSignal): Promise
   const options: RequestInit = { signal, cache: 'no-store' };
   const replaced = () => new DOMException('A newer session read replaced this one.', 'AbortError');
   const product: Product = await checked(await fetch('/api/auth/config', options)).json();
+  // A newer read replaced this one while the product mode was read: neither its mode nor its session read may follow.
+  if (!latest()) throw replaced();
   if (product.mode === 'phase-one') return product;
   const current = await fetch('/api/auth/session', options);
   if (current.status === 401) {

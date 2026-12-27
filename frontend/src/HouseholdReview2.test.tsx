@@ -532,3 +532,87 @@ test('R2-07: a profile save answered 401 after going offline and back tells the 
   expect(events).toEqual({ unauthorized: 0, networkError: 0 });
   expect(screen.getByRole('heading', { name: '帳號' })).toBeInTheDocument();
 });
+
+// ── Codex review round 31 ──────────────────────────────────────────────────────────────────────────────────────────
+
+test('a start-up product mode answered (phase one) after a reconnect checked the session again changes nothing', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  localStorage.setItem(HINT, JSON.stringify({ v: 1, userId: 'aoi', householdId: 'home', householdName: '木村家的冰箱', savedAt: Date.now() }));
+  const server = serve();
+  const config = later();
+  let configs = 0;
+  server.handle = (call) => call.path === '/api/auth/config' && ++configs === 1 ? config.promise : undefined;
+  render(<AuthApp />);
+  // A very slow start opens the app from the offline hint; the reconnect reads the product mode and the session again.
+  await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+  expect(await screen.findByText('kazu@example.com')).toBeInTheDocument();
+  const before = server.calls.length;
+
+  await act(async () => config.answer(json({ mode: 'phase-one' })));
+  expect(screen.getByText('kazu@example.com')).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: '帳號' })).toBeInTheDocument();
+  // Nor does the replaced read go on to read the session.
+  expect(server.calls.slice(before).filter((call) => call.path.startsWith('/api/auth'))).toEqual([]);
+});
+
+test('creating a household the moment a permission check starts, before React draws it, sends nothing', async () => {
+  const server = serve();
+  const roster = later();
+  let rosters = 0;
+  server.handle = (call) => call.method === 'GET' && call.path === '/api/households/home/members' && ++rosters === 1 ? roster.promise : undefined;
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await user.click(await screen.findByRole('button', { name: '建立新家庭' }));
+  await user.type(screen.getByLabelText('家庭名稱'), '海邊小屋');
+  const form = screen.getByLabelText('家庭名稱').closest('form')!;
+  await act(async () => {
+    // The roster contradicts the household list: the check starts, and the form is submitted before React renders it.
+    roster.answer(empty(403));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    fireEvent.submit(form);
+  });
+  expect(sent(server, 'POST', '/api/households')).toEqual([]);
+
+  // Once the household list is verified again, the name kept may be created.
+  await waitFor(() => expect(screen.getByRole('button', { name: '建立家庭' })).toBeEnabled());
+  expect(screen.getByLabelText('家庭名稱')).toHaveValue('海邊小屋');
+  await user.click(screen.getByRole('button', { name: '建立家庭' }));
+  await waitFor(() => expect(sent(server, 'POST', '/api/households')).toHaveLength(1));
+});
+
+test('a management confirmation agreed to the moment the page goes offline asks nothing and sends nothing', async () => {
+  const server = serve();
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  const members = await ready();
+  await user.click(within(members).getByRole('button', { name: '刪除家庭' }));
+  // A section's draft, begun while the confirmation is open, that deleting the household would lose.
+  const invitations = await section('邀請家人');
+  await user.click(within(invitations).getByRole('button', { name: '管理家庭邀請' }));
+  await user.type(await within(invitations).findByLabelText('受邀者的 Google Email'), 'mei@example.com');
+  const agree = within(members).getByRole('button', { name: '確認刪除家庭' });
+  await act(async () => {
+    window.dispatchEvent(new Event('offline'));
+    fireEvent.click(agree);
+  });
+  expect(confirm).not.toHaveBeenCalled();
+  expect(writes(server)).toEqual([]);
+});
+
+test('a household name submitted with Enter while an MCP token is being generated is not sent', async () => {
+  const server = serve();
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await ready();
+  await user.click(screen.getByRole('button', { name: '編輯家庭名稱' }));
+  await user.type(screen.getByLabelText('家庭名稱'), '!');
+  const mcp = await section('AI Agent 連線（MCP Token）');
+  fireEvent.change(within(mcp).getByLabelText(/名稱/), { target: { value: 'Bot' } });
+  await user.click(within(mcp).getByRole('button', { name: '產生 Token' }));
+  await waitFor(() => expect(sent(server, 'POST', '/api/households/home/mcp-tokens')).toHaveLength(1));
+  // The save button waits for the token, but Enter still submits the form: the page's lock keeps the name from going.
+  fireEvent.submit(screen.getByLabelText('家庭名稱').closest('form')!);
+  expect(sent(server, 'PUT', '/api/households/home')).toEqual([]);
+  expect(screen.getByLabelText('家庭名稱')).toHaveValue('木村家的冰箱!');
+});
