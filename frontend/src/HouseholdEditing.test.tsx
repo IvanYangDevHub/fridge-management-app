@@ -1385,3 +1385,71 @@ test('leaving the household page while an unchanged name is being saved goes at 
   expect(sent(server, 'PUT', '/api/households/home')).toHaveLength(1);
   expect(confirm).not.toHaveBeenCalled();
 });
+
+test.each([
+  ['rename', 'PUT', '/api/households/home', 'offline'],
+  ['rename', 'PUT', '/api/households/home', 'online'],
+  ['role label', 'PUT', '/api/households/home/members/me', 'offline'],
+  ['role label', 'PUT', '/api/households/home/members/me', 'online'],
+  ['member removal', 'DELETE', '/api/households/home/members/kazu', 'offline'],
+  ['member removal', 'DELETE', '/api/households/home/members/kazu', 'online'],
+])('a %s refused after going offline (%s %s, answered %s) brings back no notice and reads nothing more', async (write, method, path, when) => {
+  const server = serve();
+  let refuse!: () => void;
+  server.handle = (call) => call.method === method && call.path === path
+    ? new Promise<Response>((resolve) => { refuse = () => resolve(empty(403)); }) : undefined;
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  const members = await section('成員');
+  await within(members).findByText('kazu@example.com');
+  if (write === 'rename') {
+    await user.click(screen.getByRole('button', { name: '編輯家庭名稱' }));
+    fireEvent.change(screen.getByLabelText('家庭名稱'), { target: { value: '木村家' } });
+    await user.click(screen.getByRole('button', { name: '儲存' }));
+  } else if (write === 'role label') {
+    await user.click(screen.getByRole('button', { name: '編輯角色標籤' }));
+    fireEvent.change(screen.getByLabelText('我的角色標籤'), { target: { value: '媽媽' } });
+    await user.click(screen.getByRole('button', { name: '儲存' }));
+  } else {
+    await user.click(within(members).getByRole('button', { name: '移除成員' }));
+    await user.click(within(members).getByRole('button', { name: '確認移除成員' }));
+  }
+  await waitFor(() => expect(refuse).toBeDefined());
+  const lists = sent(server, 'GET', '/api/households').length;
+
+  await act(async () => { window.dispatchEvent(new Event('offline')); });
+  expect(await screen.findByRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
+  if (when === 'offline') {
+    await act(async () => refuse());
+    expect(sent(server, 'GET', '/api/households')).toHaveLength(lists);
+  }
+  await act(async () => { window.dispatchEvent(new Event('online')); });
+  await section('成員');
+  if (when === 'online') await act(async () => refuse());
+
+  await waitFor(() => expect(screen.getByRole('button', { name: '編輯家庭名稱' })).toBeEnabled());
+  expect(screen.queryByText('權限已變更，請重新載入家庭。')).toBeNull();
+  expect(screen.queryByText('正在載入家庭…')).toBeNull();
+  expect(sent(server, 'GET', '/api/households')).toHaveLength(lists + 1);
+});
+
+test('a household creation that fails after going offline does not bring a failure back to the cleared form', async () => {
+  const server = serve();
+  server.households = [];
+  let fail!: () => void;
+  server.handle = (call) => call.method === 'POST' && call.path === '/api/households'
+    ? new Promise<Response>((resolve) => { fail = () => resolve(empty(500)); }) : undefined;
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await user.type(await screen.findByLabelText('家庭名稱'), '湖畔');
+  await user.click(screen.getByRole('button', { name: '建立家庭' }));
+  await waitFor(() => expect(fail).toBeDefined());
+  await act(async () => { window.dispatchEvent(new Event('offline')); });
+  expect(await screen.findByRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
+  await act(async () => fail());
+  await act(async () => { window.dispatchEvent(new Event('online')); });
+  const form = await screen.findByLabelText('家庭名稱');
+  await waitFor(() => expect(form).toBeEnabled());
+  expect(form).toHaveValue('');
+  expect(screen.queryByText('無法建立家庭，請再試一次。')).toBeNull();
+});

@@ -79,8 +79,12 @@ test('retry reloads Google sign-in when the Google global lacks the identity API
   render(<AuthApp />);
   await screen.findByRole('heading', { name: '登入' });
   const selector = 'script[src="https://accounts.google.com/gsi/client"]';
-  const first = document.querySelector(selector);
-  expect(first).toBeInTheDocument();
+  // The script is added once the sign-in card mounts, which may be a moment after its heading under load.
+  const first = await waitFor(() => {
+    const element = document.querySelector(selector);
+    expect(element).toBeInTheDocument();
+    return element;
+  });
   await act(async () => first!.dispatchEvent(new Event('load')));
   expect(await screen.findByRole('alert')).toHaveTextContent('無法載入 Google 登入，請再試一次。');
 

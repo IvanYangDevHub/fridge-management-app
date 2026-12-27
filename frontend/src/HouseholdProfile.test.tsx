@@ -803,3 +803,49 @@ test('while permissions are checked after a refused write, the row read before c
   await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
   expect(within(account).getByText('正在確認個人資料…')).toBeInTheDocument();
 });
+
+test.each(['delete', 'create'] as const)('a %s answered after a permission check already opened the next household keeps that roster confirming the profile', async (write) => {
+  const server = serve();
+  server.session = { userId: 'aoi', email: 'aoi.k@example.com', canClaimLegacy: false };
+  let finishMembers!: (response: Response) => void;
+  let finishWrite!: () => void;
+  const created = { id: 'new', name: '湖畔', role: 'owner' };
+  server.handle = (call) => {
+    if (call.path === '/api/households/home/members' && !finishMembers)
+      return new Promise<Response>((resolve) => { finishMembers = resolve; });
+    if (write === 'delete' && call.method === 'DELETE' && call.path === '/api/households/home?confirm=true')
+      return new Promise<Response>((resolve) => { finishWrite = () => resolve(empty(204)); });
+    if (write === 'create' && call.method === 'POST' && call.path === '/api/households')
+      return new Promise<Response>((resolve) => { finishWrite = () => resolve(json(created, 201)); });
+  };
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  const account = await accountCard();
+  await screen.findByLabelText('目前家庭');
+  if (write === 'delete') {
+    await user.click(screen.getByRole('button', { name: '刪除家庭' }));
+    await user.click(screen.getByRole('button', { name: '確認刪除家庭' }));
+  } else {
+    await user.click(screen.getByRole('button', { name: '建立新家庭' }));
+    await user.type(screen.getByLabelText('家庭名稱'), '湖畔');
+    await user.click(screen.getByRole('button', { name: '建立家庭' }));
+  }
+  await waitFor(() => expect(finishWrite).toBeDefined());
+
+  // The write already landed on the server; the permission check reads the household list after it and opens the
+  // household that the late answer will also leave open.
+  if (write === 'delete') server.households = [server.households[1]];
+  else {
+    server.households = [created];
+    server.members.new = [ownRow('owner')];
+  }
+  await act(async () => finishMembers(empty(403)));
+  await waitFor(() => expect(within(account).getByText('小葵', { selector: 'strong' })).toBeInTheDocument());
+  await act(async () => finishWrite());
+
+  await waitFor(() => expect(screen.getByRole('button', { name: '編輯個人資料' })).toBeEnabled());
+  expect(within(account).getByText('小葵', { selector: 'strong' })).toBeInTheDocument();
+  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  expect(within(account).queryByText('正在確認個人資料…')).toBeNull();
+  expect(screen.getByLabelText('目前家庭')).toHaveValue(write === 'delete' ? 'cottage' : 'new');
+});

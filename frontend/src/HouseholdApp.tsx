@@ -211,6 +211,8 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
    * until something settles it, so a roster that keeps disagreeing never reads in a loop.
    */
   function permissionChanged(cause: 'read' | 'write'): SaveResult {
+    // A write the page went offline during: its refusal lands nowhere, neither the cleared notice nor another read.
+    if (cause === 'write' && writeAway.current !== away.current) return 'gone';
     if (editingNow.current === 'rename' || editingNow.current === 'role') closeEditors(false);
     setSuccess(null);
     setPermission(PERMISSION_CHANGED);
@@ -257,13 +259,15 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
       // A household list read meanwhile may already have it: it is listed once, as the server answered it.
       changeHouseholds((current) => current.some((entry) => entry.id === household.id)
         ? current.map((entry) => entry.id === household.id ? household : entry) : [...current, household]);
+      // A roster is reset by its own lifecycle (a household that changes remounts it), never by an answer here: a
+      // permission check meanwhile may already show this household with its roster read.
       setSelectedId(household.id);
-      setRoster({ state: 'loading' });
       closeEditors(true);
       setSuccess(null);
       focusLater(byId('household-switcher'));
     } catch {
-      setCreateError('無法建立家庭，請再試一次。');
+      // Gone offline meanwhile: the cleared form does not get a failure back.
+      if (writeAway.current === away.current) setCreateError('無法建立家庭，請再試一次。');
     } finally {
       setWritingNow(false);
     }
@@ -433,7 +437,6 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
               setSuccess(null);
               setPermission('');
               recheckedPermission.current = false;
-              setRoster({ state: 'loading' });
               setSelectedId(event.target.value);
             }}>
               {households.map((household) => <option value={household.id} key={household.id}>
@@ -475,10 +478,10 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
           onRoster={(state, mine) => setRoster({ state, mine })}
           onRemove={(id) => {
             // From the household list as it is now, which a permission check may have read again during the write;
-            // with nothing selected the first household left in that list opens.
+            // with nothing selected the first household left in that list opens. The roster is not reset here: that
+            // household may already be open with its roster read, and a household that does change remounts its own.
             changeHouseholds((current) => current.filter((household) => household.id !== id));
             setSelectedId('');
-            setRoster({ state: 'loading' });
             setSuccess(null);
             focusLater(() => document.getElementById('household-switcher') ?? document.getElementById('household-create-name'));
           }}
