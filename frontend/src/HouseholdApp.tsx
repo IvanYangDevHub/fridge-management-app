@@ -66,6 +66,11 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
   const [loaded, setLoaded] = useState(false);
   const [loading, setLoading] = useState(!startOffline);
   const [loadFailed, setLoadFailed] = useState(false);
+  /**
+   * The household list is read again only to check this account's permissions (§強制失效): the open household's
+   * controls wait behind a skeleton while the account card and a household being created stay as they are.
+   */
+  const [checking, setChecking] = useState(false);
   /** Since the last time offline the household list has not been read again, so the household page stays closed (§3.2). */
   const [stale, setStaleState] = useState(startOffline);
   /**
@@ -85,6 +90,8 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
   const [createError, setCreateError] = useState('');
   /** One editor at a time (§由上往下): creating, renaming, the role label or the profile. */
   const [editing, setEditing] = useState<EditorKind | null>(null);
+  const editingNow = useRef(editing);
+  editingNow.current = editing;
   const [success, setSuccess] = useState<HouseholdPage['success']>(null);
   const [permission, setPermission] = useState('');
   const [writing, setWriting] = useState(false);
@@ -130,7 +137,10 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
       setUseHint(true);
       return false;
     } finally {
-      if (!signal?.aborted) setLoading(false);
+      if (!signal?.aborted) {
+        setLoading(false);
+        setChecking(false);
+      }
     }
   }
 
@@ -171,23 +181,25 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
 
   /**
    * The household list was already read again for a permission change that nothing has settled since: neither the
-   * family (opening an editor, switching households) nor a roster whose own row agrees with the household list.
+   * family (opening an editor, switching households, reading the household list) nor a roster whose own row agrees
+   * with the household list.
    */
   const recheckedPermission = useRef(false);
   /**
-   * A 403 or a contradiction about this account's role: editors close and the household list is read again (§403),
-   * once; if the answer still disagrees the notice stays without reading in a loop.
+   * A 403 or a contradiction about this account's role (§403). Only this household's drafts go (its name and the
+   * role label); the global profile and a household being created belong to the account and stay open. The household
+   * list is read again for every write the family sent (`write`), but for the roster's own read (`read`) only once
+   * until something settles it, so a roster that keeps disagreeing never reads in a loop.
    */
-  function permissionChanged(): SaveResult {
-    closeEditors(true);
+  function permissionChanged(cause: 'read' | 'write'): SaveResult {
+    if (editingNow.current === 'rename' || editingNow.current === 'role') closeEditors(false);
     setSuccess(null);
     setPermission(PERMISSION_CHANGED);
     focusLater(byId('household-permission'));
-    if (recheckedPermission.current) return 'gone';
+    if (cause === 'read' && recheckedPermission.current) return 'gone';
     recheckedPermission.current = true;
-    setLoading(true);
+    setChecking(true);
     setAttempt((value) => value + 1);
-    setMcpReload((value) => value + 1);
     return 'gone';
   }
 
@@ -195,6 +207,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
   function reloadHouseholds() {
     if (writingNow.current || !confirmDiscard(false)) return;
     closeEditors(true);
+    recheckedPermission.current = false;
     setLoading(true);
     setAttempt((value) => value + 1);
     setMcpReload((value) => value + 1);
@@ -203,6 +216,8 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const problem = textError(name, HOUSEHOLD_NAME);
+    // Permissions are being checked: the name being created waits with the rest of the page.
+    if (checking) return;
     if (problem) {
       setCreateError(problem);
       focusLater(byId('household-create-name'));
@@ -313,7 +328,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
     closeEditors(true);
     return true;
   }
-  const summaryReady = loaded && !loading && !loadFailed && !offline;
+  const summaryReady = loaded && !loading && !checking && !loadFailed && !offline;
   const ownGuard = useRef<HouseholdGuard>(null);
   const guardRef = guard ?? ownGuard;
   useLayoutEffect(() => {
@@ -353,7 +368,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
       setHouseholds((current) => current.map((entry) => entry.id === saved.id ? { ...entry, name: saved.name } : entry));
       page.saved('rename', '家庭名稱已儲存。');
       focusLater(byId('household-rename-entry'));
-    }, permissionChanged);
+    }, () => permissionChanged('write'));
 
   const createForm = <form className="stack inline-form create-form" onSubmit={(event) => void create(event)}>
     <label htmlFor="household-create-name">家庭名稱</label>
@@ -365,7 +380,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
         setName(event.target.value);
       }} />
     <div className="wrap">
-      <button className="btn primary" disabled={locked || !name.trim()}>建立家庭</button>
+      <button className="btn primary" disabled={locked || checking || !name.trim()}>建立家庭</button>
       {selected && <button type="button" className="btn secondary" disabled={locked} onClick={() => {
         closeEditors(true);
         focusLater(byId('household-create-entry'));
@@ -378,7 +393,8 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
     <Section title="目前家庭" className="card stack">
       {selected
         ? <>
-          <label><span className="sr-only">目前家庭</span>
+          {/* Checking permissions: the switcher and owner controls wait, while a household being created keeps its form. */}
+          {checking ? <Skeleton rows={2} label="正在載入家庭…" /> : <label><span className="sr-only">目前家庭</span>
             <select id="household-switcher" className="field" value={selected.id} disabled={locked} onChange={(event) => {
               if (!leave()) return;
               setSuccess(null);
@@ -391,8 +407,8 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
                 {household.name}（{household.role === 'owner' ? '擁有者' : '成員'}）
               </option>)}
             </select>
-          </label>
-          {editing === 'rename'
+          </label>}
+          {checking ? null : editing === 'rename'
             ? <HouseholdNameEditor name={selected.name} onSave={renameHousehold(selected)} onDirty={page.onDirty} locked={locked}
               lastField={lastField} onSaving={page.onSaving} onCancel={() => {
                 page.close();
@@ -407,7 +423,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
             </div>}
           {success?.kind === 'rename' && <p className="hint">{success.message}</p>}
           {editing === 'create' ? createForm
-            : <div><button id="household-create-entry" type="button" className="disclosure link" disabled={locked} onClick={() => {
+            : <div><button id="household-create-entry" type="button" className="disclosure link" disabled={locked || checking} onClick={() => {
               if (page.open('create')) focusLater(byId('household-create-name'));
             }}>{icons.plus}建立新家庭</button></div>}
         </>
@@ -416,7 +432,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
           {createForm}
         </>}
     </Section>
-    {selected && <>
+    {selected && !checking && <>
       <Section title="成員" className="card" headingId="household-members-title">
         <HouseholdMembership key={'members-' + selected.id} userId={userId} page={page}
           householdId={selected.id} householdName={selected.name} role={selected.role}

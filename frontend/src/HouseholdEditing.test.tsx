@@ -909,3 +909,160 @@ test('a roster 403 for a household already left behind changes nothing', async (
   expect(screen.queryByText('權限已變更，請重新載入家庭。')).toBeNull();
   expect(sent(server, 'GET', '/api/households')).toHaveLength(1);
 });
+
+/** Holds the first roster read and the household list read it causes, so the permission check can be watched. */
+function holdRosterAndRecheck(server: ReturnType<typeof serve>) {
+  const held = { roster: undefined as undefined | ((response: Response) => void), list: undefined as undefined | ((response: Response) => void) };
+  server.handle = (call) => {
+    if (call.method === 'GET' && call.path === '/api/households/home/members' && !held.roster) {
+      return new Promise<Response>((resolve) => { held.roster = resolve; });
+    }
+    if (call.method === 'GET' && call.path === '/api/households' && sent(server, 'GET', '/api/households').length === 2) {
+      return new Promise<Response>((resolve) => { held.list = resolve; });
+    }
+    if (call.method === 'PUT' && call.path === '/api/auth/profile') {
+      return json({ id: 'aoi', displayName: call.body!.displayName, avatarId: call.body!.avatarId });
+    }
+    return undefined;
+  };
+  return held;
+}
+const lateRoster = (kind: string) => kind === 'refused' ? empty(403) : json([ownRow('member'), { ...kazu, role: 'owner' }]);
+
+test.each(['refused', 'disagreeing'])('a late %s roster keeps the global profile draft open while permissions are checked', async (kind) => {
+  const server = serve();
+  const held = holdRosterAndRecheck(server);
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await user.click(await screen.findByRole('button', { name: '編輯個人資料' }));
+  const field = screen.getByLabelText('顯示名稱');
+  await user.clear(field);
+  await user.type(field, '葵');
+  await user.click(screen.getByRole('radio', { name: '番茄' }));
+  await user.click(field);
+
+  await act(async () => held.roster!(lateRoster(kind)));
+  expect(await screen.findByText('權限已變更，請重新載入家庭。')).toBeInTheDocument();
+  // Only the household waits: no full-page skeleton, and the profile editor is the same one, value and choice intact.
+  expect(sent(server, 'GET', '/api/households')).toHaveLength(2);
+  expect(screen.getByText('正在載入家庭…')).toBeInTheDocument();
+  expect(screen.queryByLabelText('目前家庭')).toBeNull();
+  expect(screen.queryByRole('heading', { name: '成員' })).toBeNull();
+  expect(screen.getByLabelText('顯示名稱')).toBe(field);
+  expect(field).toHaveValue('葵');
+  expect(screen.getByRole('radio', { name: '番茄' })).toHaveAttribute('aria-checked', 'true');
+
+  server.members.home = [ownRow('owner'), kazu];
+  await act(async () => held.list!(json(server.households)));
+  expect(await screen.findByText('kazu@example.com')).toBeInTheDocument();
+  expect(screen.getByLabelText('目前家庭')).toHaveValue('home');
+  expect(screen.getByLabelText('顯示名稱')).toBe(field);
+  expect(field).toHaveValue('葵');
+  await user.click(screen.getByRole('button', { name: '儲存' }));
+  expect(await screen.findByText('個人資料已儲存，已套用到所有家庭。', { selector: '.hint' })).toBeInTheDocument();
+  expect(sent(server, 'PUT', '/api/auth/profile').map((call) => call.body)).toEqual([{ displayName: '葵', avatarId: 'tomato' }]);
+});
+
+test('a late refused roster keeps a household being created, which waits until permissions are checked', async () => {
+  const server = serve();
+  const held = holdRosterAndRecheck(server);
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await user.click(await screen.findByRole('button', { name: '建立新家庭' }));
+  const field = screen.getByLabelText('家庭名稱');
+  await user.type(field, '海邊小屋');
+  expect(field).toHaveFocus();
+
+  await act(async () => held.roster!(empty(403)));
+  expect(await screen.findByText('權限已變更，請重新載入家庭。')).toHaveFocus();
+  expect(screen.getByLabelText('家庭名稱')).toBe(field);
+  expect(field).toHaveValue('海邊小屋');
+  // Creating waits for the check, by the button and by submitting the form directly.
+  expect(screen.getByRole('button', { name: '建立家庭' })).toBeDisabled();
+  fireEvent.submit(field.closest('form')!);
+  expect(sent(server, 'POST', '/api/households')).toHaveLength(0);
+
+  await act(async () => held.list!(json(server.households)));
+  expect(await screen.findByText('kazu@example.com')).toBeInTheDocument();
+  expect(screen.getByLabelText('家庭名稱')).toBe(field);
+  await user.click(screen.getByRole('button', { name: '建立家庭' }));
+  expect(await screen.findByRole('option', { name: '海邊小屋（擁有者）' })).toBeInTheDocument();
+  expect(sent(server, 'POST', '/api/households').map((call) => call.body)).toEqual([{ name: '海邊小屋' }]);
+});
+
+test.each(['rename', 'role'])('a late refused roster still drops the household\'s own %s draft', async (kind) => {
+  const server = serve();
+  let finish!: (response: Response) => void;
+  server.handle = (call) => call.method === 'GET' && call.path === '/api/households/home/members' && !finish
+    ? new Promise<Response>((resolve) => { finish = resolve; }) : undefined;
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await waitFor(() => expect(finish).toBeDefined());
+  if (kind === 'rename') {
+    await user.click(await screen.findByRole('button', { name: '編輯家庭名稱' }));
+    await user.type(screen.getByLabelText('家庭名稱'), '!');
+    await act(async () => finish(empty(403)));
+  } else {
+    // The first roster agrees; the role label is being edited when a re-read is refused.
+    await act(async () => finish(json(server.members.home)));
+    await user.click(await screen.findByRole('button', { name: '編輯角色標籤' }));
+    await user.type(screen.getByLabelText('我的角色標籤'), '媽媽');
+    server.handle = (call) => call.method === 'PUT' ? empty(403) : undefined;
+    await user.click(screen.getByRole('button', { name: '儲存' }));
+  }
+  expect(await screen.findByText('權限已變更，請重新載入家庭。')).toHaveFocus();
+  expect(await screen.findByText('kazu@example.com')).toBeInTheDocument();
+  expect(screen.queryByLabelText('家庭名稱')).toBeNull();
+  expect(screen.queryByLabelText('我的角色標籤')).toBeNull();
+  expect(screen.queryByText('媽媽')).toBeNull();
+  // Nothing unsaved is left behind: switching households asks nothing.
+  const confirm = vi.spyOn(window, 'confirm');
+  await user.selectOptions(screen.getByLabelText('目前家庭'), 'cottage');
+  expect(confirm).not.toHaveBeenCalled();
+});
+
+test.each(['refused', 'disagreeing'])('a roster still %s after the check stops reading by itself, yet a refused delete checks permissions again', async (kind) => {
+  const server = serve();
+  server.handle = (call) => {
+    if (call.method === 'GET' && call.path === '/api/households/home/members') return lateRoster(kind);
+    return call.method === 'DELETE' && call.path === '/api/households/home?confirm=true' ? empty(403) : undefined;
+  };
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await waitFor(() => expect(sent(server, 'GET', '/api/households/home/members')).toHaveLength(2));
+  const members = await section('成員');
+  expect(await within(members).findByRole('alert')).toHaveTextContent('無法載入家庭成員，請再試一次。');
+  expect(sent(server, 'GET', '/api/households')).toHaveLength(2);
+  expect(sent(server, 'GET', '/api/households/home/members')).toHaveLength(2);
+
+  // The family deletes the household and is refused: that is new, so the household list is read again.
+  await user.click(within(members).getByRole('button', { name: '刪除家庭' }));
+  await user.click(within(members).getByRole('button', { name: '確認刪除家庭' }));
+  expect(await screen.findByText('權限已變更，請重新載入家庭。')).toHaveFocus();
+  await waitFor(() => expect(sent(server, 'GET', '/api/households/home/members')).toHaveLength(3));
+  const again = await section('成員');
+  expect(await within(again).findByRole('alert')).toHaveTextContent('無法載入家庭成員，請再試一次。');
+  // The roster read after it still disagrees, which is not read again by itself.
+  expect(sent(server, 'GET', '/api/households/home/members')).toHaveLength(3);
+  expect(sent(server, 'GET', '/api/households')).toHaveLength(3);
+});
+
+test('reading the household list again from the OAuth card lets a later refused roster be checked once more', async () => {
+  const server = serve();
+  server.handle = (call) => {
+    if (call.method === 'GET' && call.path === '/api/households/home/members') return empty(403);
+    if (call.method === 'GET' && call.path === '/api/households/home/oauth-grants') return empty(403);
+    return undefined;
+  };
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await waitFor(() => expect(sent(server, 'GET', '/api/households/home/members')).toHaveLength(2));
+  const members = await section('成員');
+  expect(await within(members).findByRole('alert')).toHaveTextContent('無法載入家庭成員，請再試一次。');
+  expect(sent(server, 'GET', '/api/households')).toHaveLength(2);
+  await user.click(await screen.findByRole('button', { name: '重新載入家庭清單' }));
+  // The family's own read, then one more check for the roster it brings, and no further.
+  await waitFor(() => expect(sent(server, 'GET', '/api/households/home/members')).toHaveLength(4));
+  expect(await within(await section('成員')).findByRole('alert')).toHaveTextContent('無法載入家庭成員，請再試一次。');
+  expect(sent(server, 'GET', '/api/households')).toHaveLength(4);
+});

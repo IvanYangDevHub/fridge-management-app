@@ -65,8 +65,11 @@ export default function HouseholdMembership({ householdId, householdName, role, 
   page: HouseholdPage;
   onRemove: (id: string) => void;
   onTransfer: (id: string) => void;
-  /** The household answered 403, or the roster contradicts the household list: permissions are checked again. */
-  onForbidden: () => SaveResult;
+  /**
+   * The household answered 403, or the roster contradicts the household list: permissions are checked again. `read`
+   * when the roster's own read found it, `write` when the family's write did.
+   */
+  onForbidden: (cause: 'read' | 'write') => SaveResult;
   /** The own row agrees with the household list about this account's role: a later 403 is a new permission change. */
   onAgreed: () => void;
   onRoster: (state: RosterState, mine: Member | undefined) => void;
@@ -104,7 +107,7 @@ export default function HouseholdMembership({ householdId, householdName, role, 
         const response = await appFetch(path, { signal: abort.signal });
         if (response.status === 403) {
           if (id !== request.current) return;
-          onForbidden();
+          onForbidden('read');
           // The household list is read again only once: if it still shows this household, the roster can be retried.
           setLoadState('failed');
           return;
@@ -114,7 +117,7 @@ export default function HouseholdMembership({ householdId, householdName, role, 
         if (id !== request.current) return;
         setMembers(roster);
         setLoadState('loaded');
-        checkRole(roster.find((member) => member.userId === userId)?.role);
+        checkRole(roster.find((member) => member.userId === userId)?.role, 'read');
       } catch {
         // A replaced or abandoned read says nothing; only the latest one fails, and a timeout counts as a failure.
         if (id === request.current && (timedOut || !abort.signal.aborted)) setLoadState('failed');
@@ -135,13 +138,13 @@ export default function HouseholdMembership({ householdId, householdName, role, 
    * household 403 (§成員讀取). The list is read again only once, so a disagreement still unresolved after that leaves a
    * roster that can be retried, never one whose rows carry the old permission. True when the roles disagree.
    */
-  function checkRole(own: Member['role'] | undefined) {
+  function checkRole(own: Member['role'] | undefined, cause: 'read' | 'write') {
     if (!own) return false;
     if (own === roleNow.current) {
       onAgreed();
       return false;
     }
-    onForbidden();
+    onForbidden(cause);
     setLoadState('failed');
     return true;
   }
@@ -177,7 +180,7 @@ export default function HouseholdMembership({ householdId, householdName, role, 
       // The household refused: the permission the controls were drawn with is gone, so it is checked again (§403).
       if (response.status === 403) {
         setConfirmation(null);
-        onForbidden();
+        onForbidden('write');
         return;
       }
       if (!response.ok) throw new Error('HTTP ' + response.status);
@@ -201,10 +204,10 @@ export default function HouseholdMembership({ householdId, householdName, role, 
     settle((current) => current.map((member) => member.userId === saved.userId
       ? { ...member, role: saved.role, roleLabel: saved.roleLabel } : member));
     // Ownership changed while the label was being edited: the saved row's role wins over the household list's.
-    if (checkRole(saved.role)) return;
+    if (checkRole(saved.role, 'write')) return;
     page.saved('role', '角色標籤已儲存。');
     focusLater(() => roleEntry.current);
-  }, onForbidden);
+  }, () => onForbidden('write'));
 
   const owner = role === 'owner';
   /** Member management needs the household list and the own row to agree that this account owns the household. */
