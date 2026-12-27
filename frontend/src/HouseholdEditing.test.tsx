@@ -1568,3 +1568,105 @@ test('a role label answered after going offline and back has the roster shown si
   expect(screen.getAllByText('媽媽', { selector: '.badge' })).toHaveLength(2);
   expect(sent(server, 'GET', '/api/households/home/members')).toHaveLength(3);
 });
+
+test('a role label answered after going offline and back keeps a household found unresolved since restricted', async () => {
+  const server = serve();
+  let finish!: () => void;
+  let back = false;
+  server.handle = (call) => {
+    if (call.method === 'PUT' && call.path === '/api/households/home/members/me') {
+      return new Promise<Response>((resolve) => { finish = () => resolve(json(ownRow('owner', { roleLabel: '媽媽' }))); });
+    }
+    if (!back || call.method !== 'GET' || call.path !== '/api/households/home/members') return undefined;
+    // Since coming back the roster keeps disagreeing with the household list, then cannot be read at all.
+    const reads = sent(server, 'GET', '/api/households/home/members').length;
+    return reads <= 3 ? lateRoster('disagreeing') : empty(500);
+  };
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await ready();
+  await user.click(screen.getByRole('button', { name: '編輯角色標籤' }));
+  fireEvent.change(screen.getByLabelText('我的角色標籤'), { target: { value: '媽媽' } });
+  await user.click(screen.getByRole('button', { name: '儲存' }));
+  await waitFor(() => expect(finish).toBeDefined());
+  await act(async () => { window.dispatchEvent(new Event('offline')); });
+  expect(await screen.findByRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
+  back = true;
+  await act(async () => { window.dispatchEvent(new Event('online')); });
+  expect(await screen.findByText('無法確認你在這個家庭的權限，管理功能已暫停。')).toBeInTheDocument();
+  await waitFor(() => expect(sent(server, 'GET', '/api/households/home/members')).toHaveLength(3));
+
+  // The old PUT lands with the role it was saved under: the roster shown now is read again, and nothing is trusted.
+  await act(async () => finish());
+  await waitFor(() => expect(sent(server, 'GET', '/api/households/home/members')).toHaveLength(4));
+  const members = await section('成員');
+  expect(await within(members).findByRole('alert')).toHaveTextContent('無法載入家庭成員，請再試一次。');
+  expect(screen.getByText('無法確認你在這個家庭的權限，管理功能已暫停。')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '編輯家庭名稱' })).toBeNull();
+  expect(screen.queryByRole('heading', { name: '邀請家人' })).toBeNull();
+  expect(within(members).queryByRole('button', { name: '刪除家庭' })).toBeNull();
+  expect(within(members).queryByRole('button', { name: '退出家庭' })).toBeNull();
+});
+
+test('a rename answered after going offline and back has the household list read again instead of its older role', async () => {
+  const server = serve();
+  let finish!: () => void;
+  server.handle = (call) => call.method === 'PUT' && call.path === '/api/households/home'
+    ? new Promise<Response>((resolve) => { finish = () => resolve(json({ id: 'home', name: '木村家', role: 'owner' })); })
+    : undefined;
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await ready();
+  await user.click(screen.getByRole('button', { name: '編輯家庭名稱' }));
+  fireEvent.change(screen.getByLabelText('家庭名稱'), { target: { value: '木村家' } });
+  await user.click(screen.getByRole('button', { name: '儲存' }));
+  await waitFor(() => expect(finish).toBeDefined());
+  await act(async () => { window.dispatchEvent(new Event('offline')); });
+  expect(await screen.findByRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
+  // Meanwhile the household changed hands and the name landed.
+  server.households[0] = { id: 'home', name: '木村家', role: 'member' };
+  server.members.home = [ownRow('member'), { ...kazu, role: 'owner' }];
+  await act(async () => { window.dispatchEvent(new Event('online')); });
+  expect(await screen.findByRole('option', { name: '木村家（成員）' })).toBeInTheDocument();
+  await screen.findByText('kazu@example.com');
+  const reads = sent(server, 'GET', '/api/households').length;
+
+  await act(async () => finish());
+  await waitFor(() => expect(sent(server, 'GET', '/api/households')).toHaveLength(reads + 1));
+  expect(await screen.findByRole('option', { name: '木村家（成員）' })).toBeInTheDocument();
+  expect(screen.queryByRole('option', { name: '木村家（擁有者）' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '編輯家庭名稱' })).toBeNull();
+  expect(screen.queryByRole('heading', { name: '邀請家人' })).toBeNull();
+  expect(await screen.findByRole('button', { name: '退出家庭' })).toBeEnabled();
+  expect(screen.queryByText('家庭名稱已儲存。')).toBeNull();
+});
+
+test('a rename answered offline again after a household list was read leaves the reading to the next reconnect', async () => {
+  const server = serve();
+  let finish!: () => void;
+  server.handle = (call) => call.method === 'PUT' && call.path === '/api/households/home'
+    ? new Promise<Response>((resolve) => { finish = () => resolve(json({ id: 'home', name: '木村家', role: 'owner' })); })
+    : undefined;
+  const user = userEvent.setup();
+  render(<AuthApp />);
+  await ready();
+  await user.click(screen.getByRole('button', { name: '編輯家庭名稱' }));
+  fireEvent.change(screen.getByLabelText('家庭名稱'), { target: { value: '木村家' } });
+  await user.click(screen.getByRole('button', { name: '儲存' }));
+  await waitFor(() => expect(finish).toBeDefined());
+  await act(async () => { window.dispatchEvent(new Event('offline')); });
+  server.households[0] = { id: 'home', name: '木村家', role: 'member' };
+  server.members.home = [ownRow('member'), { ...kazu, role: 'owner' }];
+  await act(async () => { window.dispatchEvent(new Event('online')); });
+  expect(await screen.findByRole('option', { name: '木村家（成員）' })).toBeInTheDocument();
+  await act(async () => { window.dispatchEvent(new Event('offline')); });
+  expect(await screen.findByRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
+  const reads = sent(server, 'GET', '/api/households').length;
+
+  await act(async () => finish());
+  expect(sent(server, 'GET', '/api/households')).toHaveLength(reads);
+  await act(async () => { window.dispatchEvent(new Event('online')); });
+  expect(await screen.findByRole('option', { name: '木村家（成員）' })).toBeInTheDocument();
+  expect(sent(server, 'GET', '/api/households')).toHaveLength(reads + 1);
+  expect(screen.queryByRole('button', { name: '編輯家庭名稱' })).toBeNull();
+});

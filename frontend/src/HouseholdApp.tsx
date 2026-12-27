@@ -185,6 +185,8 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
   const summaryRevision = useRef(0);
   const consumedPreferred = useRef(false);
   /** Applies a write to the household list. */
+  /** Counts the household lists applied as read: a write answered after one may predate what it shows. */
+  const listRead = useRef(0);
   function changeHouseholds(update: (current: Household[]) => Household[]) {
     summaryRevision.current++;
     setHouseholds(update);
@@ -229,6 +231,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
       // No longer in the hinted household: nothing of it stays on this device (§3.3).
       if (hint && !result.some((household) => household.id === hint.householdId)) clearOfflineData();
       setHouseholds(result);
+      listRead.current++;
       // A household just joined opens once; after that the open household (or the one open before going offline)
       // stays open while it is still there.
       const preferred = consumedPreferred.current ? undefined : result.find((household) => household.id === preferredHouseholdId);
@@ -646,10 +649,18 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
   const guide = <OfflineRetry icon={icons.household} title="家庭設定需要網路連線" text="家庭設定與邀請需連線使用，為保護帳號安全不提供離線瀏覽。"
     retry={connection.reconnect} hint="可以先到「今天」「庫存」「採買」瀏覽上次的清單。" takeFocus={tookFocusFromPage} />;
 
-  const renameHousehold = (household: Household) => (newName: string) => saveJson<Household>(`/api/households/${household.id}`, { name: newName },
-    (saved) => {
+  const renameHousehold = (household: Household) => (newName: string) => {
+    const read = listRead.current;
+    return saveJson<Household>(`/api/households/${household.id}`, { name: newName }, (saved) => {
       // Another household's row, or a name or role the backend would not answer, is not this one renamed: the draft stays.
       if (saved.id !== household.id || !isHouseholdName(saved.name) || !isRole(saved.role)) return 'failed';
+      // A household list was read while it was saved (going offline and back, a permission check): its role may predate
+      // that list's, so the list is read again rather than given a role, or permissions, it may no longer hold. Still
+      // offline, the reconnect reads it anyway.
+      if (listRead.current !== read) {
+        if (mounted.current && !staleNow.current) void loadHouseholds();
+        return 'gone';
+      }
       changeHouseholds((current) => current.map((entry) => entry.id === saved.id ? { ...entry, name: saved.name, role: saved.role } : entry));
       // Saved, but this account's role changed meanwhile: the new role shows at once and permissions are checked again.
       if (saved.role !== household.role) return permissionChanged('write');
@@ -662,6 +673,7 @@ export default function HouseholdApp({ preferredHouseholdId, email, notice, acco
       const row = isSummary(data) ? data.find((entry) => entry.id === household.id) : undefined;
       return row?.name === newName ? row : undefined;
     }));
+  };
 
   const createForm = <form className="stack inline-form create-form" onSubmit={(event) => void create(event)}>
     <label htmlFor="household-create-name">家庭名稱</label>

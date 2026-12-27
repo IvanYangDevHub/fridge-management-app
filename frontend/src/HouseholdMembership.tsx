@@ -217,17 +217,21 @@ export default function HouseholdMembership({ householdId, householdName, role, 
     return true;
   }
 
-  /** Replaces the roster after a write and drops any read still in flight, so a late answer cannot undo it. */
+  /**
+   * Replaces the roster after a write and drops any read still in flight, so a late answer cannot undo it. False when
+   * this roster is gone with the household page: the roster shown now is another one, which is read again instead, and
+   * only that read may tell what this account may do there.
+   */
   function settle(update: (current: Member[]) => Member[]) {
-    // Gone with the household page: the roster shown now is another one, which is read again instead.
     if (!alive.current) {
       onMissed();
-      return;
+      return false;
     }
     request.current++;
     controller.current!.abort();
     setMembers(update);
     setLoadState('loaded');
+    return true;
   }
 
   const state: RosterState = loadState === 'loaded' ? (members.length ? 'ready' : 'empty') : loadState;
@@ -294,8 +298,14 @@ export default function HouseholdMembership({ householdId, householdName, role, 
     // Only a clear can be confirmed by an omitted optional label (PUT or roster read-back).
     const roleLabel = label ? saved.roleLabel : saved.roleLabel ?? null;
     if (saved.userId !== userId || !isRole(saved.role) || !isRoleLabel(roleLabel)) return 'failed';
-    settle((current) => current.map((member) => member.userId === saved.userId
+    const settled = settle((current) => current.map((member) => member.userId === saved.userId
       ? { ...member, role: saved.role, roleLabel } : member));
+    // Answered after this roster was gone: its role may predate the roster shown now, so it neither agrees with the
+    // household list (which would trust a household found unresolved since) nor contradicts it; that roster's read does.
+    if (!settled) {
+      page.saved('role', '角色標籤已儲存。');
+      return;
+    }
     // Ownership changed while the label was being edited: the saved row's role wins over the household list's.
     if (checkRole([saved], 'write')) return 'gone';
     page.saved('role', '角色標籤已儲存。');
