@@ -55,10 +55,10 @@ public sealed class LineHouseholdStore(NpgsqlDataSource source, TimeProvider clo
                 WHERE challenge.token_hash = allowed.token_hash AND challenge.expires_at > @now
                 RETURNING challenge.household_id, challenge.user_id
             )
-            INSERT INTO line_bindings (line_user_id, household_id, user_id)
-            SELECT @line, household_id, user_id FROM consumed
+            INSERT INTO line_bindings (line_user_id, household_id, user_id, bound_at)
+            SELECT @line, household_id, user_id, @now FROM consumed
             ON CONFLICT (line_user_id) DO UPDATE
-            SET household_id = EXCLUDED.household_id, user_id = EXCLUDED.user_id;
+            SET household_id = EXCLUDED.household_id, user_id = EXCLUDED.user_id, bound_at = EXCLUDED.bound_at;
             """, connection, transaction);
         command.Parameters.AddWithValue("line", lineUserId);
         command.Parameters.AddWithValue("hash", Hash(token));

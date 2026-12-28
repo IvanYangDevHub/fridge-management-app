@@ -46,7 +46,7 @@ public sealed partial class MembershipApiTests
             SELECT count(*) FROM users u JOIN household_members m ON u.id = m.user_id
             JOIN households h ON h.id = m.household_id WHERE u.google_sub = 'sub' AND u.email = 'a@example.com'
             AND h.name = 'Home' AND m.role = 'owner' AND display_name IS NULL AND avatar_id = 'onigiri'
-            AND role_label IS NULL AND (SELECT max(version) FROM schema_migrations) = 9;
+            AND role_label IS NULL AND (SELECT max(version) FROM schema_migrations) = 10;
             """);
         Assert.Equal(1L, await check.ExecuteScalarAsync());
         await using var invalid = source.CreateCommand("UPDATE users SET avatar_id = 'Milk'");

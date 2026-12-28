@@ -29,7 +29,38 @@ public static class PostgresMigrations
         await ApplyVersion(connection, transaction, 7, McpApiTokens);
         await ApplyVersion(connection, transaction, 8, OAuthSchema);
         await ApplyVersion(connection, transaction, 9, Profiles);
+        await ApplyVersion(connection, transaction, 10, AdminAuditAndActivity);
     }
+
+    // System administration: an audit trail of support actions, plus creation and activity times for the admin
+    // dashboard. Existing rows keep NULL times; only writes after this migration record them.
+    private const string AdminAuditAndActivity = """
+        CREATE TABLE admin_audit_logs (
+            id UUID PRIMARY KEY,
+            actor_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+            actor_email TEXT NOT NULL,
+            action TEXT NOT NULL CHECK (action IN
+                ('revoke_user_sessions', 'revoke_mcp_token', 'revoke_oauth_grant', 'revoke_invitation')),
+            target_type TEXT NOT NULL CHECK (target_type IN ('user', 'mcp_token', 'oauth_grant', 'invitation')),
+            target_id TEXT NOT NULL,
+            summary TEXT NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL
+        );
+        CREATE INDEX admin_audit_logs_recent ON admin_audit_logs (created_at DESC, id DESC);
+
+        ALTER TABLE users ADD COLUMN created_at TIMESTAMPTZ, ADD COLUMN last_active_at TIMESTAMPTZ;
+        ALTER TABLE households ADD COLUMN created_at TIMESTAMPTZ, ADD COLUMN last_active_at TIMESTAMPTZ;
+        ALTER TABLE household_members ADD COLUMN joined_at TIMESTAMPTZ;
+        ALTER TABLE inventory_items ADD COLUMN created_at TIMESTAMPTZ, ADD COLUMN updated_at TIMESTAMPTZ;
+        ALTER TABLE shopping_items ADD COLUMN created_at TIMESTAMPTZ, ADD COLUMN updated_at TIMESTAMPTZ;
+        ALTER TABLE line_bindings ADD COLUMN bound_at TIMESTAMPTZ;
+        ALTER TABLE household_invitations ADD COLUMN created_at TIMESTAMPTZ;
+
+        CREATE INDEX users_created ON users (created_at) WHERE created_at IS NOT NULL;
+        CREATE INDEX households_created ON households (created_at) WHERE created_at IS NOT NULL;
+        CREATE INDEX inventory_items_updated ON inventory_items (updated_at) WHERE updated_at IS NOT NULL;
+        CREATE INDEX shopping_items_updated ON shopping_items (updated_at) WHERE updated_at IS NOT NULL;
+        """;
 
     private const string Profiles = """
         ALTER TABLE users

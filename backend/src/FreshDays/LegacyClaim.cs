@@ -4,7 +4,7 @@ namespace FreshDays;
 
 internal sealed record LegacyClaimResult(bool Authorized, bool Claimed);
 
-internal sealed class LegacyClaim(NpgsqlDataSource source, IConfiguration configuration)
+internal sealed class LegacyClaim(NpgsqlDataSource source, IConfiguration configuration, TimeProvider clock)
 {
     private readonly string ownerEmail = configuration.GetValue("Auth:LegacyOwnerEmail", "")!.Trim().ToLowerInvariant();
 
@@ -41,8 +41,8 @@ internal sealed class LegacyClaim(NpgsqlDataSource source, IConfiguration config
                 WHERE @household_exists AND NOT claimed AND EXISTS (SELECT 1 FROM authorized)
                 RETURNING singleton
             ), membership AS (
-                INSERT INTO household_members (household_id, user_id, role)
-                SELECT @household, @user, 'owner' FROM claimed
+                INSERT INTO household_members (household_id, user_id, role, joined_at)
+                SELECT @household, @user, 'owner', @now FROM claimed
                 RETURNING household_id
             )
             SELECT EXISTS (SELECT 1 FROM authorized), EXISTS (SELECT 1 FROM membership);
@@ -51,6 +51,7 @@ internal sealed class LegacyClaim(NpgsqlDataSource source, IConfiguration config
         command.Parameters.AddWithValue("email", ownerEmail);
         command.Parameters.AddWithValue("household", PostgresStore.LegacyHouseholdId);
         command.Parameters.AddWithValue("household_exists", householdExists);
+        command.Parameters.AddWithValue("now", clock.GetUtcNow());
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         await reader.ReadAsync(cancellationToken);
         var result = new LegacyClaimResult(reader.GetBoolean(0), reader.GetBoolean(1));

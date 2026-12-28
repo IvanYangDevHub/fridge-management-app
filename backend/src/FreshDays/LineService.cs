@@ -97,7 +97,7 @@ public sealed class LineService(PostgresStore store, IHttpClientFactory clients,
             var binding = await households.Find(userId, ct);
             if (binding is null || !await households.UseBinding(binding, async transaction =>
             {
-                var inventory = await new InventoryStore(transaction, binding.HouseholdId, ct).Read();
+                var inventory = await new InventoryStore(transaction, binding.HouseholdId, DateTimeOffset.UtcNow, ct).Read();
                 await Reply(replyToken, DueMessage(inventory, DateTimeOffset.UtcNow) ?? NoDue, ct);
             }, ct))
                 await Reply(replyToken, Rebind, ct);
@@ -193,7 +193,7 @@ public sealed class LineService(PostgresStore store, IHttpClientFactory clients,
         LineReminder? pending = null;
         await households.UseBinding(binding, async transaction =>
         {
-            var inventory = await new InventoryStore(transaction, binding.HouseholdId, ct).Read();
+            var inventory = await new InventoryStore(transaction, binding.HouseholdId, DateTimeOffset.UtcNow, ct).Read();
             var message = DueMessage(inventory, local);
             if (message is not null)
                 await LineHouseholdStore.QueueReminder(transaction, binding, day, message, ct);

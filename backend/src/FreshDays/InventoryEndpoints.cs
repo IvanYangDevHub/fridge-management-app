@@ -9,28 +9,31 @@ internal static class InventoryEndpoints
     public static void MapInventory(this RouteGroupBuilder routes)
     {
         var inventory = routes.MapGroup("/{householdId:guid}/inventory");
-        inventory.MapGet("", (HttpContext context, Guid householdId, NpgsqlDataSource source) =>
-            WithMembership(context, householdId, source, async store =>
+        inventory.MapGet("", (HttpContext context, Guid householdId, NpgsqlDataSource source, TimeProvider clock) =>
+            WithMembership(context, householdId, source, clock, async store =>
                 Results.Text(await store.Read(), "application/json")));
-        inventory.MapDelete("/item", (HttpContext context, Guid householdId, NpgsqlDataSource source, string id, long version) =>
-            WithMembership(context, householdId, source, async store =>
+        inventory.MapDelete("/item", (HttpContext context, Guid householdId, NpgsqlDataSource source, TimeProvider clock,
+            string id, long version) =>
+            WithMembership(context, householdId, source, clock, async store =>
             {
                 if (!HouseholdAccess.ValidId(id) || version <= 0)
                     return Results.BadRequest();
 
                 return await store.Delete(id, version) ? Results.NoContent() : Results.Conflict();
             }));
-        inventory.MapPut("/item", [RequestSizeLimit(1_048_576)] (HttpContext context, Guid householdId, NpgsqlDataSource source, string id) =>
-            Update(context, householdId, source, id));
+        inventory.MapPut("/item", [RequestSizeLimit(1_048_576)] (HttpContext context, Guid householdId, NpgsqlDataSource source,
+            TimeProvider clock, string id) =>
+            Update(context, householdId, source, clock, id));
         inventory.MapPost("/suggestions", [RequestSizeLimit(65_536)] (HttpContext context, Guid householdId, NpgsqlDataSource source,
             TimeProvider clock) =>
-            WithMembership(context, householdId, source, async store =>
+            WithMembership(context, householdId, source, clock, async store =>
                 await ReadSuggestionRequest(context, clock) is { } request
                     ? Results.Text(InventorySuggestions.ToJson(await store.Suggest(request.Names, request.BaseDate)).ToJsonString(),
                         "application/json")
                     : Results.BadRequest()));
-        inventory.MapPost("", [RequestSizeLimit(1_048_576)] (HttpContext context, Guid householdId, NpgsqlDataSource source) =>
-            WithMembership(context, householdId, source, async store =>
+        inventory.MapPost("", [RequestSizeLimit(1_048_576)] (HttpContext context, Guid householdId, NpgsqlDataSource source,
+            TimeProvider clock) =>
+            WithMembership(context, householdId, source, clock, async store =>
             {
                 var payload = await ReadPayload(context, store);
                 if (payload.Error is not null)
@@ -41,8 +44,9 @@ internal static class InventoryEndpoints
             }));
     }
 
-    private static Task<IResult> Update(HttpContext context, Guid householdId, NpgsqlDataSource source, string id) =>
-        WithMembership(context, householdId, source, async store =>
+    private static Task<IResult> Update(HttpContext context, Guid householdId, NpgsqlDataSource source, TimeProvider clock,
+        string id) =>
+        WithMembership(context, householdId, source, clock, async store =>
         {
             if (!HouseholdAccess.ValidId(id))
                 return Results.BadRequest();
@@ -60,9 +64,10 @@ internal static class InventoryEndpoints
         });
 
     private static Task<IResult> WithMembership(HttpContext context, Guid householdId, NpgsqlDataSource source,
-        Func<InventoryStore, Task<IResult>> handle) =>
+        TimeProvider clock, Func<InventoryStore, Task<IResult>> handle) =>
         HouseholdAccess.Run(source, new HouseholdActor(householdId, AppSessions.UserId(context.User)),
-            (transaction, cancellationToken) => handle(new InventoryStore(transaction, householdId, cancellationToken)),
+            (transaction, cancellationToken) =>
+                handle(new InventoryStore(transaction, householdId, clock.GetUtcNow(), cancellationToken)),
             () => Results.Forbid(), context.RequestAborted);
 
     /// <summary>Reads <c>{ "names": [...], "baseDate"?: "yyyy-MM-dd" }</c>, or null when it is invalid.</summary>

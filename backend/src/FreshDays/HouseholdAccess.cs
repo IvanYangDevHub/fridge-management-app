@@ -29,6 +29,17 @@ internal static class HouseholdAccess
         return result;
     }
 
+    /// <summary>Records that the household's inventory or shopping list changed, for the admin dashboard.</summary>
+    public static async Task Touch(NpgsqlTransaction transaction, Guid householdId, DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand("UPDATE households SET last_active_at = @now WHERE id = @household",
+            transaction.Connection, transaction);
+        command.Parameters.AddWithValue("household", householdId);
+        command.Parameters.AddWithValue("now", now);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
     public static bool ValidId(string? id) => !string.IsNullOrWhiteSpace(id) && !id.Contains('\0');
 
     public static void RequireId(string? id)

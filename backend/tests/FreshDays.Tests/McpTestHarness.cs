@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Configuration;
 using Npgsql;
 using Xunit;
 
@@ -22,26 +23,32 @@ internal sealed class McpTestHarness : IAsyncDisposable
     public string ConnectionString => database.IsolatedConnectionString;
     public WebApplicationFactory<Program> Factory { get; private set; } = null!;
 
-    public static async Task<McpTestHarness> Create()
+    /// <summary>Starts phase two; <paramref name="adminEmails"/>, when given, becomes the ADMIN_EMAILS setting.</summary>
+    public static async Task<McpTestHarness> Create(string? adminEmails = null)
     {
         var harness = new McpTestHarness();
         await harness.database.Initialize();
         harness.phaseOne = harness.database.CreateFactory();
         harness.Factory = harness.google.Configure(harness.phaseOne, harness.Clock);
+        if (adminEmails is not null)
+            harness.Factory = harness.Factory.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, settings) =>
+                settings.AddInMemoryCollection(new Dictionary<string, string?> { ["ADMIN_EMAILS"] = adminEmails })));
         return harness;
     }
 
     public HttpClient Anonymous() =>
         Factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new("https://localhost") });
 
-    public async Task<HttpClient> Browser(string subject)
+    public async Task<HttpClient> Browser(string subject, string? email = null)
     {
         var client = Anonymous();
-        using var response = await client.PostAsJsonAsync("/api/auth/google",
-            new { credential = google.Credential(subject, $"{subject}@gmail.com") });
+        using var response = await SignIn(client, subject, email);
         response.EnsureSuccessStatusCode();
         return client;
     }
+
+    public Task<HttpResponseMessage> SignIn(HttpClient client, string subject, string? email = null) =>
+        client.PostAsJsonAsync("/api/auth/google", new { credential = google.Credential(subject, email ?? $"{subject}@gmail.com") });
 
     public static async Task<Guid> CreateHousehold(HttpClient browser, string name)
     {

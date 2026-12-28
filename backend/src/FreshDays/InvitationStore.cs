@@ -17,17 +17,19 @@ internal sealed class InvitationStore(NpgsqlDataSource source, TimeProvider cloc
         CancellationToken ct)
     {
         await LockEmail(transaction, email, ct);
-        var invitation = new CreatedInvitation(Guid.NewGuid(), email, clock.GetUtcNow().AddDays(7),
+        var now = clock.GetUtcNow();
+        var invitation = new CreatedInvitation(Guid.NewGuid(), email, now.AddDays(7),
             WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32)));
         await using var command = new NpgsqlCommand("""
-            INSERT INTO household_invitations (id, household_id, email, token_hash, expires_at)
-            VALUES (@id, @household, @email, @hash, @expires);
+            INSERT INTO household_invitations (id, household_id, email, token_hash, expires_at, created_at)
+            VALUES (@id, @household, @email, @hash, @expires, @now);
             """, transaction.Connection, transaction);
         command.Parameters.AddWithValue("id", invitation.Id);
         command.Parameters.AddWithValue("household", householdId);
         command.Parameters.AddWithValue("email", invitation.Email);
         command.Parameters.AddWithValue("hash", Hash(invitation.Token));
         command.Parameters.AddWithValue("expires", invitation.ExpiresAt);
+        command.Parameters.AddWithValue("now", now);
         await command.ExecuteNonQueryAsync(ct);
         return invitation;
     }
@@ -101,8 +103,8 @@ internal sealed class InvitationStore(NpgsqlDataSource source, TimeProvider cloc
                 WHERE id = @invitation AND expires_at > @now
                 RETURNING household_id
             )
-            INSERT INTO household_members (household_id, user_id, role)
-            SELECT household_id, @user, 'member' FROM redeemed
+            INSERT INTO household_members (household_id, user_id, role, joined_at)
+            SELECT household_id, @user, 'member', @now FROM redeemed
             ON CONFLICT (household_id, user_id) DO NOTHING;
             """, connection, transaction);
         admit.Parameters.AddWithValue("invitation", invitationId);

@@ -63,7 +63,7 @@ internal sealed class FreshDaysMcpTools(IHttpContextAccessor http, NpgsqlDataSou
         [Description("名稱關鍵字（不分大小寫）。")] string? query = null,
         [Description("是否包含已用完（consumed）的食材，預設 false。")] bool includeConsumed = false,
         CancellationToken cancellationToken = default) =>
-        Run(async (transaction, household, ct) => Listing(await new InventoryStore(transaction, household, ct)
+        Run(async (transaction, household, ct) => Listing(await new InventoryStore(transaction, household, clock.GetUtcNow(), ct)
             .List(new InventoryFilter(storageLocation, category, query, includeConsumed))), cancellationToken);
 
     [McpServerTool(Name = "list_expiring_items", ReadOnly = true, Idempotent = true, OpenWorld = false)]
@@ -75,7 +75,7 @@ internal sealed class FreshDaysMcpTools(IHttpContextAccessor http, NpgsqlDataSou
         var today = DateOnly.FromDateTime(LineService.Taipei(clock.GetUtcNow()).DateTime);
         return Run(async (transaction, household, ct) =>
         {
-            var listing = Listing(await new InventoryStore(transaction, household, ct).Expiring(today, days));
+            var listing = Listing(await new InventoryStore(transaction, household, clock.GetUtcNow(), ct).Expiring(today, days));
             listing["today"] = today.ToString("yyyy-MM-dd");
             listing["days"] = days;
             return listing;
@@ -92,8 +92,8 @@ internal sealed class FreshDaysMcpTools(IHttpContextAccessor http, NpgsqlDataSou
         [Description("分類，例如 vegetable、fruit、protein、dairy、staple、seasoning、other。")] string? category = null,
         [Description("到期日，格式 yyyy-MM-dd。")] string? expiresAt = null,
         CancellationToken cancellationToken = default) =>
-        Run(async (transaction, household, ct) => Item(await new InventoryStore(transaction, household, ct)
-            .Add(new InventoryDraft(name, quantity, unit, storageLocation, category, expiresAt), clock.GetUtcNow())),
+        Run(async (transaction, household, ct) => Item(await new InventoryStore(transaction, household, clock.GetUtcNow(), ct)
+            .Add(new InventoryDraft(name, quantity, unit, storageLocation, category, expiresAt))),
             cancellationToken);
 
     [McpServerTool(Name = "consume_inventory_item", Destructive = false, OpenWorld = false)]
@@ -103,7 +103,7 @@ internal sealed class FreshDaysMcpTools(IHttpContextAccessor http, NpgsqlDataSou
         [Description("用掉的數量；省略則整項標記為已用完。")] double? quantity = null,
         [Description("預期的目前版本（version）；省略則不檢查。")] long? expectedVersion = null,
         CancellationToken cancellationToken = default) =>
-        Run(async (transaction, household, ct) => Item(await new InventoryStore(transaction, household, ct)
+        Run(async (transaction, household, ct) => Item(await new InventoryStore(transaction, household, clock.GetUtcNow(), ct)
             .Consume(id, quantity, expectedVersion)), cancellationToken);
 
     [McpServerTool(Name = "update_inventory_item", Destructive = false, Idempotent = true, OpenWorld = false)]
@@ -118,7 +118,7 @@ internal sealed class FreshDaysMcpTools(IHttpContextAccessor http, NpgsqlDataSou
         [Description("新分類。")] string? category = null,
         [Description("新到期日 yyyy-MM-dd；傳空字串可清除到期日。")] string? expiresAt = null,
         CancellationToken cancellationToken = default) =>
-        Run(async (transaction, household, ct) => Item(await new InventoryStore(transaction, household, ct)
+        Run(async (transaction, household, ct) => Item(await new InventoryStore(transaction, household, clock.GetUtcNow(), ct)
             .Change(id, version, new InventoryDraft(name, quantity, unit, storageLocation, category, expiresAt))),
             cancellationToken);
 
@@ -133,7 +133,7 @@ internal sealed class FreshDaysMcpTools(IHttpContextAccessor http, NpgsqlDataSou
     public Task<JsonNode> AddShoppingItem(
         [Description("項目名稱（必填，最多 100 字）。")] string name,
         CancellationToken cancellationToken = default) =>
-        Run(async (transaction, household, ct) => Item(await ShoppingStore.Create(transaction, household, name, ct)),
+        Run(async (transaction, household, ct) => Item(await ShoppingStore.Create(transaction, household, name, clock.GetUtcNow(), ct)),
             cancellationToken);
 
     [McpServerTool(Name = "toggle_shopping_item", Destructive = false, OpenWorld = false)]
@@ -144,7 +144,7 @@ internal sealed class FreshDaysMcpTools(IHttpContextAccessor http, NpgsqlDataSou
         [Description("預期的目前版本（version）；省略則不檢查。")] long? expectedVersion = null,
         CancellationToken cancellationToken = default) =>
         Run(async (transaction, household, ct) => Item(await ShoppingStore.Toggle(transaction, household, id, completed,
-            expectedVersion, ct)), cancellationToken);
+            expectedVersion, clock.GetUtcNow(), ct)), cancellationToken);
 
     [McpServerTool(Name = "suggest_inventory_defaults", ReadOnly = true, Idempotent = true, OpenWorld = false)]
     [Description("依品名推測入庫預設值：存放位置（location）、分類（category）、建議保存天數（shelfLifeDays）與到期日（expiresAt）。" +
@@ -163,7 +163,7 @@ internal sealed class FreshDaysMcpTools(IHttpContextAccessor http, NpgsqlDataSou
                 throw new HouseholdDataException("baseDate 必須是 yyyy-MM-dd 格式的有效日期。");
 
             var suggestions = InventorySuggestions.ToJson(
-                await new InventoryStore(transaction, household, ct).Suggest(names, date));
+                await new InventoryStore(transaction, household, clock.GetUtcNow(), ct).Suggest(names, date));
             return new JsonObject { ["count"] = suggestions.Count, ["suggestions"] = suggestions };
         }, cancellationToken);
 
