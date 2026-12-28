@@ -291,6 +291,7 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck, onSe
   }
 
   const onMismatch = useCallback(() => {
+    clearOfflineData();
     dropStep();
     generation.current++;
     adminRead.current++;

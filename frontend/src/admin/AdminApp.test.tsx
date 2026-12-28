@@ -3,6 +3,7 @@ import '@testing-library/jest-dom/vitest';
 import {act,cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react';
 import { MemoryRouter, createMemoryRouter, RouterProvider } from 'react-router';
 import {afterEach,beforeEach,expect,test,vi} from 'vitest';
+import {readCachedList,readOfflineHint,writeCachedList,writeOfflineHint} from '../offlineData';
 import AuthApp from '../AuthApp';
 import AdminApp, {normalizeSearch} from './AdminApp';
 import {adminFlag,entryKind,AdminChunkBoundary,Gate} from '../adminEntry';
@@ -600,6 +601,21 @@ test('前台入口、已掛載離線、動作中權限移除清除 modal',async 
   await waitFor(() => expect(location.pathname).not.toMatch(/^\/admin/));
   expect(screen.queryByRole('link',{name:'系統管理'})).toBeNull();
 });
+const cacheOwner = {userId:id, householdId:id};
+function seedOfflineData() {
+  writeOfflineHint(id, home);
+  for (const list of ['inventory','shopping'] as const) {
+    writeCachedList(cacheOwner,list,[{id}],Date.now());
+    expect(readCachedList(cacheOwner,list)).not.toBeNull();
+  }
+}
+
+function expectOfflineDataCleared() {
+  expect(readOfflineHint()).toBeNull();
+  expect(readCachedList(cacheOwner,'inventory')).toBeNull();
+  expect(readCachedList(cacheOwner,'shopping')).toBeNull();
+}
+
 test.each([
   [{...admin,userId:'other-admin'}, '登入帳號已變更'],
   [{...admin,isAdmin:false}, '沒有系統管理權限'],
@@ -608,9 +624,12 @@ test.each([
   auth();
   await open();
   ask(1);
+  const mismatch = next && next.userId !== id;
+  if (mismatch) seedOfflineData();
   session = next;
   send();
   await screen.findByText(title);
+  if (mismatch) expectOfflineDataCleared();
   expect(fetcher).toHaveBeenLastCalledWith('/api/auth/session',expect.objectContaining({
     method:'GET',cache:'no-store',credentials:'same-origin',
   }));
@@ -695,9 +714,11 @@ test('缺欄位、字串都不授權，錯誤可重試，帳號變更需重新�
   get=()=>json({},500);
   click('重試');
   await screen.findByText('無法確認管理員身分');
+  seedOfflineData();
   get=()=>json({...admin,userId:'other'});
   click('重試');
   await screen.findByText('登入帳號已變更');
+  expectOfflineDataCleared();
   connection(false);
   expect(button('重新載入')).toBeDisabled();
 });
