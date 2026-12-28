@@ -94,6 +94,12 @@ const access = (scope: Record<string, Check>) => ({
   mcpTokens: arr(obj({...each('id name tokenPrefix', str), ...scope, createdAt: time, lastUsedAt: opt(time)})),
   oauthGrants: arr(obj({...each('grantId clientName', str), ...scope, createdAt: time, lastUsedAt: opt(time)})),
 });
+/** PR #72 answers `days` 14 (also when not asked) or 30 with one series point per day; any other range would misstate
+ *  the reporting period (and an absurd one breaks `rangeLabel()`), so it must be the range asked for, point for point. */
+const overview = (url: string): Check => {
+  const days = new URLSearchParams(url.split('?')[1]).get('days') === '30' ? 30 : 14;
+  return v => reads.overview(v) && (v as Overview).days === days && (v as Overview).series.length === days;
+};
 const reads: Record<string, Check> = {
   overview: obj({days: num, kpis: obj(each('totalUsers newUsers7d newUsers30d totalHouseholds newHouseholds7d newHouseholds30d '
     + 'activeHouseholds7d activeHouseholds30d activeInventoryCount expiringSoonInventoryCount expiredInventoryCount '
@@ -120,7 +126,7 @@ const reads: Record<string, Check> = {
  *  anything else is a retryable failure. `/api/admin/overview`, a list `/api/admin/{kind}` or a detail `/api/admin/{kind}/{id}`. */
 export function validRead(url: string, body: unknown) {
   const [, , , kind, id] = url.split('?')[0].split('/');
-  return reads[id ? kind.slice(0, -1) : kind](body);
+  return (id ? reads[kind.slice(0, -1)] : kind === 'overview' ? overview(url) : reads[kind])(body);
 }
 
 export function transport(userId: string, isCurrent: () => boolean, onMismatch: (serverUserId: string) => void, forbidden: () => void) {

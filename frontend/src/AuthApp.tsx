@@ -7,7 +7,7 @@ import LegacyApp from './App';
 import HouseholdApp, { type AccountProfile, type HouseholdGuard, type Unresolved } from './HouseholdApp';
 import { readBack, saveJson } from './HouseholdEditors';
 import type { Release } from './householdScope';
-import { currentFetch, isNetworkError, UNAUTHORIZED_EVENT } from './network';
+import { currentFetch, isNetworkError, signedOut, UNAUTHORIZED_EVENT } from './network';
 import { isAvatarId, isDisplayName, isHouseholdName } from './profile';
 import { clearOfflineData, clearOtherAccountData, readOfflineHint, type OfflineHint } from './offlineData';
 import { UpdateContext, useServiceWorkerUpdate } from './UpdatePrompt';
@@ -379,6 +379,8 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck, onSe
         body: JSON.stringify({ credential }),
       });
       const signedIn = await checked(response).json() as Session;
+      // Like the start-up and admin checks, only a real account ID is a sign-in: anything else clears nothing.
+      if (typeof signedIn?.userId !== 'string' || !signedIn.userId) throw new Error('Invalid session');
       // A new sign-in, the same account's too: everything begun before belongs to the sign-in it replaced.
       onSessionChanged();
       clearOtherAccountData(signedIn.userId);
@@ -696,7 +698,14 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck, onSe
       const id = ++adminRead.current;
       const live = () => id === adminRead.current && current();
       try {
-        const result = await currentFetch(live, '/api/auth/session', { cache: 'no-store' });
+        const result = await currentFetch(signedOut(live), '/api/auth/session', { cache: 'no-store' });
+        // Still signed out: the expected answer, not an expired session. The signed-out gate and its message stay.
+        if (result.status === 401) {
+          if (!live()) return;
+          clearOfflineData();
+          resetCheck();
+          return;
+        }
         const data = await checked(result).json() as Partial<Session> | null;
         if (!live()) return;
         // Like readProfile, only a real account ID is a session: a malformed answer clears nothing and is retryable.

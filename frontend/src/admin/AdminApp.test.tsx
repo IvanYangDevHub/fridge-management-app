@@ -588,8 +588,6 @@ test('未登入與過期、重新檢查登入狀態、非管理員不讀取後�
   session=null;
   auth();
   await screen.findByText('需要管理員登入');
-  click('重新檢查登入狀態');
-  await screen.findByText('登入已過期');
   get=()=>json({},500);
   click('重新檢查登入狀態');
   await screen.findByText('無法確認管理員身分');
@@ -1142,6 +1140,78 @@ test.each([200,500])('後台 403 後仍處理個人資料回應 %s',async status
   expect(screen.queryByRole('link',{name:'系統管理'})).toBeNull();
 });
 
+// Round 28: a signed-out visitor still signed out is the expected 401, not an expired session.
+test('未登入訪客重新檢查仍為 401：維持未登入 Gate，不顯示登入已過期',async () => {
+  session=null;
+  auth('/admin');
+  await screen.findByText('需要管理員登入');
+  const event = vi.fn();
+  window.addEventListener('fresh-days:unauthorized',event);
+  seedOfflineData();
+  fetcher.mockClear();
+  click('重新檢查登入狀態');
+  await waitFor(() => expect(fetcher).toHaveBeenCalledWith('/api/auth/session',expect.anything()));
+  await waitFor(() => expect(readOfflineHint()).toBeNull());
+  expectOfflineDataCleared();
+  expect(screen.getByText('需要管理員登入')).toBeVisible();
+  expect(screen.queryByText('登入已過期')).toBeNull();
+  expect(event).not.toHaveBeenCalled();
+  window.removeEventListener('fresh-days:unauthorized',event);
+  // After a failed check, a 401 brings back the signed-out gate.
+  get=()=>json({},500);
+  click('重新檢查登入狀態');
+  await screen.findByText('無法確認管理員身分');
+  get=handle;
+  click('重試');
+  await screen.findByText('需要管理員登入');
+  session=admin;
+  click('重新檢查登入狀態');
+  await screen.findByText('每日趨勢');
+});
+test('已登入者 session 過期仍顯示登入已過期，重新檢查仍為 401 時維持過期 Gate',async () => {
+  auth('/admin');
+  await screen.findByText('每日趨勢');
+  session=null;
+  pageStatus=401;
+  click('重新整理');
+  await screen.findByText('登入已過期');
+  pageStatus=200;
+  click('重新檢查登入狀態');
+  await waitFor(() => expect(fetcher.mock.lastCall?.[0]).toBe('/api/auth/session'));
+  await act(async () => {});
+  expect(screen.getByText('登入已過期')).toBeVisible();
+});
+test.each([401,500])('未登入重新檢查的 %s 在已被較新的檢查取代後不動作',async status => {
+  session=null;
+  auth('/admin');
+  await screen.findByText('需要管理員登入');
+  const stale=defer();
+  get=()=>stale.promise;
+  click('重新檢查登入狀態');
+  session=admin;
+  get=handle;
+  click('重新檢查登入狀態');
+  await screen.findByText('每日趨勢');
+  seedOfflineData();
+  await act(async()=>stale.resolve(json({},status)));
+  expect(screen.getByText('每日趨勢')).toBeVisible();
+  expect(readOfflineHint()?.userId).toBe(id);
+});
+test.each([['{}',{}],['空 userId',{userId:''}],['null',null],['非字串 userId',{userId:42}]] as const)(
+  'Google 登入回 200 %s：顯示登入失敗，不清除離線資料、不安裝 session',async (_,body) => {
+  google();
+  await screen.findByText('登入測試');
+  seedOfflineData();
+  post=()=>json(body);
+  click('登入測試');
+  await screen.findByText('Google 登入失敗，請再試一次。');
+  expect(screen.queryByText('登出')).toBeNull();
+  expect(readOfflineHint()?.userId).toBe(id);
+  for (const list of ['inventory','shopping'] as const) expect(readCachedList(cacheOwner,list)).not.toBeNull();
+  post=()=>json(admin);
+  click('登入測試');
+  await screen.findByText('登出');
+});
 test('帳號不符時前後台都要求重新載入',async () => {
   google();
   await screen.findByText('登入測試');
@@ -1279,6 +1349,15 @@ test('validRead 依讀取種類檢查必要欄位',() => {
   }
   expect(validRead('/api/admin/overview?days=14',{...overview(14),series:[]})).toBe(false);
   expect(validRead('/api/admin/overview?days=14',{...overview(14),days:'14'})).toBe(false);
+  // Round 28: PR #72 answers days 14 (the default) or 30, the range asked for, one series point per day.
+  expect(validRead('/api/admin/overview?days=30',overview(30))).toBe(true);
+  expect(validRead('/api/admin/overview',overview(14))).toBe(true);
+  expect(validRead('/api/admin/overview?days=30',overview(14))).toBe(false);
+  expect(validRead('/api/admin/overview?days=14',overview(30))).toBe(false);
+  expect(validRead('/api/admin/overview?days=14',{...overview(14),days:1000000000})).toBe(false);
+  expect(validRead('/api/admin/overview?days=14',{...overview(14),days:30})).toBe(false);
+  expect(validRead('/api/admin/overview?days=14',{...overview(14),series:overview(14).series.slice(1)})).toBe(false);
+  expect(validRead('/api/admin/overview?days=30',{...overview(30),series:overview(14).series})).toBe(false);
   expect(validRead('/api/admin/users?page=1',{...list,total:'0'})).toBe(false);
   expect(validRead('/api/admin/users/'+id,{...user,sessions:[]})).toBe(false);
   expect(validRead('/api/admin/households/'+id,user)).toBe(false);
@@ -1408,6 +1487,9 @@ test.each([
   ['/admin','數據總覽','每日趨勢',{}],
   ['/admin','數據總覽','每日趨勢',{...overview(14),series:[]}],
   ['/admin','數據總覽','每日趨勢',{...overview(14),series:[null]}],
+  ['/admin','數據總覽','每日趨勢',{...overview(14),days:1000000000}],
+  ['/admin','數據總覽','每日趨勢',{...overview(14),series:overview(14).series.slice(1)}],
+  ['/admin','數據總覽','每日趨勢',overview(30)],
   ['/admin','數據總覽','每日趨勢',{...overview(14),recentAuditLogs:[{...audit[0],targetId:undefined}]}],
   ['/admin/audit-logs','稽核紀錄','測試摘要',{page:1,pageSize:20,total:1,items:[{...audit[0],targetId:undefined}]}],
   ['/admin/users','使用者管理','小文',{items:[rows.users],total:1,pageSize:20}],
