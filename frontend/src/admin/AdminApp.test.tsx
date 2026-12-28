@@ -180,6 +180,33 @@ test('零值與單筆稀少趨勢',() => {
   view.rerender(dashboard(1,1));
   expect(screen.getByText(/少數幾天/)).toBeVisible();
 });
+test('開啟抽屜會取消待提交的搜尋並還原查詢',async () => {
+  const router = start('/admin/users?q=abc');
+  const [row] = await screen.findAllByText('小文');
+  const input = screen.getByRole('searchbox');
+  vi.useFakeTimers();
+  fireEvent.change(input,{target:{value:'pending'}});
+  fireEvent.click(row);
+  await act(() => vi.advanceTimersByTimeAsync(310));
+  expect(screen.getByText('基本資料')).toBeInTheDocument();
+  expect(input).toHaveValue('abc');
+  expect(router.state.location.search).toBe('?q=abc');
+  expect(fetcher.mock.calls.some(([path]) => path.includes('q=pending'))).toBe(false);
+});
+
+test('抽屜重連時不重送已被 400 拒絕的清單查詢',async () => {
+  start('/admin/users?q=abc');
+  await open();
+  pageStatus = 400;
+  connection(false);
+  connection(true);
+  await screen.findByText('查詢條件無法使用');
+  fetcher.mockClear();
+  connection(false);
+  await act(async () => connection(true));
+  expect(fetcher.mock.calls.map(([path]) => path)).toEqual(['/api/admin/users/'+id]);
+});
+
 test.each(['users','households'])('%s 搜尋、清除、IME、超界與分頁',async view => {
   start('/admin/'+view+'?q=&page=99');
   await screen.findByText('2 / 2');

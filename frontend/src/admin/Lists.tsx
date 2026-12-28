@@ -28,7 +28,7 @@ export type Listing = Page<UserRow | HouseholdRow | AuditLog>;
 export type Query = {q: string; page: number; view: ListView|'overview'};
 export type Change = (q: string, page: number, replace: boolean) => void;
 
-export function Search({query: {view, q, page}, change}: {query: Query; change: Change}) {
+export function Search({query: {view, q, page}, change, drawerOpen}: {query: Query; change: Change; drawerOpen: boolean}) {
   const [value, set] = useState(q);
   const timer = useRef<number>(0);
   const composing = useRef(false);
@@ -36,7 +36,7 @@ export function Search({query: {view, q, page}, change}: {query: Query; change: 
   useLayoutEffect(() => {
     set(q);
     return cancel;
-  }, [page, q]);
+  }, [page, q, drawerOpen]);
   function commit(raw: string) {
     cancel();
     const normalized = normQ(raw);
