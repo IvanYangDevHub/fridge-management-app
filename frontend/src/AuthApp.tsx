@@ -650,7 +650,8 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck, onSe
     async function retry() {
       if (!navigator.onLine) return;
       if (session) {
-        if (session.isAdmin === undefined) await readProfile(session.userId, !completeProfile(session));
+        updateSession(current, c => ({ ...c, isAdmin: undefined }));
+        await readProfile(session.userId, !completeProfile(session));
         return;
       }
       const id = ++adminRead.current;

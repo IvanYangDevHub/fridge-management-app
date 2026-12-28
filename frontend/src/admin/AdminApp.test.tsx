@@ -840,6 +840,24 @@ test('已登入的前台離線點入口，首次不下載後台資料',async () 
   connection(true);
   await screen.findByText('每日趨勢');
 });
+test('已知管理員離線進入後台，重連時重新確認已撤銷的權限，不掛載工作台',async () => {
+  auth('/household');
+  const link=await screen.findByRole('link',{name:'系統管理'});
+  vi.spyOn(navigator,'onLine','get').mockReturnValue(false);
+  fireEvent.click(link);
+  await screen.findByText('系統管理需要網路連線');
+
+  const check=defer();
+  fetcher.mockClear();
+  get=path=>path==='/api/auth/session' ? check.promise : handle(path);
+  connection(true);
+  expect(fetcher.mock.calls.map(([path,options])=>[path,options?.method ?? 'GET']))
+    .toEqual([['/api/auth/session','GET']]);
+  expect(screen.getByText('正在確認管理員身分…')).toBeVisible();
+  await act(async()=>check.resolve(json({...admin,isAdmin:false})));
+  await screen.findByText('沒有系統管理權限');
+  expect(fetcher.mock.calls.some(([path])=>path.startsWith('/api/admin/'))).toBe(false);
+});
 test('重複檢查登入只採最後回應',async () => {
   session=null;
   auth();
