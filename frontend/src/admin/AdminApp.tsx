@@ -165,7 +165,13 @@ function Page({api,route,query,change,online,announce}: PageProps) {
     return () => api.cancel('page');
   },[url]);
   useLayoutEffect(() => {
-    const disconnected = () => setHeld(displayed.current);
+    // A list read still in flight when the connection drops is abandoned, so a late answer can neither replace the
+    // held rows nor lift their stale lock while offline; reconnecting re-reads the current URL. POSTs use no slot.
+    const disconnected = () => {
+      setHeld(displayed.current);
+      api.cancel('page');
+      setBusy(false);
+    };
     window.addEventListener('offline',disconnected);
     return () => window.removeEventListener('offline',disconnected);
   }, []);

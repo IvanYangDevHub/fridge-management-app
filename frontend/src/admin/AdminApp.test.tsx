@@ -1264,7 +1264,7 @@ test('預設查詢載入中清除舊空結果，也取消新草稿與其 debounc
 // MF-10：刷新途中斷線不移除已呈現的資料，重連後才以目前查詢取代。
 test.each([
   ['page',200],['page',500],['search',200],['search',500],
-] as const)('%s GET 進行中離線保留原清單，重連 %s',async (kind,status) => {
+] as const)('%s GET 進行中離線、原 GET 離線期間回傳 200 仍保留原清單，重連 %s',async (kind,status) => {
   const router = start();
   await screen.findByText('1 / 2');
   const pending = defer();
@@ -1279,11 +1279,26 @@ test.each([
   expect(screen.queryByText('目前無法載入資料（離線）')).toBeNull();
   expect(screen.getByText(/畫面顯示離線前載入的資料/)).toBeVisible();
   expect(document.querySelector('.admin-stale')).toBeInTheDocument();
-  expect(button('下一頁')).toHaveAttribute('aria-disabled','true');
   const target = router.state.location.search;
-  fireEvent.click(button('下一頁'));
-  expect(router.state.location.search).toBe(target);
+  // The read sent before the drop answers 200 while still offline: it must not replace A / page 1 or lift the lock.
+  const late = kind === 'page' ? 2 : 1;
+  await act(async () => pending.resolve(json({page:late,pageSize:20,total:41,items:[{...rows.users,displayName:'延遲回應'}]})));
+  expect(list).toHaveAttribute('aria-busy','false');
+  expect(list).toHaveTextContent('小文');
+  expect(list).toHaveTextContent('1 / 2');
+  expect(screen.queryByText('延遲回應')).toBeNull();
+  expect(document.querySelector('.admin-stale')).toHaveTextContent('目前的查詢結果尚未載入');
+  expect(screen.getByText(/畫面顯示離線前載入的資料/)).toBeVisible();
+  expect(button('下一頁')).toHaveAttribute('aria-disabled','true');
+  expect(rowButtons()).toHaveLength(2);
+  for (const row of rowButtons()) expect(row).toHaveAttribute('aria-disabled','true');
   fetcher.mockClear();
+  fireEvent.click(button('下一頁'));
+  for (const row of rowButtons()) fireEvent.click(row);
+  await act(async () => {});
+  expect(router.state.location.search).toBe(target);
+  expect(document.getElementById('drawer')).toBeNull();
+  expect(fetcher).not.toHaveBeenCalled();
   get = path => status === 200 ? handle(path) : json({},status);
   connection(true);
   await waitFor(() => expect(fetcher).toHaveBeenCalled());
@@ -1292,12 +1307,29 @@ test.each([
     await screen.findByText(kind === 'page' ? '2 / 2' : '1 / 2');
     await waitFor(() => expect(document.querySelector('.admin-stale')).toBeNull());
     expect(button('下一頁')).not.toHaveAttribute('aria-disabled');
+    for (const row of rowButtons()) expect(row).not.toHaveAttribute('aria-disabled');
   } else {
     await screen.findByText('無法載入使用者管理');
     expect(document.querySelector('.admin-tablecard')).toHaveTextContent('1 / 2');
     expect(document.querySelector('.admin-stale')).toHaveTextContent('目前的查詢結果尚未載入');
     expect(screen.queryByText('正在載入…')).toBeNull();
+    expect(button('下一頁')).toHaveAttribute('aria-disabled','true');
+    for (const row of rowButtons()) expect(row).toHaveAttribute('aria-disabled','true');
   }
+});
+
+test('離線使清單 GET 失效時不取消 pending 撤銷 POST 與其結果處理',async () => {
+  start();
+  await open();
+  const deferred = defer();
+  post = () => deferred.promise;
+  ask();
+  send();
+  await waitFor(() => expect(posts()).toHaveLength(1));
+  connection(false);
+  await act(async () => deferred.resolve(json({revokedCount:2})));
+  expect(await screen.findByText('已強制登出 2 個 Session')).toBeVisible();
+  expect(posts()).toHaveLength(1);
 });
 
 // MF-11：伺服器帳號 B 與分頁帳號 A 不一致時，只清除不屬於 B 的離線資料。
