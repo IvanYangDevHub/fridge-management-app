@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { useBlocker } from 'react-router';
 import { icon } from './icons';
-import { type Api, type Detail } from './api';
+import { type Api, type Detail, type HouseholdDetail, type UserDetail } from './api';
 import { type Action, type Result, type Feedback, outcomeOf, reconcile } from './actions';
 import { Modal } from './Modal';
 import { Details } from './Details';
@@ -148,8 +148,10 @@ export function Drawer({api,view,id,online,busy,close,refresh,announce}: Props) 
     else void load(false);
   }
 
-  const noun = view === 'users' ? '使用者' : '家庭';
-  const title = data ? ('sessions' in data ? data.displayName : data.name)
+  // The requested resource type, never a response field, tells a user from a household (extra fields are allowed).
+  const isUser = view === 'users';
+  const noun = isUser ? '使用者' : '家庭';
+  const title = data ? (isUser ? (data as UserDetail).displayName : (data as HouseholdDetail).name)
     : data === null ? '找不到此'+noun : sync === 'failed' ? '無法載入詳情' : '載入中…';
   const note = !online ? '離線中，支援動作暫停。' : sync === 'loading' ? '正在確認最新資料，完成前支援動作暫停。'
     : sync === 'failed' ? '資料尚未重新整理，支援動作暫停。' : '';
@@ -159,7 +161,7 @@ export function Drawer({api,view,id,online,busy,close,refresh,announce}: Props) 
     <Modal id="drawer" close={dismiss} restore={'[data-id="'+CSS.escape(id)+'"]'}>
       <div className="admin-drawer-head"><div className="admin-drawer-title">
         <h2 id="drawer-title" tabIndex={-1}>{title}</h2>
-        {data && <p>{noun}詳情 · {'sessions' in data ? data.email : data.members.length+' 位成員'}</p>}</div>
+        {data && <p>{noun}詳情 · {isUser ? (data as UserDetail).email : (data as HouseholdDetail).members.length+' 位成員'}</p>}</div>
         <button className="admin-iconbtn" aria-label="關閉詳情" disabled={pending} onClick={dismiss}>{icon('x')}</button></div>
       <div className="admin-drawer-body">
         {sync === 'failed' && !feedback && <div id="sync-banner" className="admin-banner admin-banner-warn" role="status">
@@ -174,7 +176,7 @@ export function Drawer({api,view,id,online,busy,close,refresh,announce}: Props) 
           {sync === 'failed' && retry}
           <button className="admin-iconbtn" aria-label="關閉提示" onClick={() => { show(undefined); titleFocus(); }}>{icon('x')}</button>
         </div>}
-        {data ? <Details data={data} locked={!canAct()} note={note} ask={a => {
+        {data ? <Details view={view} data={data} locked={!canAct()} note={note} ask={a => {
           if (canAct()) { show(undefined); setCheckFailed(false); ask(a); }
         }}/> : data === null ? <div className="admin-empty">{icon('alert')}<strong>{title}</strong>
           <p>可能已被刪除。清單已重新整理。</p><button className="admin-btn admin-btn-secondary" onClick={dismiss}>關閉</button>

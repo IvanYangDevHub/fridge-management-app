@@ -551,8 +551,8 @@ test('pending 連點、Escape、斷線與不明結果只重新 GET',async () => 
 test('撤銷狀態分類、重新驗證指紋與不明結果',() => {
   const sessionTarget=sessionAction(user);
   const invitation=inviteAction(home.pendingInvitations[0]);
-  const mcp=tokenAction(user.mcpTokens[0]);
-  const oauth=grantAction(user.oauthGrants[0]);
+  const mcp=tokenAction(user.mcpTokens[0],'家庭 小家庭');
+  const oauth=grantAction(user.oauthGrants[0],'家庭 小家庭');
   for (const target of [sessionTarget,invitation,mcp,oauth]) {
     expect(outcomeOf(target,{status:500,body:{revokedCount:0}}).unsure).toBe(target);
     expect(reconcile(target,null,true)?.title).toContain('已取消');
@@ -1258,7 +1258,7 @@ test('登出後才抵達的補讀失敗不覆蓋新狀態',async () => {
 });
 test('缺漏或不合契約的成功回應不宣稱已執行',async () => {
   const sessionTarget=sessionAction(user);
-  const grantTarget=grantAction(user.oauthGrants[0]);
+  const grantTarget=grantAction(user.oauthGrants[0],'家庭 小家庭');
   for (const target of [sessionTarget,grantTarget]) {
     for (const body of [null,{revokedCount:-1},{revokedCount:1.5},{revoked:false},{revoked:true}]) {
       expect(outcomeOf(target,{status:200,body:body as never}).unsure).toBe(target);
@@ -2282,4 +2282,66 @@ test('總覽照常顯示 Dashboard',async () => {
   get = withSeries;
   start('/admin');
   await screen.findByText('每日趨勢');
+});
+test('家庭詳情多帶 sessions 等使用者欄位，仍依請求的資源類型顯示家庭詳情與抽屜標題',async () => {
+  detail = {...structuredClone(home),sessions:user.sessions,email:'extra@example.org',displayName:'不應出現',
+    mcpTokens:[{...home.mcpTokens[0],householdName:'不應出現'}],oauthGrants:[{...home.oauthGrants[0],householdName:'不應出現'}]} as unknown as HouseholdDetail;
+  start('/admin/households');
+  await open(true);
+  expect(drawer().getByRole('heading',{level:2})).toHaveTextContent('小家庭');
+  expect(drawer().getByText('家庭詳情 · 1 位成員')).toBeVisible();
+  expect(drawer().getByText('家庭 ID')).toBeVisible();
+  expect(drawer().getByText('庫存與採買彙總')).toBeVisible();
+  expect(drawer().getByText('invite@example.org')).toBeVisible();
+  expect(drawer().queryByText('登入 Session')).toBeNull();
+  expect(drawer().queryByText('所屬家庭')).toBeNull();
+  expect(drawer().queryByText(/不應出現/)).toBeNull();
+  ask(1);
+  expect(screen.getByRole('alertdialog')).toHaveTextContent('擁有者 '+email);
+  expect(screen.getByRole('alertdialog')).not.toHaveTextContent('不應出現');
+});
+test('使用者詳情依請求的資源類型照常顯示',async () => {
+  start('/admin/users');
+  await open();
+  expect(drawer().getByRole('heading',{level:2})).toHaveTextContent('小文');
+  expect(drawer().getByText('使用者詳情 · '+email)).toBeVisible();
+  expect(drawer().getByText('使用者 ID')).toBeVisible();
+  expect(drawer().getByText('所屬家庭')).toBeVisible();
+  expect(drawer().getByText('登入 Session')).toBeVisible();
+  expect(drawer().getByText('上線後尚未偵測到登入、Session 或 API 活動。')).toBeVisible();
+  expect(drawer().queryByText('庫存與採買彙總')).toBeNull();
+  ask(1);
+  expect(screen.getByRole('alertdialog')).toHaveTextContent('家庭 小家庭');
+});
+test.each([['households',true],['users',false]] as const)('%s 目錄依請求的清單類型選擇列版面（桌機表格與手機卡片），額外欄位不改變意義',async (view,extra) => {
+  get = async path => {
+    const answer = handle(path);
+    if (!extra || new URL(path,location.origin).pathname !== '/api/admin/households') return answer;
+    const body = await answer.json();
+    return json({...body,items:body.items.map((r: object) => ({...r,email:'extra@example.org',displayName:'不應出現',householdCount:9}))});
+  };
+  start('/admin/'+view);
+  const title = view === 'households' ? '小家庭' : '小文';
+  await screen.findAllByText(title);
+  const table = document.querySelector('.admin-table')!;
+  const card = document.querySelector('.admin-mcard')!;
+  expect(table.querySelector('.admin-rowbtn-title')).toHaveTextContent(title);
+  expect(card.querySelector('.admin-mcard-title')).toHaveTextContent(title);
+  expect(document.body).not.toHaveTextContent('不應出現');
+  expect(document.body).not.toHaveTextContent('extra@example.org');
+  const cells = table.querySelectorAll('tbody tr:first-child td');
+  if (view === 'households') {
+    expect(table.querySelector('thead th')).toHaveTextContent('家庭');
+    expect(cells).toHaveLength(9);
+    expect(table.querySelector('.admin-rowbtn-sub')).toHaveTextContent('建立');
+    expect(cells[6]).toHaveTextContent('已綁定');
+    expect(card.querySelector('.admin-mcard-sub')).toHaveTextContent('1 位成員 · LINE 已綁定');
+    expect(card).toHaveTextContent('庫存 2 · 即期 1 · 過期 1 · 待買 1 · 邀請 1');
+  } else {
+    expect(table.querySelector('thead th')).toHaveTextContent('使用者');
+    expect(cells).toHaveLength(7);
+    expect(table.querySelector('.admin-rowbtn-sub')).toHaveTextContent(email);
+    expect(card.querySelector('.admin-mcard-sub')).toHaveTextContent(email);
+    expect(card).toHaveTextContent('家庭 1 · Session 1 · MCP 1 · OAuth 1');
+  }
 });

@@ -80,6 +80,9 @@ const headings = {
 type DirectoryProps = {rows: (UserRow|HouseholdRow)[]; view: keyof typeof headings; selected: string; open: (id: string) => void; page: number;
   stale: boolean};
 function Directory({rows, view, selected, open, page, stale}: DirectoryProps) {
+  // The requested directory, never a response field, picks the row layout: a household row with an extra `email` is
+  // still a household row.
+  const user = (_r: UserRow|HouseholdRow): _r is UserRow => view === 'users';
   // aria-disabled keeps a focused row focusable while an earlier query's rows wait to be replaced.
   const row = (id: string) => ({'data-id': id, 'aria-haspopup': 'dialog' as const, 'aria-disabled': stale || undefined,
     onClick: () => { if (!stale) open(id); }});
@@ -94,10 +97,10 @@ function Directory({rows, view, selected, open, page, stale}: DirectoryProps) {
         : <th key={label} className={numeric(label) ? 'is-num' : ''}>{label}</th>)}</tr></thead>
       <tbody>{rows.map(r => <tr key={r.id} className={selected === r.id ? 'is-open' : ''}>
         <td><button className="admin-rowbtn" {...row(r.id)}>
-          <span className="admin-rowbtn-title">{'email' in r ? r.displayName : r.name}</span>
-          <span className="admin-rowbtn-sub">{'email' in r ? r.email : <>建立 {r.createdAt ? dt(r.createdAt).slice(0,10) : when(null,'created')}</>}</span>
+          <span className="admin-rowbtn-title">{user(r) ? r.displayName : r.name}</span>
+          <span className="admin-rowbtn-sub">{user(r) ? r.email : <>建立 {r.createdAt ? dt(r.createdAt).slice(0,10) : when(null,'created')}</>}</span>
         </button></td>
-        {'email' in r ? <><td className="is-time">{when(r.createdAt,'created')}</td><td className="is-time">{when(r.lastActiveAt,'active',true)}</td>
+        {user(r) ? <><td className="is-time">{when(r.createdAt,'created')}</td><td className="is-time">{when(r.lastActiveAt,'active',true)}</td>
           <td className="is-num">{r.householdCount}</td><td className="is-num">{r.activeSessionCount}</td>
           <td className="is-num">{r.activeMcpTokenCount}</td><td className="is-num">{r.activeOAuthGrantCount}</td></>
           : <><td className="is-num">{r.memberCount}</td><td className="is-num">{n(r.activeInventoryCount)}</td>
@@ -108,10 +111,10 @@ function Directory({rows, view, selected, open, page, stale}: DirectoryProps) {
     </table></div>
     <ul className="admin-cards" aria-label={caption}>{rows.map(r => <li key={r.id}>
       <button className="admin-mcard" {...row(r.id)}>
-        <span className="admin-mcard-top"><span><span className="admin-mcard-title">{'email' in r ? r.displayName : r.name}</span>
-          <span className="admin-mcard-sub">{'email' in r ? r.email : <>{r.memberCount} 位成員 · LINE {r.lineBound ? '已綁定' : '未綁定'}</>}</span>
+        <span className="admin-mcard-top"><span><span className="admin-mcard-title">{user(r) ? r.displayName : r.name}</span>
+          <span className="admin-mcard-sub">{user(r) ? r.email : <>{r.memberCount} 位成員 · LINE {r.lineBound ? '已綁定' : '未綁定'}</>}</span>
         </span>{icon('chev')}</span>
-        <span className="admin-mcard-stats">{'email' in r
+        <span className="admin-mcard-stats">{user(r)
           ? <>家庭 {r.householdCount} · Session {r.activeSessionCount} · MCP {r.activeMcpTokenCount} · OAuth {r.activeOAuthGrantCount}</>
           : <>庫存 {n(r.activeInventoryCount)} · 即期 {r.expiringSoonCount} · 過期 {r.expiredCount} · 待買 {r.pendingShoppingCount} · 邀請 {r.pendingInvitationCount}</>}</span>
         <span className="admin-mcard-stats">最後活躍 {when(r.lastActiveAt,'active')}</span>

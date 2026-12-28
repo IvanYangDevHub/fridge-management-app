@@ -12,11 +12,10 @@ export type Feedback = {tone: 'ok'|'info'|'warn'|'error'; title: string; text: s
 export type Result = RevokeSessionsResult | RevokeResult;
 
 const AUDIT_NOTE = '實際執行異動時會寫入稽核紀錄。';
-const scopeOf = (x: Token|Grant) => 'householdName' in x ? `家庭 ${x.householdName}` : `擁有者 ${x.userEmail}`;
 const CONFIRM = {
   sessions: (u: UserDetail) => ({ title: '強制登出全部 Session？', desc: `此帳號在所有裝置都會被登出，需要重新以 Google 登入。已儲存的家庭資料不受影響。${AUDIT_NOTE}`, target: [u.displayName, u.email], cta: '強制登出', busy: '登出中…' }),
-  mcp: (t: Token) => ({ title: '撤銷 MCP Token？', desc: `使用這組 Token 的 AI 工具會立即無法存取該家庭，需要由家庭成員重新建立新的 Token。${AUDIT_NOTE}`, target: [t.name, `${t.tokenPrefix}… · ${scopeOf(t)}`], cta: '撤銷 Token', busy: '撤銷中…' }),
-  oauth: (g: Grant) => ({ title: '撤銷 OAuth 授權？', desc: `此應用程式的存取權杖與更新權杖會全部失效，需重新授權才能再存取該家庭。${AUDIT_NOTE}`, target: [g.clientName, scopeOf(g)], cta: '撤銷授權', busy: '撤銷中…' }),
+  mcp: (t: Token, scope: string) => ({ title: '撤銷 MCP Token？', desc: `使用這組 Token 的 AI 工具會立即無法存取該家庭，需要由家庭成員重新建立新的 Token。${AUDIT_NOTE}`, target: [t.name, `${t.tokenPrefix}… · ${scope}`], cta: '撤銷 Token', busy: '撤銷中…' }),
+  oauth: (g: Grant, scope: string) => ({ title: '撤銷 OAuth 授權？', desc: `此應用程式的存取權杖與更新權杖會全部失效，需重新授權才能再存取該家庭。${AUDIT_NOTE}`, target: [g.clientName, scope], cta: '撤銷授權', busy: '撤銷中…' }),
   invite: (i: Invitation) => ({ title: '撤銷邀請？', desc: `這個邀請連結會立即失效；對方若還沒接受，將無法再用它加入家庭。${AUDIT_NOTE}`, target: [i.invitedEmail, `到期 ${dt(i.expiresAt)}`], cta: '撤銷邀請', busy: '撤銷中…' })
 };
 
@@ -27,8 +26,10 @@ function action(kind: Kind, id: string, snapshot: object, presentation: ReturnTy
 }
 export const sessionAction = (u: UserDetail) => action('sessions',u.id,u.sessions,CONFIRM.sessions(u));
 export const inviteAction = (i: Invitation) => action('invite',i.id,i,CONFIRM.invite(i));
-export const tokenAction = (t: Token) => action('mcp',t.id,t,CONFIRM.mcp(t));
-export const grantAction = (g: Grant) => action('oauth',g.grantId,g,CONFIRM.oauth(g));
+/** `scope` names who the token or grant belongs to (家庭 … on a user's detail, 擁有者 … on a household's): the caller
+ *  knows which detail it requested, so extra response fields never decide it. */
+export const tokenAction = (t: Token, scope: string) => action('mcp',t.id,t,CONFIRM.mcp(t,scope));
+export const grantAction = (g: Grant, scope: string) => action('oauth',g.grantId,g,CONFIRM.oauth(g,scope));
 
 const SYNC = {
   done: '撤銷已完成，但畫面未能重新整理，顯示的資料可能不是最新。請按「重新整理」更新畫面，不需要再次撤銷。',
