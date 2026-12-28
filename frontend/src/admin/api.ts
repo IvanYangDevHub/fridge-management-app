@@ -94,7 +94,9 @@ const rid: Check = v => str(v) && v !== '' && !/\p{Cs}/u.test(v as string);
 const stamps = {createdAt: opt(time), lastActiveAt: opt(time)};
 const audit = obj({...each('id actorEmail action targetType targetId summary', str), actorUserId: opt(str), createdAt: time});
 /** `List` divides by `pageSize` and pages from `page`: both are positive whole numbers (PR #72 accepts page ≥ 1 and echoes an
- *  out-of-range page back with no items) and `total` is a count, so anything else is a malformed, retryable read. */
+ *  out-of-range page back with no items) and `total` is a count, so anything else is a malformed, retryable read. Every other
+ *  count the screens show (KPIs, series points, row and detail counts) is `count(0)` too: a negative `sessions.activeCount`
+ *  would otherwise make `reconcile()` report sessions still active. */
 const count = (min: number): Check => v => Number.isSafeInteger(v) && (v as number) >= min;
 const page = (item: Check) => obj({...each('page pageSize', count(1)), total: count(0), items: arr(item)});
 const member = {role: str, roleLabel: opt(str), joinedAt: opt(time)};
@@ -123,21 +125,21 @@ const overview = (url: string): Check => {
 const reads: Record<string, Check> = {
   overview: obj({days: num, kpis: obj(each('totalUsers newUsers7d newUsers30d totalHouseholds newHouseholds7d newHouseholds30d '
     + 'activeHouseholds7d activeHouseholds30d activeInventoryCount expiringSoonInventoryCount expiredInventoryCount '
-    + 'pendingShoppingCount lineBoundHouseholdsCount mcpEnabledHouseholdsCount mcpActiveHouseholds7d', num)),
-    series: arr(obj({date: ymd, ...each('newUsers newHouseholds activeHouseholds', num)}), 1), recentAuditLogs: arr(audit)}),
+    + 'pendingShoppingCount lineBoundHouseholdsCount mcpEnabledHouseholdsCount mcpActiveHouseholds7d', count(0))),
+    series: arr(obj({date: ymd, ...each('newUsers newHouseholds activeHouseholds', count(0))}), 1), recentAuditLogs: arr(audit)}),
   users: page(obj({id: rid, ...each('email displayName', str), ...stamps,
-    ...each('householdCount activeSessionCount activeMcpTokenCount activeOAuthGrantCount', num)})),
+    ...each('householdCount activeSessionCount activeMcpTokenCount activeOAuthGrantCount', count(0))})),
   households: page(obj({id: rid, name: str, ...stamps, lineBound: bool,
-    ...each('memberCount activeInventoryCount expiringSoonCount expiredCount pendingShoppingCount pendingInvitationCount', num)})),
+    ...each('memberCount activeInventoryCount expiringSoonCount expiredCount pendingShoppingCount pendingInvitationCount', count(0))})),
   'audit-logs': page(audit),
   user: obj({id: rid, ...each('email displayName', str), ...stamps,
-    sessions: obj({activeCount: num, nextExpiresAt: opt(time), latestExpiresAt: opt(time)}),
+    sessions: obj({activeCount: count(0), nextExpiresAt: opt(time), latestExpiresAt: opt(time)}),
     households: arr(obj({...member, ...each('householdId householdName', str)})),
     ...access(each('householdName', str))}),
   household: obj({id: rid, name: str, ...stamps,
-    inventory: obj(each('activeCount expiringSoonCount expiredCount consumedCount', num)),
-    shopping: obj(each('pendingCount completedCount', num)),
-    line: obj({isBound: bool, boundAt: opt(time), bindingCount: num}),
+    inventory: obj(each('activeCount expiringSoonCount expiredCount consumedCount', count(0))),
+    shopping: obj(each('pendingCount completedCount', count(0))),
+    line: obj({isBound: bool, boundAt: opt(time), bindingCount: count(0)}),
     members: arr(obj({...member, ...each('userId displayName email', str)})),
     pendingInvitations: arr(obj({id: rid, invitedEmail: str, createdAt: opt(time), expiresAt: time})),
     ...access(each('userEmail', str))}),

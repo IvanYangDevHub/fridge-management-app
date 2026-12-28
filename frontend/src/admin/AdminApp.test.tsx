@@ -1544,6 +1544,36 @@ test('validRead 檢查分頁欄位範圍',() => {
   }
 });
 
+// Round 37: every count the screens show (KPIs, series points, directory rows, detail sessions/inventory/shopping/LINE) is a
+// non-negative safe integer; a negative, fractional, non-finite or unsafe count is a malformed read. `days` is checked separately.
+const countFields: [string,() => object,string[]][] = [
+  ...Object.keys(overview(14).kpis).map(key => ['/api/admin/overview?days=14',() => overview(14),['kpis',key]] as [string,() => object,string[]]),
+  ...['newUsers','newHouseholds','activeHouseholds'].flatMap(key => [0,13].map(i =>
+    ['/api/admin/overview?days=14',() => overview(14),['series',String(i),key]] as [string,() => object,string[]])),
+  ...Object.keys(rows).flatMap(view => Object.keys(rows[view as keyof typeof rows]).filter(key => key.endsWith('Count')).map(key =>
+    [`/api/admin/${view}?page=1`,() => ({page:1,pageSize:20,total:1,items:[structuredClone(rows[view as keyof typeof rows])]}),
+      ['items','0',key]] as [string,() => object,string[]])),
+  ['/api/admin/users/'+id,() => structuredClone(user),['sessions','activeCount']],
+  ...Object.keys(home.inventory).map(key => ['/api/admin/households/'+id,() => structuredClone(home),['inventory',key]] as [string,() => object,string[]]),
+  ...Object.keys(home.shopping).map(key => ['/api/admin/households/'+id,() => structuredClone(home),['shopping',key]] as [string,() => object,string[]]),
+  ['/api/admin/households/'+id,() => structuredClone(home),['line','bindingCount']],
+];
+const withCount = (body: object, path: string[], value: unknown) => {
+  const copy = structuredClone(body) as Record<string,unknown>;
+  const parent = path.slice(0,-1).reduce<Record<string,unknown>>((at,key) => at[key] as Record<string,unknown>,copy);
+  parent[path.at(-1)!] = value;
+  return copy;
+};
+test('validRead 要求所有數量欄位為非負安全整數',() => {
+  expect(countFields).toHaveLength(15+6+4+6+1+4+2+1);
+  for (const [url,body,path] of countFields) {
+    for (const value of [0,1,7,Number.MAX_SAFE_INTEGER])
+      expect([url,path,value,validRead(url,withCount(body(),path,value))]).toEqual([url,path,value,true]);
+    for (const value of [-1,-0.5,1.5,NaN,Infinity,-Infinity,Number.MAX_SAFE_INTEGER+1,'1',null,undefined,true])
+      expect([url,path,value,validRead(url,withCount(body(),path,value))]).toEqual([url,path,value,false]);
+  }
+});
+
 test('validRead 拒絕與請求分頁不一致的清單回應',() => {
   const list = {items:[],total:21,page:1,pageSize:20};
   for (const path of ['/api/admin/users','/api/admin/households','/api/admin/audit-logs']) {
@@ -1751,6 +1781,14 @@ test.each([
   ['/admin/households','家庭管理','小家庭',[]],
   ['/admin/users','使用者管理','小文',{page:1,pageSize:20,total:1,items:[{...rows.users,id:'\uD800'}]}],
   ['/admin/households','家庭管理','小家庭',{page:1,pageSize:20,total:1,items:[{...rows.households,id:''}]}],
+  ['/admin','數據總覽','每日趨勢',{...overview(14),kpis:{...overview(14).kpis,totalUsers:-1}}],
+  ['/admin','數據總覽','每日趨勢',{...overview(14),kpis:{...overview(14).kpis,mcpActiveHouseholds7d:2.5}}],
+  ['/admin','數據總覽','每日趨勢',{...overview(14),series:overview(14).series.map((p,i) => i ? p : {...p,newUsers:-3})}],
+  ['/admin','數據總覽','每日趨勢',{...overview(14),series:overview(14).series.map((p,i) => i ? p : {...p,activeHouseholds:0.5})}],
+  ['/admin/users','使用者管理','小文',{page:1,pageSize:20,total:1,items:[{...rows.users,activeSessionCount:-1}]}],
+  ['/admin/users','使用者管理','小文',{page:1,pageSize:20,total:1,items:[{...rows.users,householdCount:2**53}]}],
+  ['/admin/households','家庭管理','小家庭',{page:1,pageSize:20,total:1,items:[{...rows.households,memberCount:1.5}]}],
+  ['/admin/households','家庭管理','小家庭',{page:1,pageSize:20,total:1,items:[{...rows.households,pendingInvitationCount:-2}]}],
   ['/admin/audit-logs','稽核紀錄','測試摘要',null],
 ])('%s 格式異常的 200 回應走可重試錯誤並保留先前資料 (%#)',async (path,title,shown,body) => {
   start(path);
@@ -1801,6 +1839,28 @@ test.each([
   fireEvent.click(drawer().getByRole('button',{name:'重新整理'}));
   await screen.findByText('基本資料');
   await ready();
+});
+
+// Round 37: a detail whose counts are negative, fractional or unsafe is a malformed, retryable read — e.g. sessions.activeCount -1
+// must not let reconcile() report that the account still has active sessions.
+test.each([
+  ['users',{...user,sessions:{...user.sessions,activeCount:-1}}],
+  ['users',{...user,sessions:{...user.sessions,activeCount:0.5}}],
+  ['households',{...home,inventory:{...home.inventory,expiredCount:-1}}],
+  ['households',{...home,shopping:{...home.shopping,completedCount:1.5}}],
+  ['households',{...home,line:{...home.line,bindingCount:2**53}}],
+])('詳情中無效的 %s 數量視為無效讀取、顯示可重試錯誤 (%#)',async (view,bad) => {
+  start('/admin/'+view);
+  detail = bad as UserDetail|HouseholdDetail;
+  fireEvent.click((await screen.findAllByText(view === 'users' ? '小文' : '小家庭'))[0]);
+  await screen.findByText('無法載入詳情');
+  expect(document.querySelector('[data-action]')).toBeNull();
+  detail = view === 'users' ? {...structuredClone(user),sessions:{activeCount:0,nextExpiresAt:null,latestExpiresAt:null}}
+    : {...structuredClone(home),inventory:{activeCount:0,expiringSoonCount:0,expiredCount:0,consumedCount:0},
+      shopping:{pendingCount:0,completedCount:0},line:{isBound:false,bindingCount:0,boundAt:null}};
+  fireEvent.click(drawer().getByRole('button',{name:'重新整理'}));
+  await screen.findByText('基本資料');
+  expect(screen.queryByText('無法載入詳情')).toBeNull();
 });
 
 test('總覽切換到 30 天後重連失敗，仍顯示並重新整理 30 天',async () => {
