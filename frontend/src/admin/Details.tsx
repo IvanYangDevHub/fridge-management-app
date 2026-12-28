@@ -41,10 +41,10 @@ export function Details({view, data:d, locked, ask, note}: {view: string; data: 
       <dt>建立時間</dt><dd>{when(d.createdAt,'created')}{!d.createdAt && <small>{PRE_HELP}</small>}</dd>
       <dt>最後活躍</dt><dd>{when(d.lastActiveAt,'active')}
         {!d.lastActiveAt && u && <small>上線後尚未偵測到登入、Session 或 API 活動。</small>}</dd>
-      {'line' in d && <><dt>LINE 通知</dt><dd>{d.line.isBound ? <>
+      {!u && <><dt>LINE 通知</dt><dd>{h.line.isBound ? <>
         <span className="admin-tag admin-tag-bound">已綁定</span>
-        <small>綁定時間：{d.line.boundAt ? dt(d.line.boundAt) : PRE}
-          {d.line.bindingCount > 1 && <>（最近一次，共 {d.line.bindingCount} 個綁定）</>}</small></> : '未綁定'}</dd></>}
+        <small>綁定時間：{h.line.boundAt ? dt(h.line.boundAt) : PRE}
+          {h.line.bindingCount > 1 && <>（最近一次，共 {h.line.bindingCount} 個綁定）</>}</small></> : '未綁定'}</dd></>}
     </dl>)}
     {u ? <>
       {list('所屬家庭', u.households.map(m => item(m.householdId,<>{m.householdName}{role(m.role,m.roleLabel)}</>,

@@ -2313,6 +2313,25 @@ test('使用者詳情依請求的資源類型照常顯示',async () => {
   ask(1);
   expect(screen.getByRole('alertdialog')).toHaveTextContent('家庭 小家庭');
 });
+// Round 32: the LINE row belongs to the household layout picked by the requested view, not to a `line` key in the answer.
+test.each([['物件',{isBound:true,bindingCount:3,boundAt:null}],['null',null]] as const)('使用者詳情多帶 line（%s）時不顯示 LINE 通知且不崩潰',async (_,line) => {
+  detail = {...structuredClone(user),line} as unknown as UserDetail;
+  start('/admin/users');
+  await open();
+  expect(drawer().getByText('使用者詳情 · '+email)).toBeVisible();
+  expect(drawer().getByText('登入 Session')).toBeVisible();
+  expect(drawer().queryByText('LINE 通知')).toBeNull();
+  expect(drawer().queryByText('已綁定')).toBeNull();
+  expect(drawer().queryByText('未綁定')).toBeNull();
+});
+test('家庭詳情照常顯示 LINE 通知',async () => {
+  detail = structuredClone(home);
+  start('/admin/households');
+  await open(true);
+  expect(drawer().getByText('LINE 通知')).toBeVisible();
+  expect(drawer().getByText('已綁定')).toBeVisible();
+  expect(drawer().getByText(/（最近一次，共 2 個綁定）/)).toBeVisible();
+});
 test.each([['households',true],['users',false]] as const)('%s 目錄依請求的清單類型選擇列版面（桌機表格與手機卡片），額外欄位不改變意義',async (view,extra) => {
   get = async path => {
     const answer = handle(path);
