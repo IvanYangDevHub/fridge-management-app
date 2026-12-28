@@ -104,6 +104,7 @@ function Page({api,route,query,change,online,announce}: PageProps) {
   const restoringRange = useRef(false);
   const [days,setDays] = useState(14);
   const [loaded,setLoaded] = useState<{url: string; data: Overview|Listing; updated: string}>();
+  const loadedRef = useRef(loaded);
   const [error,setError] = useState(0);
   const rejectedUrl = useRef<string | null>(null);
   const [busy,setBusy] = useState(false);
@@ -119,9 +120,10 @@ function Page({api,route,query,change,online,announce}: PageProps) {
     setBusy(false);
     if (answer.status === 400) rejectedUrl.current = url;
     if (answer.status !== 200) {
-      if (data && 'days' in data && days !== data.days) {
+      const displayed = loadedRef.current?.data;
+      if (displayed && 'days' in displayed && days !== displayed.days) {
         restoringRange.current = true;
-        setDays(data.days);
+        setDays(displayed.days);
       }
       setError(answer.status || 500);
       return false;
@@ -131,7 +133,8 @@ function Page({api,route,query,change,online,announce}: PageProps) {
       change(q,Math.max(1,Math.ceil(result.total/result.pageSize)),true);
       return false;
     }
-    setLoaded({url,data:result,updated:fmtTime.format(new Date())});
+    loadedRef.current = {url,data:result,updated:fmtTime.format(new Date())};
+    setLoaded(loadedRef.current);
     return true;
   }
   useLayoutEffect(() => {

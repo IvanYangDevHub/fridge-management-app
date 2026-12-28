@@ -1009,6 +1009,23 @@ test('總覽切換失敗後可再點 30 天，重新整理仍依畫面抓取 14 
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
+test('總覽切換到 30 天後重連失敗，仍顯示並重新整理 30 天',async () => {
+  start('/admin');
+  await screen.findByText('每日趨勢');
+  expect(button('14 天')).toHaveAttribute('aria-pressed','true');
+  click('30 天');
+  await waitFor(() => expect(button('30 天')).toHaveAttribute('aria-pressed','true'));
+  connection(false);
+  pageStatus = 500;
+  connection(true);
+  await screen.findByText('已恢復連線，但資料未能重新整理');
+  expect(button('30 天')).toHaveAttribute('aria-pressed','true');
+  fetcher.mockClear();
+  pageStatus = 200;
+  click('重新整理');
+  await waitFor(() => expect(fetcher.mock.calls.at(-1)![0]).toContain('days=30'));
+});
+
 test('總覽離線時無法切換天數，恢復連線後仍重整 14 天',async () => {
   start('/admin');
   await screen.findByText('每日趨勢');
