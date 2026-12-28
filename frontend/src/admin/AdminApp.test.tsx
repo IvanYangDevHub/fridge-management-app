@@ -784,6 +784,49 @@ test('未登入重試失敗後離線改顯示離線 Gate，重連自動重新檢
   await screen.findByText('每日趨勢');
   expect(fetcher.mock.calls.some(([path]) => path==='/api/auth/session')).toBe(true);
 });
+test.each(['config','session'].flatMap(source => ['admin','member','fail'].map(outcome => [source,outcome])))(
+  '首次 %s 查驗線上失敗後離線改顯示離線 Gate，重連自動重查 → %s',async (source,outcome) => {
+  get=path=>path.endsWith('/'+source) ? json({},500) : handle(path);
+  auth('/admin');
+  await screen.findByText('無法確認管理員身分');
+  connection(false);
+  await screen.findByText('系統管理需要網路連線');
+  expect(screen.queryByText('無法確認管理員身分')).toBeNull();
+  expect(button('重試')).toBeInTheDocument();
+  expect(screen.getByText('返回鮮日子')).toBeInTheDocument();
+  get=outcome==='fail' ? path=>path.endsWith('/'+source) ? Promise.reject(new TypeError()) : handle(path) : handle;
+  session=outcome==='member' ? {...admin,isAdmin:false} as unknown as typeof admin : admin;
+  fetcher.mockClear();
+  connection(true);
+  await screen.findByText(outcome==='admin' ? '每日趨勢' : outcome==='member' ? '沒有系統管理權限' : '無法確認管理員身分');
+  expect(fetcher.mock.calls.some(([path]) => path==='/api/auth/config')).toBe(true);
+  if (outcome!=='admin') {
+    expect(fetcher.mock.calls.some(([path]) => path.startsWith('/api/admin/'))).toBe(false);
+    const calls=fetcher.mock.calls.length;
+    await act(async () => { await new Promise(resolve => setTimeout(resolve,20)); });
+    expect(fetcher.mock.calls).toHaveLength(calls);
+  }
+  if (outcome==='fail') {
+    expect(button('重試')).toBeEnabled();
+    get=handle;
+    click('重試');
+    await screen.findByText('每日趨勢');
+  }
+});
+test('非管理頁啟動失敗後離線維持原本的重試畫面',async () => {
+  get=()=>json({},500);
+  auth('/');
+  await screen.findByText('無法連線到鮮日子。');
+  connection(false);
+  expect(screen.getByText('無法連線到鮮日子。')).toBeInTheDocument();
+  expect(document.getElementById('gate-title')).toBeNull();
+  fetcher.mockClear();
+  connection(true);
+  expect(fetcher).not.toHaveBeenCalled();
+  get=handle;
+  click('重試');
+  await waitFor(() => expect(screen.queryByText('無法連線到鮮日子。')).toBeNull());
+});
 test('離線 Gate 可重試',() => {
   const retry=vi.fn();
   render(<MemoryRouter><Gate kind="offline" retry={retry}/></MemoryRouter>);

@@ -95,6 +95,8 @@ const offlineStartup = (hint: OfflineHint): Startup => ({ mode: 'offline', hint,
 
 function Startup() {
   const { pathname } = useLocation();
+  /** Subscribed here, not read at render: a failed admin start-up turns into the offline Gate when the network drops. */
+  const online = useOnline();
   const [startup, setStartup] = useState<Startup>({ mode: 'loading' });
   const [attempt, setAttempt] = useState(0);
   /**
@@ -179,9 +181,10 @@ function Startup() {
     if (startup.mode === 'loading') return <Gate kind="boot" />;
     if (startup.mode === 'phase-one') return <Gate kind="phase-one" />;
     if (startup.mode === 'offline') return <Gate kind="offline" retry={() => recheck(startup.session.userId)} />;
-    return <Gate kind={navigator.onLine ? 'error' : 'offline'} retry={() => {
+    // Online, a failed start-up offers its retry; offline, the offline Gate retries by itself on `online` (§4.5).
+    return <Gate kind={online ? 'error' : 'offline'} retry={() => {
       setStartup({ mode: 'loading' });
-      setAttempt(attempt + 1);
+      setAttempt((current) => current + 1);
     }} />;
   }
   if (startup.mode === 'phase-one') return <LegacyApp />;
