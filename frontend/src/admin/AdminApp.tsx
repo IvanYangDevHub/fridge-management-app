@@ -101,11 +101,10 @@ function Page({api,route,query,change,online,announce}: PageProps) {
   const [selected,select] = useState('');
   useLayoutEffect(() => { select(''); },[pathname,search]);
   const [,title,,,,subtitle] = route;
-  const restoringRange = useRef(false);
+  // The requested range: a failed switch keeps it (so 重試 repeats that request) while the last chart stays visible.
   const [days,setDays] = useState(14);
   const [resetId,setResetId] = useState(0);
   const [loaded,setLoaded] = useState<{url: string; q: string; data: Overview|Listing; updated: string}>();
-  const loadedRef = useRef(loaded);
   const [error,setError] = useState(0);
   const rejectedUrl = useRef<string | null>(null);
   const [busy,setBusy] = useState(false);
@@ -130,11 +129,6 @@ function Page({api,route,query,change,online,announce}: PageProps) {
     setBusy(false);
     if (answer.status === 400) rejectedUrl.current = url;
     if (answer.status !== 200) {
-      const displayed = loadedRef.current?.data;
-      if (displayed && 'days' in displayed && days !== displayed.days) {
-        restoringRange.current = true;
-        setDays(displayed.days);
-      }
       setError(answer.status || 500);
       return false;
     }
@@ -143,8 +137,7 @@ function Page({api,route,query,change,online,announce}: PageProps) {
       change(q,Math.max(1,Math.ceil(result.total/result.pageSize)),true);
       return false;
     }
-    loadedRef.current = {url,q,data:result,updated:fmtTime.format(new Date())};
-    setLoaded(loadedRef.current);
+    setLoaded({url,q,data:result,updated:fmtTime.format(new Date())});
     return true;
   }
   useLayoutEffect(() => {
@@ -155,9 +148,7 @@ function Page({api,route,query,change,online,announce}: PageProps) {
   useLayoutEffect(() => {
     api.start();
     rejectedUrl.current = null;
-    // Restoring the displayed range must preserve the failed request's alert.
-    if (restoringRange.current) restoringRange.current = false;
-    else if (navigator.onLine) void refresh();
+    if (navigator.onLine) void refresh();
     else {
       setBusy(false);
       setError(0);
@@ -200,7 +191,9 @@ function Page({api,route,query,change,online,announce}: PageProps) {
   }
   function changeDays(nextDays: number) {
     if (!navigator.onLine) return;
-    setDays(nextDays);
+    // Choosing the range that just failed again retries it; the pressed button still marks the range on screen.
+    if (nextDays !== days) setDays(nextDays);
+    else if (error) void refresh();
   }
   let body: ReactNode;
   if (data && 'series' in data) body = <Dashboard data={data} online={online} change={changeDays} busy={busy}/>;

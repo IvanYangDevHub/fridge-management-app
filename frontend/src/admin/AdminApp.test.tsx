@@ -7,7 +7,7 @@ import {readCachedList,readOfflineHint,writeCachedList,writeOfflineHint} from '.
 import AuthApp from '../AuthApp';
 import AdminApp, {normalizeSearch} from './AdminApp';
 import {adminFlag,entryKind,AdminChunkBoundary,Gate} from '../adminEntry';
-import {clampPageSize,listUrl,normQ,parsePage,transport,type UserDetail,type HouseholdDetail} from './api';
+import {clampPageSize,listUrl,normQ,parsePage,transport,validRead,type UserDetail,type HouseholdDetail} from './api';
 import {dt,pct,rangeLabel,shortId,when} from './format';
 import {yScale} from './Overview';
 import {Dashboard} from './Overview';
@@ -1198,20 +1198,103 @@ test('離線切換搜尋條件或視圖時顯示不可用提示且不留下空�
   await screen.findByText('每日趨勢');
 });
 
-test('總覽切換失敗後可再點 30 天，重新整理仍依畫面抓取 14 天',async () => {
+test('總覽切換 30 天失敗時保留 14 天圖表，重試、再點 30 天與重新整理都重打 30 天',async () => {
   start('/admin');
   await screen.findByText('每日趨勢');
+  const points = () => document.querySelector('polyline')!.getAttribute('points')!.split(' ');
+  const requested = (days: number) => fetcher.mock.calls.filter(([url]) => url.endsWith('days='+days)).length;
+  fetcher.mockClear();
+  // The range already on screen without an error is not requested again.
+  click('14 天');
+  expect(fetcher).not.toHaveBeenCalled();
   pageStatus = 500;
-  for (const attempts of [1,2]) {
-    click('30 天');
+  click('30 天');
+  await screen.findByText('無法載入數據總覽');
+  expect(button('14 天')).toHaveAttribute('aria-pressed','true');
+  expect(points()).toHaveLength(14);
+  for (const [attempt,retry] of [[2,() => click('30 天')],[3,() => click('重試')],[4,() => click('重新整理')]] as const) {
+    retry();
+    await waitFor(() => expect(requested(30)).toBe(attempt));
     await screen.findByText('無法載入數據總覽');
     expect(button('14 天')).toHaveAttribute('aria-pressed','true');
-    expect(fetcher.mock.calls.filter(([url]) => url.endsWith('days=30'))).toHaveLength(attempts);
+    expect(points()).toHaveLength(14);
   }
   pageStatus = 200;
-  click('重新整理');
-  await waitFor(() => expect(fetcher.mock.calls.at(-1)![0]).toContain('days=14'));
+  click('重試');
+  await waitFor(() => expect(button('30 天')).toHaveAttribute('aria-pressed','true'));
+  expect(points()).toHaveLength(30);
+  expect(requested(30)).toBe(5);
+  expect(requested(14)).toBe(0);
   expect(screen.queryByRole('alert')).toBeNull();
+  // Going back to the displayed range after a failure requests that range instead.
+  pageStatus = 500;
+  click('14 天');
+  await screen.findByText('無法載入數據總覽');
+  expect(points()).toHaveLength(30);
+  pageStatus = 200;
+  click('30 天');
+  await waitFor(() => expect(requested(30)).toBe(6));
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  expect(requested(14)).toBe(1);
+  click('14 天');
+  await waitFor(() => expect(button('14 天')).toHaveAttribute('aria-pressed','true'));
+  expect(requested(14)).toBe(2);
+});
+
+test('validRead 依讀取種類檢查必要欄位',() => {
+  const list = {items:[],total:0,page:1,pageSize:20};
+  const valid: [string,object,string][] = [['/api/admin/overview?days=14',overview(14),'kpis'],['/api/admin/users?page=1',list,'items'],
+    ['/api/admin/audit-logs',list,'pageSize'],['/api/admin/users/'+id,user,'households'],['/api/admin/households/'+id,home,'line']];
+  for (const [url,body,key] of valid) {
+    expect(validRead(url,body)).toBe(true);
+    for (const broken of [null,[],'x',1,{},{...body,[key]:null}]) {
+      expect(validRead(url,broken)).toBe(false);
+    }
+  }
+  expect(validRead('/api/admin/overview?days=14',{...overview(14),series:[]})).toBe(false);
+  expect(validRead('/api/admin/overview?days=14',{...overview(14),days:'14'})).toBe(false);
+  expect(validRead('/api/admin/users?page=1',{...list,total:'0'})).toBe(false);
+  expect(validRead('/api/admin/users/'+id,{...user,sessions:[]})).toBe(false);
+  expect(validRead('/api/admin/households/'+id,user)).toBe(false);
+});
+
+test.each([
+  ['/admin','數據總覽','每日趨勢',{}],
+  ['/admin','數據總覽','每日趨勢',{...overview(14),series:[]}],
+  ['/admin/users','使用者管理','小文',{items:null,total:1,page:1,pageSize:20}],
+  ['/admin/households','家庭管理','小家庭',[]],
+  ['/admin/audit-logs','稽核紀錄','測試摘要',null],
+])('%s 格式異常的 200 回應走可重試錯誤並保留先前資料 (%#)',async (path,title,shown,body) => {
+  start(path);
+  await screen.findAllByText(shown);
+  const before = fetcher.mock.calls.length;
+  get = url => url.startsWith('/api/admin/') ? json(body) : handle(url);
+  click('重新整理');
+  await screen.findByText('無法載入'+title);
+  expect(fetcher.mock.calls.length).toBe(before+1);
+  expect(screen.getAllByText(shown).length).toBeGreaterThan(0);
+  expect(document.querySelector('.is-stale')).toBeNull();
+  get = handle;
+  click('重試');
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  expect(screen.getAllByText(shown).length).toBeGreaterThan(0);
+});
+
+test('詳情格式異常的 200 回應：首次載入顯示失敗，已載入的詳情保留並暫停動作',async () => {
+  start();
+  detail = {} as UserDetail;
+  fireEvent.click((await screen.findAllByText('小文'))[0]);
+  await screen.findByText('無法載入詳情');
+  expect(document.getElementById('sync-banner')).toBeInTheDocument();
+  detail = structuredClone(user);
+  fireEvent.click(drawer().getByRole('button',{name:'重新整理'}));
+  await screen.findByText('基本資料');
+  await ready();
+  detail = {...user,sessions:null} as unknown as UserDetail;
+  connection(false);connection(true);
+  await screen.findByText('資料未能重新整理');
+  expect(drawer().getByText('基本資料')).toBeInTheDocument();
+  expect(document.querySelector('[data-action]')).toBeDisabled();
 });
 
 test('總覽切換到 30 天後重連失敗，仍顯示並重新整理 30 天',async () => {

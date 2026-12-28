@@ -72,6 +72,25 @@ export function listUrl(path: '/api/admin/users' | '/api/admin/households' | '/a
 export type Detail = UserDetail | HouseholdDetail;
 export type Answer<T> = {status: number; body: T | null; submitted?: boolean};
 
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const isArray = Array.isArray;
+const isNumber = (v: unknown) => typeof v === 'number';
+const filled = (v: unknown) => isArray(v) && v.length > 0;
+const shapes: Record<string, Record<string, (v: unknown) => boolean>> = {
+  overview: {days: isNumber, kpis: isObject, series: filled, recentAuditLogs: isArray},
+  list: {items: isArray, total: isNumber, pageSize: isNumber},
+  users: {sessions: isObject, households: isArray, mcpTokens: isArray, oauthGrants: isArray},
+  households: {inventory: isObject, shopping: isObject, line: isObject, members: isArray, pendingInvitations: isArray,
+    mcpTokens: isArray, oauthGrants: isArray},
+};
+/** A 200 admin GET is only usable when it has the fields the screens read; anything else is a retryable failure.
+ *  `/api/admin/overview`, a list `/api/admin/{kind}` or a detail `/api/admin/{kind}/{id}`. */
+export function validRead(url: string, body: unknown) {
+  const [, , , kind, id] = url.split('?')[0].split('/');
+  const shape = shapes[kind === 'overview' || id ? kind : 'list'];
+  return isObject(body) && Object.entries(shape).every(([key, ok]) => ok(body[key]));
+}
+
 export function transport(userId: string, isCurrent: () => boolean, onMismatch: (serverUserId: string) => void, forbidden: () => void) {
   const slots = new Map<string, AbortController>();
   let alive = true;
@@ -117,7 +136,7 @@ export function transport(userId: string, isCurrent: () => boolean, onMismatch: 
         cache: 'no-store', credentials: 'same-origin', headers: {Accept:'application/json'},
       });
       const body = response.ok ? await response.json() : null;
-      if (response.ok && (!body || typeof body !== 'object')) throw new Error('Invalid response');
+      if (response.ok && !(slot ? validRead(url, body) : isObject(body))) throw new Error('Invalid response');
       if (!current()) return;
       if (response.status === 403) { stop(); forbidden(); return; }
       return {status: response.status, body};
