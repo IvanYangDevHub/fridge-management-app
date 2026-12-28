@@ -97,7 +97,7 @@ public sealed partial class MembershipApiTests
         {
             Assert.Equal(prefix + "明", result.GetProperty("displayName").GetString());
             Assert.Equal("milk", result.GetProperty("avatarId").GetString());
-            Assert.Equal(5, result.EnumerateObject().Count());
+            Assert.Equal(6, result.EnumerateObject().Count());
         }
 
         var emojiName = Emoji(20) + new string('明', 20);
