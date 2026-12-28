@@ -1876,3 +1876,39 @@ test('帶 hint 的後台重連失敗顯示錯誤 Gate 後返回鮮日子，仍�
   expect(screen.queryByText('無法連線到鮮日子。')).toBeNull();
   expect(readOfflineHint()?.userId).toBe(id);
 });
+test.each(['admin','member','fail'])('帶 hint 離線開啟後台，仍離線時按重試不查驗、維持離線 Gate，重連自動重查 → %s',async outcome => {
+  offlineHint();
+  connection(false);
+  get=()=>{throw new TypeError();};
+  auth('/admin');
+  await screen.findByText('系統管理需要網路連線');
+  fetcher.mockClear();
+  click('重試');
+  await act(async () => { await new Promise(resolve => setTimeout(resolve,20)); });
+  expect(fetcher).not.toHaveBeenCalled();
+  expect(screen.getByText('系統管理需要網路連線')).toBeInTheDocument();
+  expect(screen.queryByText('無法確認管理員身分')).toBeNull();
+  get=outcome==='fail' ? path=>path.endsWith('/config') ? json({},500) : handle(path) : handle;
+  session=outcome==='member' ? {...admin,isAdmin:false} as unknown as typeof admin : admin;
+  connection(true);
+  await screen.findByText(outcome==='admin' ? '每日趨勢' : outcome==='member' ? '沒有系統管理權限' : '無法確認管理員身分');
+  expect(fetcher.mock.calls.some(([path]) => path==='/api/auth/config')).toBe(true);
+  expect(readOfflineHint()?.userId).toBe(id);
+});
+test.each([['{}',{}],['空 userId',{userId:''}],['null',null],['非字串 userId',{userId:42}]] as const)(
+  '未登入後台重試時 session 回 200 %s：顯示可重試錯誤，不清除離線資料、不安裝 session',async (_,body) => {
+  session=null;
+  auth('/admin');
+  await screen.findByText('需要管理員登入');
+  seedOfflineData();
+  get=path=>path.endsWith('/session') ? json(body) : handle(path);
+  click('重新檢查登入狀態');
+  await screen.findByText('無法確認管理員身分');
+  expect(readOfflineHint()?.userId).toBe(id);
+  for (const list of ['inventory','shopping'] as const) expect(readCachedList(cacheOwner,list)).not.toBeNull();
+  expect(fetcher.mock.calls.some(([path]) => path.startsWith('/api/admin/'))).toBe(false);
+  get=handle;
+  session=admin;
+  click('重試');
+  await screen.findByText('每日趨勢');
+});

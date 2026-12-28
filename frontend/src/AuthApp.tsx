@@ -200,8 +200,10 @@ function Startup() {
     // A failed check (5xx, network error) keeps the hint's offline start-up and shows the retryable error Gate until
     // the network drops. A check that already replaced the start-up (401, another account) is kept as it is. Only the
     // latest check on a connection that has not dropped since fails the Gate, and only while still on /admin: one a
-    // newer retry or reconnect replaced, or one answering after "返回鮮日子", changes nothing.
+    // newer retry or reconnect replaced, or one answering after "返回鮮日子", changes nothing. Pressed while still
+    // offline, "重試" checks nothing: the offline Gate stays, with its `online` listener checking once connected.
     if (startup.mode === 'offline') return <Gate kind={adminFailed ? 'error' : 'offline'} retry={() => {
+      if (!navigator.onLine) return;
       const latest = nextRead();
       const drop = drops.current;
       const live = () => drop === drops.current;
@@ -693,8 +695,11 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck, onSe
       const live = () => id === adminRead.current && current();
       try {
         const result = await currentFetch(live, '/api/auth/session', { cache: 'no-store' });
-        const read = await checked(result).json() as Session;
+        const data = await checked(result).json() as Partial<Session> | null;
         if (!live()) return;
+        // Like readProfile, only a real account ID is a session: a malformed answer clears nothing and is retryable.
+        if (typeof data?.userId !== 'string' || !data.userId) throw new Error('invalid session');
+        const read = data as Session;
         clearOtherAccountData(read.userId);
         generation.current++;
         resetCheck();
