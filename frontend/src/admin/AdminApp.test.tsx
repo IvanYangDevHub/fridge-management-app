@@ -2685,3 +2685,131 @@ test.each(['換頁','搜尋'])('頁碼超界待修正時手動%s仍關閉抽屜�
   if (kind === '搜尋') await screen.findByText('1 / 1');
   expect(router.state.location.search).toBe(kind === '換頁' ? '' : '?q=bob');
 });
+
+// Round 39 (MF-14): a drawer opened while the reconnect list read is still in flight waits for that read; whichever of the
+// detail and the list answers first, a failed list keeps every revocation locked until a full GET round succeeds.
+const listRead = (path:string) => path.startsWith('/api/admin/users?');
+async function reconnectWithDrawer() {
+  start();
+  const row = (await screen.findAllByText('小文'))[0];
+  connection(false);
+  const list = defer(), info = defer();
+  get = path => listRead(path) ? list.promise : path.endsWith(id) ? info.promise : handle(path);
+  fetcher.mockClear();
+  connection(true);
+  await waitFor(() => expect(fetcher.mock.calls.map(([path]) => path)).toEqual(['/api/admin/users?page=1&pageSize=20']));
+  fireEvent.click(row);
+  await waitFor(() => expect(detailReads()).toHaveLength(1));
+  return {list,info};
+}
+const unlocked = () => document.querySelectorAll('[data-action]:not(:disabled)');
+test.each(['詳情先','清單先'])('重連清單刷新期間開啟抽屜，%s回應、清單 500 時保持鎖定，重新整理成功才解除',async order => {
+  const {list,info} = await reconnectWithDrawer();
+  const answers = [() => info.resolve(json(user)),() => list.resolve(json({},500))];
+  for (const answer of order === '詳情先' ? answers : answers.reverse()) {
+    await act(async () => answer());
+    expect(unlocked()).toHaveLength(0);
+  }
+  await drawer().findByText('資料未能重新整理');
+  expect(drawer().getByRole('heading',{name:'無法載入詳情'})).toBeVisible();
+  // Details from the unconfirmed round are never shown, so no revocation entry exists to press.
+  expect(document.querySelectorAll('[data-action]')).toHaveLength(0);
+  expect(document.getElementById('confirm')).toBeNull();
+  expect(posts()).toHaveLength(0);
+  get = handle;
+  fireEvent.click(drawer().getByRole('button',{name:'重新整理'}));
+  await ready();
+  expect(screen.queryByText('無法載入小文')).toBeNull();
+  post = () => json({revokedCount:1});
+  ask();
+  send();
+  await screen.findByText('已強制登出 1 個 Session');
+  expect(posts()).toHaveLength(1);
+});
+test('重連清單刷新期間開啟抽屜，清單與詳情皆成功時解除鎖定',async () => {
+  const {list,info} = await reconnectWithDrawer();
+  await act(async () => list.resolve(json({page:1,pageSize:20,total:21,items:[rows.users]})));
+  expect(unlocked()).toHaveLength(0);
+  await act(async () => info.resolve(json(user)));
+  await ready();
+  expect(drawer().queryByText('資料未能重新整理')).toBeNull();
+});
+test('重連清單刷新期間開啟抽屜後再次斷線，晚到的清單與詳情不解除新一輪鎖定',async () => {
+  const {list,info} = await reconnectWithDrawer();
+  connection(false);
+  await act(async () => {
+    list.resolve(json({page:1,pageSize:20,total:21,items:[rows.users]}));
+    info.resolve(json(user));
+  });
+  expect(drawer().getByRole('heading',{name:'無法載入詳情'})).toBeVisible();
+  expect(unlocked()).toHaveLength(0);
+  const again = defer();
+  get = path => listRead(path) ? again.promise : handle(path);
+  connection(true);
+  await waitFor(() => expect(detailReads()).toHaveLength(2));
+  await act(async () => {});
+  expect(drawer().getByRole('heading',{name:'載入中…'})).toBeVisible();
+  expect(unlocked()).toHaveLength(0);
+  await act(async () => again.resolve(json({page:1,pageSize:20,total:21,items:[rows.users]})));
+  await ready();
+  expect(posts()).toHaveLength(0);
+});
+
+// Round 39 (MF-15): an out-of-range answer while the drawer is open never becomes the list on screen, so neither the
+// drawer's lifetime nor a delayed or failed correction read can show an impossible range.
+const impossible = () => {
+  expect(document.body).not.toHaveTextContent('2 / 1');
+  expect(document.body).not.toHaveTextContent('第 21–20 筆');
+};
+async function beyondWithDrawer(list: (path:string) => Response|Promise<Response> = shrunk) {
+  const router = start('/admin/users?page=2');
+  await screen.findByText('2 / 2');
+  await open();
+  await ready();
+  get = list;
+  post = () => json({revokedCount:1});
+  ask();
+  send();
+  await screen.findByText('已強制登出 1 個 Session');
+  await ready();
+  expect(router.state.location.search).toBe('?page=2');
+  impossible();
+  return router;
+}
+test.each(['延遲','500'])('抽屜開啟時頁碼超界，關閉後第 1 頁修正 GET %s期間不顯示無效分頁',async kind => {
+  await beyondWithDrawer();
+  const first = defer();
+  get = path => path === '/api/admin/users?page=1&pageSize=20' ? (kind === '500' ? json({},500) : first.promise) : shrunk(path);
+  fireEvent.click(button('關閉詳情'));
+  if (kind === '500') await screen.findByText('無法載入使用者管理');
+  else await screen.findByText('正在載入目前的查詢結果');
+  impossible();
+  expect(screen.getByText('2 / 2')).toBeVisible();
+  expect(document.querySelector('.admin-rowbtn')).toHaveAttribute('aria-disabled','true');
+  if (kind === '500') {
+    expect(screen.getByText('目前的查詢結果尚未載入')).toBeVisible();
+    get = shrunk;
+    click('重試');
+  } else {
+    await act(async () => first.resolve(await shrunk('/api/admin/users?page=1&pageSize=20')));
+  }
+  await screen.findByText('1 / 1');
+  impossible();
+  expect(document.querySelector('.admin-stale')).toBeNull();
+});
+test('抽屜開啟時頁碼超界後手動搜尋，舊頁碼修正不覆蓋新查詢且不顯示無效分頁',async () => {
+  const router = await beyondWithDrawer();
+  await act(async () => {await router.navigate('/admin/users?q=bob');});
+  await screen.findByText('1 / 1');
+  expect(router.state.location.search).toBe('?q=bob');
+  impossible();
+});
+test('抽屜開啟時頁碼超界且總數為 0，關閉後顯示空狀態且不渲染分頁列',async () => {
+  await beyondWithDrawer(path => listRead(path)
+    ? json({page:Number(new URL(path,location.origin).searchParams.get('page') ?? 1),pageSize:20,total:0,items:[]}) : handle(path));
+  expect(screen.getByText('2 / 2')).toBeInTheDocument();
+  fireEvent.click(button('關閉詳情'));
+  await screen.findByText('目前沒有使用者');
+  expect(document.querySelector('.admin-pager')).toBeNull();
+  impossible();
+});

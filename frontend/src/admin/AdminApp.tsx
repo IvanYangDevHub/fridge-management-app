@@ -130,7 +130,25 @@ function Page({api,route,query,change,online,announce}: PageProps) {
   // Rows of an earlier query stay visible (and aria-busy) but can no longer open details or page (MF-9).
   const stale = current != null && current.url !== url;
   useLayoutEffect(() => { displayed.current = current ? url : null; });
-  async function refresh() {
+  // The latest list read, and whether the current URL's list last loaded. A drawer opened while a read is still in flight
+  // (the reconnect read, say) waits for it, or for whichever read replaced it, and stays locked unless it succeeds (MF-14).
+  const listRead = useRef<Promise<boolean> | undefined>(undefined);
+  const listOk = useRef(false);
+  function refresh() {
+    const read = readList();
+    listRead.current = read;
+    void read.then(ok => {
+      if (listRead.current !== read) return;
+      listRead.current = undefined;
+      listOk.current = ok;
+    });
+    return read;
+  }
+  async function settled() {
+    while (listRead.current) await listRead.current;
+    return listOk.current;
+  }
+  async function readList() {
     if (rejectedUrl.current === url) return false;
     setBusy(true);
     setError(0);
@@ -151,6 +169,9 @@ function Page({api,route,query,change,online,announce}: PageProps) {
       return false;
     }
     setLastPage(beyond ? {url,page:last} : undefined);
+    // An out-of-range page has no valid range to show ("第 21–20 筆", "2 / 1"): the rows last shown stay until the drawer
+    // closes and the last page loads, locked as stale once the URL moves there (MF-15).
+    if (beyond) return true;
     setLoaded({url,q,data:result,updated:fmtTime.format(new Date())});
     return true;
   }
@@ -162,6 +183,7 @@ function Page({api,route,query,change,online,announce}: PageProps) {
   useLayoutEffect(() => {
     api.start();
     rejectedUrl.current = null;
+    listOk.current = false;
     setLastPage(undefined);
     if (navigator.onLine) void refresh();
     else {
@@ -240,6 +262,6 @@ function Page({api,route,query,change,online,announce}: PageProps) {
       <button className="admin-btn admin-btn-secondary" disabled={!online} onClick={() => void refresh()}>重試</button></>}</div>}
     {!data && busy ? <Skeleton count={8} overview={view === 'overview'}/> : body}
     {selected && <Drawer key={selected} view={view} id={selected} close={() => select('')} api={api}
-      refresh={refresh} busy={busy} online={online} announce={announce}/>}
+      refresh={refresh} settled={settled} busy={busy} online={online} announce={announce}/>}
   </>;
 }

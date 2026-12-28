@@ -8,11 +8,11 @@ import { Details } from './Details';
 import { Skeleton } from './format';
 
 type Props = {api: Api; view: string; id: string; online: boolean; busy: boolean;
-  close: () => void; refresh: () => Promise<boolean>; announce: (message: string) => void};
+  close: () => void; refresh: () => Promise<boolean>; settled: () => Promise<boolean>; announce: (message: string) => void};
 const titleFocus = () => document.getElementById('drawer-title')!.focus();
 const failedCheck = '無法取得最新狀態：請取消後在抽屜按「重新整理」，再重新確認。';
 
-export function Drawer({api,view,id,online,busy,close,refresh,announce}: Props) {
+export function Drawer({api,view,id,online,busy,close,refresh,settled,announce}: Props) {
   const [data, setData] = useState<Detail|null>();
   const [confirm, ask] = useState<Action>();
   const [feedback, show] = useState<Feedback>();
@@ -43,7 +43,8 @@ export function Drawer({api,view,id,online,busy,close,refresh,announce}: Props) 
     setSync('loading');
     const [answer, refreshed] = await Promise.all([
       api.request<Detail>('/api/admin/'+view+'/'+encodeURIComponent(id),'detail'),
-      initial || refresh(),
+      // A first read reuses the list on screen only once its own read (e.g. the reconnect read) has succeeded (MF-14).
+      initial ? settled() : refresh(),
     ]);
     if (!answer || request !== readId.current) return;
     const missing = answer.status === 404;
