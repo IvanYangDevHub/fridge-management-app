@@ -223,7 +223,7 @@ function Page({api,route,query,change,online,announce}: PageProps) {
     {(view === 'users' || view === 'households') && <Search resetId={resetId} query={query} change={change} clear={clear} drawerOpen={!!selected}/>}
     {!!error && <div className="admin-banner admin-banner-error" role="alert">{icon('alert')}{error === 400 ? <>
       <div className="admin-banner-text"><strong>查詢條件無法使用</strong>搜尋字詞或頁碼不符合伺服器接受的格式。請重設搜尋與分頁後再查詢，系統不會自動重送相同條件。</div>
-      <button className="admin-btn admin-btn-secondary" onClick={reset}>重設搜尋與分頁</button></> : <>
+      <button className="admin-btn admin-btn-secondary" disabled={!online} onClick={reset}>重設搜尋與分頁</button></> : <>
       <div className="admin-banner-text"><strong>無法載入{title}</strong>伺服器暫時沒有回應，請稍後再試。已載入的資料尚未更新。</div>
       <button className="admin-btn admin-btn-secondary" disabled={!online} onClick={() => void refresh()}>重試</button></>}</div>}
     {!data && busy ? <Skeleton count={8} overview={view === 'overview'}/> : body}

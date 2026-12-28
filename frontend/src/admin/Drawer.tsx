@@ -66,6 +66,11 @@ export function Drawer({api,view,id,online,busy,close,refresh,announce}: Props) 
     else setSync('failed');
     const offline = () => {
       locked.current = true;
+      // An in-flight detail read is abandoned so a late 200/404 can neither replace the details, unlock the drawer nor
+      // refresh the list while offline; only the reconnect read updates it. A pending POST uses no slot and is untouched.
+      readId.current++;
+      api.cancel('detail');
+      setSync(old => old === 'loading' ? 'failed' : old);
       if (!currentConfirm.current) return;
       const status = document.getElementById('confirm-status')!;
       status.hidden = false;
