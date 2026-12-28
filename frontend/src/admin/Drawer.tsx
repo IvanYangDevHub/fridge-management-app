@@ -156,7 +156,7 @@ export function Drawer({api,view,id,online,busy,close,refresh,announce}: Props) 
   const retry = <button className="admin-btn admin-btn-secondary" disabled={!online || sync === 'loading'} onClick={() => { if (navigator.onLine) void load(false); }}>
     {feedback?.unsure ? '重新整理狀態' : '重新整理'}</button>;
   return <>
-    <Modal id="drawer" close={dismiss} restore={'[data-id="'+id+'"]'}>
+    <Modal id="drawer" close={dismiss} restore={'[data-id="'+CSS.escape(id)+'"]'}>
       <div className="admin-drawer-head"><div className="admin-drawer-title">
         <h2 id="drawer-title" tabIndex={-1}>{title}</h2>
         {data && <p>{noun}詳情 · {'sessions' in data ? data.email : data.members.length+' 位成員'}</p>}</div>
@@ -181,7 +181,7 @@ export function Drawer({api,view,id,online,busy,close,refresh,announce}: Props) 
         </div> : sync === 'loading' && <Skeleton count={7}/>}
       </div>
     </Modal>
-    {confirm && <Modal id="confirm" close={cancel} restore={'[data-action="'+confirm.id+'"]'}>
+    {confirm && <Modal id="confirm" close={cancel} restore={'[data-action="'+CSS.escape(confirm.id)+'"]'}>
       <div className="admin-confirm-body"><h2 id="confirm-title">{confirm.title}</h2><p id="confirm-desc">{confirm.desc}</p>
         <div className="admin-confirm-target" id="confirm-target"><strong>{confirm.target[0]}</strong><span>{confirm.target[1]}</span></div>
         <p id="confirm-status" className="admin-confirm-status" role="status" data-pending={pending} tabIndex={-1} hidden={!status}>{status}</p>

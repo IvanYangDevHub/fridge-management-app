@@ -1364,11 +1364,12 @@ test('validRead 依讀取種類檢查必要欄位',() => {
 });
 
 // Round 27: List divides by pageSize and pages from page, so pagination fields must be in-contract whole numbers.
+// Round 29: they must also be the page and pageSize asked for (PR #72 echoes them, defaults 1 and 20).
 test('validRead 檢查分頁欄位範圍',() => {
   const list = {items:[],total:0,page:1,pageSize:20};
-  for (const ok of [list,{...list,page:99,total:21},{...list,pageSize:50,total:Number.MAX_SAFE_INTEGER}]) {
-    expect(validRead('/api/admin/users?page=1',ok)).toBe(true);
-  }
+  const ok: [string,object][] = [['/api/admin/users?page=1',list],['/api/admin/users?page=99&pageSize=20',{...list,page:99,total:21}],
+    ['/api/admin/users?page=1&pageSize=50',{...list,pageSize:50,total:Number.MAX_SAFE_INTEGER}]];
+  for (const [url,body] of ok) expect(validRead(url,body)).toBe(true);
   const bad = [{pageSize:0,total:5},{pageSize:-20},{pageSize:2.5},{page:0},{page:-1},{page:1.5},{page:Number.MAX_SAFE_INTEGER+1},
     {total:-1},{total:1.5},{total:Infinity},{page:NaN},{pageSize:'20'}];
   for (const fields of bad) {
@@ -1376,6 +1377,69 @@ test('validRead 檢查分頁欄位範圍',() => {
       expect([url,fields,validRead(url,{...list,...fields})]).toEqual([url,fields,false]);
     }
   }
+});
+
+test('validRead 拒絕與請求分頁不一致的清單回應',() => {
+  const list = {items:[],total:21,page:1,pageSize:20};
+  for (const path of ['/api/admin/users','/api/admin/households','/api/admin/audit-logs']) {
+    for (const [query,body] of [['',list],['?page=1',list],['?pageSize=20',list],['?page=2',{...list,page:2}],
+      ['?page=2&pageSize=20',{...list,page:2}],['?q=x&page=3&pageSize=5',{...list,page:3,pageSize:5}]] as const) {
+      expect([path+query,validRead(path+query,body)]).toEqual([path+query,true]);
+    }
+    expect(validRead(listUrl(path as '/api/admin/users',{q:'x',page:2}),{...list,page:2})).toBe(true);
+    for (const [query,body] of [['?page=2',list],['?page=2&pageSize=20',list],['?page=1',{...list,page:2}],['',{...list,page:2}],
+      ['?page=1&pageSize=20',{...list,pageSize:50}],['',{...list,pageSize:50}],['?pageSize=50',list],['?page=1&pageSize=5',list],
+      ['?page=abc',list],['?page=',list]] as const) {
+      expect([path+query,body,validRead(path+query,body)]).toEqual([path+query,body,false]);
+    }
+  }
+});
+
+test('請求第 2 頁卻收到第 1 頁時視為可重試錯誤，不當作目前資料顯示或解除鎖定',async () => {
+  const router = start();
+  await screen.findByText('1 / 2');
+  const firstPage = (path:string) => path.startsWith('/api/admin/users?') && path.includes('page=2')
+    ? json({page:1,pageSize:20,total:21,items:[{...rows.users,displayName:'錯頁的人'}]}) : handle(path);
+  get = firstPage;
+  fireEvent.click(button('下一頁'));
+  expect(await screen.findByRole('alert')).toHaveTextContent('無法載入使用者管理');
+  expect(router.state.location.search).toBe('?page=2');
+  expect(screen.queryByText('錯頁的人')).toBeNull();
+  expect(screen.queryByText('2 / 2')).toBeNull();
+  expect(document.querySelector('.admin-stale')).not.toBeNull();
+  expect(button('下一頁')).toHaveAttribute('aria-disabled','true');
+  expect(document.querySelector('[data-id]')).toHaveAttribute('aria-disabled','true');
+  // A fresh load straight onto page 2 rejects the page 1 answer too.
+  cleanup();
+  start('/admin/users?page=2');
+  expect(await screen.findByRole('alert')).toHaveTextContent('無法載入使用者管理');
+  expect(screen.queryByText('錯頁的人')).toBeNull();
+  expect(document.querySelector('.admin-pager')).toBeNull();
+  get = handle;
+  click('重試');
+  await screen.findByText('2 / 2');
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+test('含引號與反斜線的伺服器 ID 關閉 modal 時仍還原焦點到原本的列與動作',async () => {
+  const odd = 'u"] [x\\\'y';
+  const tokenId = 't"]\\,"z';
+  detail = {...structuredClone(user),id:odd,mcpTokens:[{...user.mcpTokens[0],id:tokenId}]};
+  get = path => path.startsWith('/api/admin/users?') ? json({page:1,pageSize:20,total:1,items:[{...rows.users,id:odd}]})
+    : path === '/api/admin/users/'+encodeURIComponent(odd) ? json(detail) : handle(path);
+  start();
+  await open();
+  await ready();
+  const target = [...document.querySelectorAll<HTMLElement>('[data-action]')].find(node => node.dataset.action === tokenId)!;
+  expect(target).toBeEnabled();
+  fireEvent.click(target);
+  expect(button('取消')).toHaveFocus();
+  escape();
+  expect(document.getElementById('confirm')).toBeNull();
+  expect(document.activeElement).toBe(target);
+  escape();
+  expect(document.getElementById('drawer')).toBeNull();
+  expect(document.activeElement).toHaveAttribute('data-id',odd);
 });
 
 test.each([
