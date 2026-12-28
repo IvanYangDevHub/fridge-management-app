@@ -666,6 +666,32 @@ test.each([0,500])('撤銷前 session 查詢失敗 %s 不送出 POST',async stat
   expect(posts()).toHaveLength(0);
 });
 
+test.each([{},{userId:''},{userId:7},[]])('撤銷前 session 回 200 但帳號 ID 無效 %j：不送 POST、不清除離線資料',async actor => {
+  seedOfflineData();
+  const onMismatch = vi.fn();
+  const api = transport(admin.userId,()=>true,onMismatch,vi.fn());
+  get = () => json(actor);
+  expect(await api.request('/test')).toEqual({status:200,body:null,submitted:false});
+  expect(onMismatch).not.toHaveBeenCalled();
+  expect(posts()).toHaveLength(0);
+  expect(readOfflineHint()?.userId).toBe(id);
+  expect(readCachedList(cacheOwner,'inventory')).not.toBeNull();
+});
+
+test('確認撤銷時 session 回 200 {}：顯示身分檢查失敗，不送 POST、不清除離線資料',async () => {
+  auth();
+  await open();
+  ask(1);
+  seedOfflineData();
+  session = {} as typeof admin;
+  send();
+  await screen.findByText('無法確認目前操作身分，操作尚未送出，請稍後再試。');
+  expect(screen.queryByText('登入帳號已變更')).toBeNull();
+  expect(posts()).toHaveLength(0);
+  expect(readOfflineHint()?.userId).toBe(id);
+  expect(readCachedList(cacheOwner,'inventory')).not.toBeNull();
+});
+
 test.each([0,500])('身分檢查失敗 %s 提示尚未送出，可重試或取消',async status => {
   start();
   await open();
@@ -1258,9 +1284,59 @@ test('validRead 依讀取種類檢查必要欄位',() => {
   expect(validRead('/api/admin/households/'+id,user)).toBe(false);
 });
 
+// Round 24: every field a renderer reads — array elements included — must be present and well-formed.
+test('validRead 檢查巢狀欄位與陣列元素',() => {
+  const [log] = audit;
+  const page = (items: object[]) => ({page:1,pageSize:20,total:items.length,items});
+  const without = (o: object, key: string) => Object.fromEntries(Object.entries(o).filter(([k]) => k !== key));
+  const ok: [string,object][] = [
+    ['/api/admin/users',page([rows.users,{...rows.users,createdAt:now,lastActiveAt:now}])],
+    ['/api/admin/households',page([rows.households])],
+    ['/api/admin/audit-logs',page(audit)],
+    ['/api/admin/users/'+id,{...user,households:[{...household,role:'member',roleLabel:null,joinedAt:now}]}],
+    ['/api/admin/households/'+id,{...home,pendingInvitations:[{id,invitedEmail:email,createdAt:now,expiresAt:now}]}],
+  ];
+  for (const [url,body] of ok) expect(validRead(url,body)).toBe(true);
+  const bad: [string,object][] = [
+    ['/api/admin/overview',{...overview(14),series:[null]}],
+    ['/api/admin/overview',{...overview(14),series:[{...overview(14).series[0],date:'12/1'}]}],
+    ['/api/admin/overview',{...overview(14),series:[{...overview(14).series[0],date:20261201}]}],
+    ['/api/admin/overview',{...overview(14),series:[{...overview(14).series[0],newUsers:null}]}],
+    ['/api/admin/overview',{...overview(14),kpis:{...overview(14).kpis,totalUsers:'1'}}],
+    ['/api/admin/overview',{...overview(14),recentAuditLogs:[without(log,'targetId')]}],
+    ['/api/admin/overview',{...overview(14),recentAuditLogs:[null]}],
+    ['/api/admin/audit-logs',page([without(log,'targetId')])],
+    ['/api/admin/audit-logs',page([{...log,createdAt:'not a date'}])],
+    ['/api/admin/audit-logs',page([{...log,createdAt:null}])],
+    ['/api/admin/audit-logs',page([{...log,actorUserId:1}])],
+    ['/api/admin/audit-logs',without(page(audit),'page')],
+    ['/api/admin/users',without(page([rows.users]),'page')],
+    ['/api/admin/users',page([without(rows.users,'email')])],
+    ['/api/admin/users',page([{...rows.users,lastActiveAt:'soon'}])],
+    ['/api/admin/households',page([{...rows.households,lineBound:1}])],
+    ['/api/admin/households',page([without(rows.households,'pendingInvitationCount')])],
+    ['/api/admin/users/'+id,{...user,sessions:{...user.sessions,nextExpiresAt:'x'}}],
+    ['/api/admin/users/'+id,{...user,households:[null]}],
+    ['/api/admin/users/'+id,{...user,households:[{...user.households[0],roleLabel:1}]}],
+    ['/api/admin/users/'+id,{...user,mcpTokens:[without(user.mcpTokens[0],'householdName')]}],
+    ['/api/admin/users/'+id,{...user,oauthGrants:[{...user.oauthGrants[0],createdAt:null}]}],
+    ['/api/admin/households/'+id,{...home,members:[without(home.members[0],'email')]}],
+    ['/api/admin/households/'+id,{...home,pendingInvitations:[{...home.pendingInvitations[0],expiresAt:null}]}],
+    ['/api/admin/households/'+id,{...home,mcpTokens:[{...home.mcpTokens[0],tokenPrefix:null}]}],
+    ['/api/admin/households/'+id,{...home,oauthGrants:[without(home.oauthGrants[0],'userEmail')]}],
+    ['/api/admin/households/'+id,{...home,line:{...home.line,boundAt:'x'}}],
+    ['/api/admin/households/'+id,{...home,inventory:{...home.inventory,consumedCount:null}}],
+  ];
+  for (const [url,body] of bad) expect([url,body,validRead(url,body)]).toEqual([url,body,false]);
+});
+
 test.each([
   ['/admin','數據總覽','每日趨勢',{}],
   ['/admin','數據總覽','每日趨勢',{...overview(14),series:[]}],
+  ['/admin','數據總覽','每日趨勢',{...overview(14),series:[null]}],
+  ['/admin','數據總覽','每日趨勢',{...overview(14),recentAuditLogs:[{...audit[0],targetId:undefined}]}],
+  ['/admin/audit-logs','稽核紀錄','測試摘要',{page:1,pageSize:20,total:1,items:[{...audit[0],targetId:undefined}]}],
+  ['/admin/users','使用者管理','小文',{items:[rows.users],total:1,pageSize:20}],
   ['/admin/users','使用者管理','小文',{items:null,total:1,page:1,pageSize:20}],
   ['/admin/households','家庭管理','小家庭',[]],
   ['/admin/audit-logs','稽核紀錄','測試摘要',null],
@@ -1611,6 +1687,22 @@ test.each((['preflight','reread'] as const).flatMap(entry => (Object.keys(hints)
       expect(localStorage.getItem('fresh-days-offline-hint')).toBeNull();
     }
   });
+
+test.each([{},{...admin,userId:''},null])('readProfile 回 200 但帳號 ID 無效 %j：走失敗處理，不觸發 mismatch、不清除離線資料',async body => {
+  get = path => path.endsWith('/session') ? json({...admin,isAdmin:'true'}) : handle(path);
+  auth();
+  await screen.findByText('無法確認管理員身分');
+  seedOfflineData();
+  const checks = () => fetcher.mock.calls.filter(([path]) => path === '/api/auth/session').length;
+  const before = checks();
+  get = path => path.endsWith('/session') ? json(body) : handle(path);
+  click('重試');
+  await waitFor(() => expect(checks()).toBe(before+1));
+  await screen.findByText('無法確認管理員身分');
+  expect(screen.queryByText('登入帳號已變更')).toBeNull();
+  expect(readOfflineHint()?.userId).toBe(id);
+  expect(readCachedList(cacheOwner,'inventory')).not.toBeNull();
+});
 
 // MF-12：確認窗斷線只在主按鈕即將停用時移交焦點，重連後不遺失焦點。
 async function confirmToken() {

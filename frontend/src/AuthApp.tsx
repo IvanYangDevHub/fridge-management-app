@@ -343,6 +343,8 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck, onSe
     try {
       const response = await currentFetch(current, '/api/auth/session', { cache: 'no-store' });
       const read = await checked(response).json() as Session;
+      // Without a usable account ID the read establishes no account: a failed check, never an account switch.
+      if (typeof read?.userId !== 'string' || !read.userId) throw new Error('Invalid session');
       if (!current()) return;
       if (read.userId !== userId) {
         onMismatch(read.userId);

@@ -73,22 +73,51 @@ export type Detail = UserDetail | HouseholdDetail;
 export type Answer<T> = {status: number; body: T | null; submitted?: boolean};
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-const isArray = Array.isArray;
-const isNumber = (v: unknown) => typeof v === 'number';
-const filled = (v: unknown) => isArray(v) && v.length > 0;
-const shapes: Record<string, Record<string, (v: unknown) => boolean>> = {
-  overview: {days: isNumber, kpis: isObject, series: filled, recentAuditLogs: isArray},
-  list: {items: isArray, total: isNumber, pageSize: isNumber},
-  users: {sessions: isObject, households: isArray, mcpTokens: isArray, oauthGrants: isArray},
-  households: {inventory: isObject, shopping: isObject, line: isObject, members: isArray, pendingInvitations: isArray,
-    mcpTokens: isArray, oauthGrants: isArray},
+type Check = (v: unknown) => boolean;
+const is = (type: string): Check => v => typeof v === type;
+const [str, num, bool] = ['string', 'number', 'boolean'].map(is);
+/** `dt()` throws on an unparseable instant, `dayLabel()` on anything but YYYY-MM-DD. */
+const time: Check = v => str(v) && !Number.isNaN(Date.parse(v as string));
+const ymd: Check = v => str(v) && /^\d{4}-\d{2}-\d{2}$/.test(v as string);
+const opt = (check: Check): Check => v => v === null || check(v);
+const obj = (shape: Record<string, Check>): Check => v => isObject(v) && Object.entries(shape).every(([key, ok]) => ok(v[key]));
+const arr = (item: Check, min = 0): Check => v => Array.isArray(v) && v.length >= min && v.every(item);
+const each = (keys: string, check: Check) => Object.fromEntries(keys.split(' ').map(key => [key, check]));
+const stamps = {createdAt: opt(time), lastActiveAt: opt(time)};
+const audit = obj({...each('id actorEmail action targetType targetId summary', str), actorUserId: opt(str), createdAt: time});
+const page = (item: Check) => obj({...each('page pageSize total', num), items: arr(item)});
+const member = {role: str, roleLabel: opt(str), joinedAt: opt(time)};
+const access = (scope: Record<string, Check>) => ({
+  mcpTokens: arr(obj({...each('id name tokenPrefix', str), ...scope, createdAt: time, lastUsedAt: opt(time)})),
+  oauthGrants: arr(obj({...each('grantId clientName', str), ...scope, createdAt: time, lastUsedAt: opt(time)})),
+});
+const reads: Record<string, Check> = {
+  overview: obj({days: num, kpis: obj(each('totalUsers newUsers7d newUsers30d totalHouseholds newHouseholds7d newHouseholds30d '
+    + 'activeHouseholds7d activeHouseholds30d activeInventoryCount expiringSoonInventoryCount expiredInventoryCount '
+    + 'pendingShoppingCount lineBoundHouseholdsCount mcpEnabledHouseholdsCount mcpActiveHouseholds7d', num)),
+    series: arr(obj({date: ymd, ...each('newUsers newHouseholds activeHouseholds', num)}), 1), recentAuditLogs: arr(audit)}),
+  users: page(obj({...each('id email displayName', str), ...stamps,
+    ...each('householdCount activeSessionCount activeMcpTokenCount activeOAuthGrantCount', num)})),
+  households: page(obj({...each('id name', str), ...stamps, lineBound: bool,
+    ...each('memberCount activeInventoryCount expiringSoonCount expiredCount pendingShoppingCount pendingInvitationCount', num)})),
+  'audit-logs': page(audit),
+  user: obj({...each('id email displayName', str), ...stamps,
+    sessions: obj({activeCount: num, nextExpiresAt: opt(time), latestExpiresAt: opt(time)}),
+    households: arr(obj({...member, ...each('householdId householdName', str)})),
+    ...access(each('householdName', str))}),
+  household: obj({...each('id name', str), ...stamps,
+    inventory: obj(each('activeCount expiringSoonCount expiredCount consumedCount', num)),
+    shopping: obj(each('pendingCount completedCount', num)),
+    line: obj({isBound: bool, boundAt: opt(time), bindingCount: num}),
+    members: arr(obj({...member, ...each('userId displayName email', str)})),
+    pendingInvitations: arr(obj({...each('id invitedEmail', str), createdAt: opt(time), expiresAt: time})),
+    ...access(each('userEmail', str))}),
 };
-/** A 200 admin GET is only usable when it has the fields the screens read; anything else is a retryable failure.
- *  `/api/admin/overview`, a list `/api/admin/{kind}` or a detail `/api/admin/{kind}/{id}`. */
+/** A 200 admin GET is only usable when every field the screens read is present and well-formed (array elements too);
+ *  anything else is a retryable failure. `/api/admin/overview`, a list `/api/admin/{kind}` or a detail `/api/admin/{kind}/{id}`. */
 export function validRead(url: string, body: unknown) {
   const [, , , kind, id] = url.split('?')[0].split('/');
-  const shape = shapes[kind === 'overview' || id ? kind : 'list'];
-  return isObject(body) && Object.entries(shape).every(([key, ok]) => ok(body[key]));
+  return reads[id ? kind.slice(0, -1) : kind](body);
 }
 
 export function transport(userId: string, isCurrent: () => boolean, onMismatch: (serverUserId: string) => void, forbidden: () => void) {
@@ -127,7 +156,9 @@ export function transport(userId: string, isCurrent: () => boolean, onMismatch: 
         if (!current()) return;
         if (preflight.signal.aborted || !navigator.onLine) status = 0;
         if (status !== 200 || !actor) return {status, body: null, submitted: false};
-        if (actor.userId !== userId) { stop(); onMismatch(String(actor.userId)); return; }
+        // A 200 without a usable account ID establishes no other account: nothing may be cleared on its account.
+        if (typeof actor.userId !== 'string' || !actor.userId) return {status, body: null, submitted: false};
+        if (actor.userId !== userId) { stop(); onMismatch(actor.userId); return; }
         if (actor.isAdmin === false) { stop(); forbidden(); return; }
         if (actor.isAdmin !== true) return {status, body: null, submitted: false};
       }
