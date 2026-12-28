@@ -85,8 +85,10 @@ async function readStartup(latest: () => boolean, signal?: AbortSignal): Promise
     clearOfflineData();
     return { ...product, session: null };
   }
-  const session = await checked(current).json() as Session;
+  const session = await checked(current).json() as Session | null;
   if (!latest()) throw replaced();
+  // A 200 without a usable account ID is a failed read: it neither clears another account's data nor opens the app.
+  if (typeof session?.userId !== 'string' || !session.userId) throw new Error('Invalid session');
   clearOtherAccountData(session.userId);
   return { ...product, session: { ...session, isAdmin: adminFlag(session) } };
 }

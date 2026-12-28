@@ -1704,6 +1704,23 @@ test.each([{},{...admin,userId:''},null])('readProfile 回 200 但帳號 ID 無�
   expect(readCachedList(cacheOwner,'inventory')).not.toBeNull();
 });
 
+test.each([{isAdmin:true},{...admin,userId:''},null])('啟動時 session 回 200 但帳號 ID 無效 %j：顯示可重試錯誤 Gate、不清除離線資料、不讀取後台，重試成功進入後台',async body => {
+  seedOfflineData();
+  get = path => path.endsWith('/session') ? json(body) : handle(path);
+  auth();
+  await screen.findByText('無法確認管理員身分');
+  expect(document.querySelector('.admin-shell')).toBeNull();
+  expect(fetcher.mock.calls.some(([path]) => String(path).startsWith('/api/admin/'))).toBe(false);
+  expect(readOfflineHint()?.userId).toBe(id);
+  expect(readCachedList(cacheOwner,'inventory')).not.toBeNull();
+  expect(readCachedList(cacheOwner,'shopping')).not.toBeNull();
+  get = handle;
+  click('重試');
+  await screen.findAllByText('小文');
+  expect(document.querySelector('.admin-shell')).not.toBeNull();
+  expect(readOfflineHint()?.userId).toBe(id);
+});
+
 // MF-12：確認窗斷線只在主按鈕即將停用時移交焦點，重連後不遺失焦點。
 async function confirmToken() {
   start();
