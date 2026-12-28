@@ -3,7 +3,7 @@ import {test,expect} from 'vitest';
 
 test('only the lazy entry can load the workspace, and styles avoid relational selectors', () => {
   for (const file of readdirSync('src', {recursive:true})) {
-    if (file.endsWith('.css')) expect(readFileSync('src/'+file,'utf8')).not.toContain(':has(');
+    if (file.endsWith('.css')) expect(readFileSync('src/'+file,'utf8')).not.toMatch(/:has\(/i);
     if (!/\.tsx?$/.test(file) || file.includes('.test.')) continue;
     const source = readFileSync('src/'+file,'utf8');
     const imports = source.match(/(?:from\s*|import\s*\(?\s*)['"][^'"]*\/admin\/[^'"]*['"]\)?/g) ?? [];

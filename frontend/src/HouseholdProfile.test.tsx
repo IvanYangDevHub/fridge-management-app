@@ -499,11 +499,11 @@ test('a complete Google answer is ready at once; a partial one reads the session
   expect(profileReads(server)).toHaveLength(1);
 });
 
-test('a failed profile read can be retried, and an answer for another account is a failure', async () => {
+test('a failed profile read can be retried, including after repeated failures', async () => {
   installGoogle();
   const server = serve();
   server.session = null;
-  const reads = [json({}, 503), json({ ...aoi, userId: 'other' })];
+  const reads = [json({}, 503), json({}, 500)];
   server.handle = (call) => {
     if (call.method === 'POST' && call.path === '/api/auth/google') {
       server.session = { ...aoi };

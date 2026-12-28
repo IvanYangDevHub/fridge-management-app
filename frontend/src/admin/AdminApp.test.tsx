@@ -347,6 +347,39 @@ test('家庭授權只顯示前綴與擁有者，409 同步新成員與邀請',as
   expect(document.querySelector('#feedback')).toHaveTextContent('成員與邀請清單已重新整理');
   expect(localStorage.length+sessionStorage.length).toBe(0);
 });
+test('初次 404 的清單更新晚於重新連線時保留最新詳情',async () => {
+  start();
+  const row=(await screen.findAllByText('小文'))[0];
+  const pending=defer();
+  get=p=>p.endsWith(id) ? json({},404) : pending.promise;
+  fireEvent.click(row);
+  await waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(3));
+  get=handle;
+  connection(false);
+  connection(true);
+  await screen.findByText('基本資料');
+  await act(async()=>pending.resolve(json({},500)));
+  expect(drawer().queryByText('資料未能重新整理')).toBeNull();
+  await ready();
+});
+
+test('初次詳情 404 要等清單更新成功才顯示已重新整理',async () => {
+  start();
+  const row=(await screen.findAllByText('小文'))[0];
+  const pending=defer();
+  detailStatus=404;
+  get=p=>p.endsWith(id) ? handle(p) : pending.promise;
+  fireEvent.click(row);
+  await waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(3));
+  expect(drawer().queryByText(/清單已重新整理/)).toBeNull();
+  await act(async()=>pending.resolve(json({},500)));
+  expect(drawer().getByText('資料未能重新整理')).toBeVisible();
+  expect(drawer().queryByText(/清單已重新整理/)).toBeNull();
+  get=handle;
+  fireEvent.click(drawer().getByText('重新整理'));
+  await drawer().findByText(/清單已重新整理/);
+});
+
 test('不存在的詳情刷新清單，404 後可關閉',async () => {
   start();
   detailStatus=404;
@@ -727,21 +760,31 @@ test.each([true,false])('登入 profile 完整 %s，缺管理權限補讀',async
   await act(async()=>deferred.resolve(json(admin)));
   await screen.findByRole('link',{name:'系統管理'});
 });
-test('profile 不完整且權限已知，帳號不符後重試不得繼承權限',async () => {
+test.each([200,500])('後台 403 後仍處理個人資料回應 %s',async status => {
+  google();
+  await screen.findByText('登入測試');
+  const pending=defer();
+  post=()=>json({...admin,displayName:undefined});
+  get=p=>p.endsWith('/session') ? pending.promise : handle(p);
+  click('登入測試');
+  pageStatus=403;
+  fireEvent.click(await screen.findByRole('link',{name:'系統管理'}));
+  await screen.findByText('沒有系統管理權限');
+  await act(async()=>pending.resolve(json(admin,status)));
+  expect(screen.getByText('沒有系統管理權限')).toBeVisible();
+  history.pushState({},'','/household');
+  fireEvent.popState(window);
+  await screen.findByText(status===200?'管理員':'重試');
+  expect(screen.queryByRole('link',{name:'系統管理'})).toBeNull();
+});
+
+test('帳號不符時前後台都要求重新載入',async () => {
   google();
   await screen.findByText('登入測試');
   post=()=>json({...admin,displayName:undefined});
   get=p=>p.endsWith('/session') ? json({...admin,userId:'other'}) : handle(p);
   click('登入測試');
-  await screen.findByText('重試');
-  get=p=>p.endsWith('/session') ? json({},500) : handle(p);
-  click('重試');
-  await screen.findByText('重試');
-  session=admin;
-  get=handle;
-  click('重試');
-  await waitFor(()=>expect(screen.queryByText('重試')).toBeNull());
-  expect(screen.queryByText('系統管理')).toBeNull();
+  await screen.findByText('登入帳號已變更');
   history.pushState({},'','/admin');
   fireEvent.popState(window);
   await screen.findByText('登入帳號已變更');

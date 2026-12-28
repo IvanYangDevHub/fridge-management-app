@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import AuthApp from './AuthApp';
@@ -149,4 +149,32 @@ test.each([
   expect(screen.getByText(message)).toBeInTheDocument();
   expect(screen.queryByText('owner@gmail.com')).not.toBeInTheDocument();
   expect(fetcher).toHaveBeenCalledWith('/api/auth/account?confirm=true', { method: 'DELETE' });
+});
+
+test('認領中補讀發現帳號變更，停止家庭操作並忽略舊回應', async () => {
+  installGoogle();
+  let resolveSession!: (response: Response) => void;
+  let resolveClaim!: (response: Response) => void;
+  let signed = false;
+  vi.stubGlobal('fetch', async (path: string) => {
+    if (path === '/api/auth/config') return json(phaseTwo);
+    if (path === '/api/auth/google') {
+      signed = true;
+      return json(signedIn);
+    }
+    if (path === '/api/auth/session') return signed ? new Promise<Response>(resolve => { resolveSession = resolve; }) : response(401);
+    if (path.endsWith('/claim')) return new Promise<Response>(resolve => { resolveClaim = resolve; });
+    return json([]);
+  });
+  render(<AuthApp />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByText('使用 Google 登入'));
+  await user.click(await screen.findByText('認領舊家庭'));
+  await act(async () => resolveSession(json({ ...signedIn, userId: 'other' })));
+  expect(screen.getByText('重新載入')).toBeEnabled();
+  expect(screen.queryByText('認領舊家庭')).toBeNull();
+  await act(async () => resolveClaim(json({ householdId: 'legacy-id' }, 201)));
+  expect(screen.getByText('登入帳號已變更')).toBeVisible();
+  expect(screen.queryByText(signedIn.email)).toBeNull();
+  await user.click(screen.getByText('重新載入'));
 });

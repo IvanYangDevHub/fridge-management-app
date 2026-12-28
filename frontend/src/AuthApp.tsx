@@ -220,10 +220,8 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck, onSe
   const { pathname } = useLocation();
   const [check, setCheck] = useState<Check>('idle');
   const adminRead = useRef(0);
-  const mismatch = useRef(false);
   function resetCheck() {
     adminRead.current++;
-    mismatch.current = false;
     setCheck('idle');
   }
   /** Bumped by every profile read and save, so only the latest one is applied. */
@@ -295,34 +293,34 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck, onSe
   // A profile save supersedes the profile fields, but not the permission check on the same GET.
   const readProfile = useCallback(async (userId: string, profile = true) => {
     const id = ++adminRead.current;
-    const request = ++profileRequest.current;
-    const current = () => id === adminRead.current;
-    if (!mismatch.current) setCheck('pending');
+    const request = profile ? ++profileRequest.current : undefined;
+    const ownsProfile = () => request === profileRequest.current;
+    const current = () => id === adminRead.current || ownsProfile();
+    setCheck('pending');
     if (profile) setProfileStatus('pending');
     try {
       const response = await currentFetch(current, '/api/auth/session', { cache: 'no-store' });
       const read = await checked(response).json() as Session;
       if (!current()) return;
       if (read.userId !== userId) {
-        mismatch.current = true;
+        dropStep();
         generation.current++;
         setCheck('mismatch');
         setProfileStatus('failed');
         return;
       }
-      if (!mismatch.current) {
+      if (id === adminRead.current) {
         const flag = adminFlag(read) ?? sessionNow.current?.isAdmin;
         updateSession(c => c.userId === userId, c => ({ ...c, isAdmin: flag }));
         setCheck(flag === undefined ? 'failed' : 'idle');
       }
-      if (profile && request === profileRequest.current) {
+      if (ownsProfile()) {
         setSession(c => mergeProfile(c!, read));
         setProfileStatus('ready');
       }
     } catch {
-      if (!current()) return;
-      if (!mismatch.current) setCheck('failed');
-      if (profile) setProfileStatus('failed');
+      if (id === adminRead.current) setCheck('failed');
+      if (ownsProfile()) setProfileStatus('failed');
     }
   }, []);
 
@@ -630,6 +628,13 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck, onSe
   // No client ID yet (opened offline, its configuration still to come): Google Identity Services is not set up without one.
   const googleButton = !clientId && signInConfig ? <ConfigRetry failed={signInConfig.failed} retry={signInConfig.read} />
     : <GoogleButton clientId={clientId} onCredential={signIn} />;
+  if (check === 'mismatch' && !isAdminPath(pathname)) {
+    return <main className="card" role="alert">
+      <h1>登入帳號已變更</h1>
+      <p>請重新載入頁面，以目前的帳號重新確認。</p>
+      <button className="btn primary" onClick={() => location.reload()}>重新載入</button>
+    </main>;
+  }
   if (location.pathname === OAUTH_AUTHORIZE_PATH) return <OAuthAuthorize session={session} updateSession={setSession}
     message={message} signOut={signOut} signIn={<div inert={busy}>{googleButton}</div>} />;
 
@@ -715,7 +720,7 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck, onSe
             }}>取消</button>
           </div>
         </div>}
-        {session.isAdmin === true && check !== 'mismatch' && <AdminEntryLink />}
+        {session.isAdmin === true && <AdminEntryLink />}
       </>,
     }}
     legacy={session.canClaimLegacy && ((ready) => <>

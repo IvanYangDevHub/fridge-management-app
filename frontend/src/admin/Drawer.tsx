@@ -32,7 +32,7 @@ export function Drawer({api,view,id,online,busy,close,refresh,announce}: Props) 
     const request = ++readId.current;
     locked.current = true;
     setSync('loading');
-    const [answer, listed] = await Promise.all([
+    const [answer, refreshed] = await Promise.all([
       api.request<Detail>('/api/admin/'+view+'/'+encodeURIComponent(id),'detail'),
       initial || refresh(),
     ]);
@@ -40,7 +40,8 @@ export function Drawer({api,view,id,online,busy,close,refresh,announce}: Props) 
     const missing = answer.status === 404;
     const ok = missing || (answer.status === 200 && answer.body!.id === id);
     const next = missing ? null : answer.body;
-    if (missing && initial) void refresh();
+    const listed = missing && initial ? await refresh() : refreshed;
+    if (request !== readId.current) return;
     if (reconnect) announce(listed && ok ? '已恢復連線，資料已重新整理' : '已恢復連線，但資料未能重新整理');
     if (!listed || !ok) {
       setSync('failed');

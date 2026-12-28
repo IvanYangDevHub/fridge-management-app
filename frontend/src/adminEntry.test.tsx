@@ -23,6 +23,8 @@ test('訪客與非管理員不下載模組，管理員下載失敗才顯示重�
   expect(screen.getByText('需要管理員登入')).toBeVisible();
   view.rerender(<MemoryRouter><AdminEntry {...props} session={{...session,isAdmin:false}}/></MemoryRouter>);
   expect(screen.getByText('沒有系統管理權限')).toBeVisible();
+  view.rerender(<MemoryRouter><AdminEntry {...props} check="mismatch" session={{...session,isAdmin:true}}/></MemoryRouter>);
+  expect(screen.getByText('登入帳號已變更')).toBeVisible();
   expect(download).not.toHaveBeenCalled();
   vi.spyOn(console,'error').mockImplementation(() => {});
   view.rerender(<MemoryRouter><AdminEntry {...props} session={{...session,isAdmin:true}}/></MemoryRouter>);
