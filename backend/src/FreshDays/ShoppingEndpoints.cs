@@ -11,7 +11,8 @@ internal static class ShoppingEndpoints
     {
         var routes = households.MapGroup("/{householdId:guid}/shopping");
         routes.MapGet("", Read);
-        routes.MapPost("", [RequestSizeLimit(4_096)] (Guid householdId, NewShoppingItem item, HttpContext context, NpgsqlDataSource source) =>
+        routes.MapPost("", [RequestSizeLimit(4_096)] (Guid householdId, NewShoppingItem item, HttpContext context, NpgsqlDataSource source,
+            TimeProvider clock) =>
             WithMembership(householdId, context, source, async (transaction, cancellationToken) =>
             {
                 if (!ShoppingStore.ValidName(item.Name) || item.Completed is null)
@@ -19,31 +20,33 @@ internal static class ShoppingEndpoints
 
                 var id = Guid.NewGuid().ToString();
                 var created = await ShoppingStore.Add(transaction, householdId, id, item.Name!,
-                    item.Completed.Value, cancellationToken);
+                    item.Completed.Value, clock.GetUtcNow(), cancellationToken);
                 context.Response.Headers.Location = QueryHelpers.AddQueryString($"{context.Request.PathBase}/api/households/{householdId}/shopping/item", "id", id);
                 return Results.Text(created, "application/json", statusCode: StatusCodes.Status201Created);
             }));
 
-        routes.MapPut("/item", [RequestSizeLimit(4_096)] (Guid householdId, string id, ShoppingChange change, HttpContext context, NpgsqlDataSource source) =>
+        routes.MapPut("/item", [RequestSizeLimit(4_096)] (Guid householdId, string id, ShoppingChange change, HttpContext context,
+            NpgsqlDataSource source, TimeProvider clock) =>
             WithMembership(householdId, context, source, async (transaction, cancellationToken) =>
             {
                 if (!HouseholdAccess.ValidId(id) || !ShoppingStore.ValidName(change.Name) || change.Completed is null || change.Version <= 0)
                     return Results.BadRequest();
 
                 var changed = await ShoppingStore.Update(transaction, householdId, id, change.Name!,
-                    change.Completed.Value, change.Version, cancellationToken);
+                    change.Completed.Value, change.Version, clock.GetUtcNow(), cancellationToken);
                 return changed is null ? Results.Conflict() : Results.Text(changed, "application/json");
             }));
 
         routes.MapPost("/convert-to-inventory", Convert);
 
-        routes.MapDelete("/item", (Guid householdId, string id, long version, HttpContext context, NpgsqlDataSource source) =>
+        routes.MapDelete("/item", (Guid householdId, string id, long version, HttpContext context, NpgsqlDataSource source,
+            TimeProvider clock) =>
             WithMembership(householdId, context, source, async (transaction, cancellationToken) =>
             {
                 if (!HouseholdAccess.ValidId(id) || version <= 0)
                     return Results.BadRequest();
 
-                return await ShoppingStore.Delete(transaction, householdId, id, version, cancellationToken)
+                return await ShoppingStore.Delete(transaction, householdId, id, version, clock.GetUtcNow(), cancellationToken)
                     ? Results.NoContent() : Results.Conflict();
             }));
     }

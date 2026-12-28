@@ -81,7 +81,7 @@ internal static class ShoppingConversion
                 DateOnly.FromDateTime(LineService.Taipei(now).DateTime), cancellationToken)
             : null;
 
-        var store = new InventoryStore(transaction, householdId, cancellationToken);
+        var store = new InventoryStore(transaction, householdId, now, cancellationToken);
         var created = new JsonArray();
         for (var index = 0; index < items.Count; index++)
         {
@@ -94,7 +94,7 @@ internal static class ShoppingConversion
                 ? item.ExpiresAt
                 : suggestion.ExpiresAt;
             created.Add(JsonNode.Parse(await store.Add(new InventoryDraft(names[index], item.Quantity, item.Unit,
-                location, item.Category ?? suggestion?.Category, expiresAt), now)));
+                location, item.Category ?? suggestion?.Category, expiresAt))));
         }
 
         await using var delete = Command(transaction, householdId, """

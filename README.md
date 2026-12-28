@@ -64,6 +64,7 @@ SPEC.md                          產品需求與實作狀態
 | `HOUSEHOLD_CODE` | 第一階段必填 | 第一階段的家庭配對碼，用於網站連線與 LINE 訂閱；建議使用長且隨機的值。第二階段不使用。 |
 | `Auth__GoogleClientId` | 第二階段必填 | Google OAuth Web application 用戶端 ID。 |
 | `Auth__LegacyOwnerEmail` | 否 | 第二階段有權認領舊家庭的 Google Email。 |
+| `ADMIN_EMAILS` | 否 | 第二階段系統管理後台（`/api/admin/*`）的管理員 Google Email，以逗號分隔、不分大小寫並忽略空白；未設定或空值時沒有任何管理員。 |
 | `PORT` | 否 | 指定時後端監聽 `0.0.0.0` 的該埠；未指定時預設為 `http://localhost:3000`。 |
 | `ASPNETCORE_URLS` | 否 | 指定 ASP.NET Core 監聽網址；設定後優先於上述預設及 `PORT`。 |
 

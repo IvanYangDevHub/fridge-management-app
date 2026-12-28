@@ -16,6 +16,7 @@ builder.Services.AddSingleton<InvitationStore>();
 builder.Services.AddHttpClient();
 builder.Services.AddAppSessions();
 builder.Services.AddFreshDaysMcp();
+builder.Services.AddAdmin();
 builder.Services.AddSingleton(sp => {
     var config = sp.GetRequiredService<IConfiguration>();
     var code = config["HouseholdCode"] ?? config["HOUSEHOLD_CODE"] ?? "";
@@ -41,6 +42,7 @@ app.MapHouseholds(phaseTwo);
 app.MapInvitations(phaseTwo);
 app.MapFreshDaysMcp(phaseTwo);
 app.MapOAuth(phaseTwo);
+app.MapAdmin(phaseTwo);
 
 app.MapMethods("/api/{list:regex(^(inventory|shopping)$)}", ["GET", "PUT", "POST"], async (HttpContext context, string list, PostgresStore store) =>
 {

@@ -4,22 +4,23 @@ namespace FreshDays;
 
 internal sealed record Household(Guid Id, string Name, string Role);
 
-internal sealed class HouseholdStore(NpgsqlDataSource source)
+internal sealed class HouseholdStore(NpgsqlDataSource source, TimeProvider clock)
 {
     public async Task<Household> Create(Guid userId, string name, CancellationToken cancellationToken)
     {
         var household = new Household(Guid.NewGuid(), name, "owner");
         await using var command = source.CreateCommand("""
             WITH household AS (
-                INSERT INTO households (id, name) VALUES (@household, @name) RETURNING id
+                INSERT INTO households (id, name, created_at) VALUES (@household, @name, @now) RETURNING id
             )
-            INSERT INTO household_members (household_id, user_id, role)
-            SELECT id, @user, @role FROM household;
+            INSERT INTO household_members (household_id, user_id, role, joined_at)
+            SELECT id, @user, @role, @now FROM household;
             """);
         command.Parameters.AddWithValue("household", household.Id);
         command.Parameters.AddWithValue("name", household.Name);
         command.Parameters.AddWithValue("user", userId);
         command.Parameters.AddWithValue("role", household.Role);
+        command.Parameters.AddWithValue("now", clock.GetUtcNow());
         await command.ExecuteNonQueryAsync(cancellationToken);
         return household;
     }

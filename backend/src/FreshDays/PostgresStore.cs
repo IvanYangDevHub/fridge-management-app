@@ -2,7 +2,7 @@ using Npgsql;
 
 namespace FreshDays;
 
-public sealed class PostgresStore(NpgsqlDataSource source)
+public sealed class PostgresStore(NpgsqlDataSource source, TimeProvider? clock = null)
 {
     public static readonly Guid LegacyHouseholdId = new("00000000-0000-0000-0000-000000000001");
 
@@ -33,12 +33,16 @@ public sealed class PostgresStore(NpgsqlDataSource source)
     {
         await using var connection = await source.OpenConnectionAsync();
         await using var transaction = await connection.BeginTransactionAsync();
-        var replaced = await ReplaceList(name, LegacyHouseholdId, json, transaction);
+        var replaced = await ReplaceList(name, LegacyHouseholdId, json, (clock ?? TimeProvider.System).GetUtcNow(), transaction);
         await transaction.CommitAsync();
         return replaced;
     }
 
-    internal static async Task<bool> ReplaceList(string name, Guid householdId, string json,
+    /// <summary>
+    /// Replaces a whole list. Items are matched by id, so an unchanged item keeps its creation and update times; a
+    /// new or edited item, or any removal, records <paramref name="now"/> on the item and the household.
+    /// </summary>
+    internal static async Task<bool> ReplaceList(string name, Guid householdId, string json, DateTimeOffset now,
         NpgsqlTransaction transaction, CancellationToken cancellationToken = default)
     {
         var (table, column, property) = ListColumns(name);
@@ -49,17 +53,39 @@ public sealed class PostgresStore(NpgsqlDataSource source)
         if (!(bool)(await validate.ExecuteScalarAsync(cancellationToken))!)
             return false;
 
-        // Serialize whole-list writes even when the list is empty.
+        // Serialize whole-list writes even when the list is empty. Every statement in the WITH sees the list as it
+        // was before this replacement, so "changed" compares against the old rows. Like the original delete and
+        // reinsert, every saved row is reset to version 1.
         await using var replace = new NpgsqlCommand($"""
             SELECT id FROM households WHERE id = @household FOR NO KEY UPDATE;
-            DELETE FROM {table} WHERE household_id = @household;
-            INSERT INTO {table} (household_id, id, name, position, {column}, extra)
-            SELECT @household, item->>'id', item->>'name', position, item->'{property}',
-                   item - 'id' - 'name' - '{property}'
-            FROM jsonb_array_elements(@items::jsonb) WITH ORDINALITY AS input(item, position);
+            WITH input AS (
+                SELECT item->>'id' AS id, item->>'name' AS name, position::int AS position,
+                       item->'{property}' AS value, item - 'id' - 'name' - '{property}' AS extra
+                FROM jsonb_array_elements(@items::jsonb) WITH ORDINALITY AS input(item, position)
+            ), changed AS (
+                SELECT input.id FROM input
+                LEFT JOIN {table} AS old ON old.household_id = @household AND old.id = input.id
+                WHERE old.id IS NULL OR (old.name, old.{column}, old.extra) IS DISTINCT FROM (input.name, input.value, input.extra)
+            ), removed AS (
+                DELETE FROM {table} AS old
+                WHERE old.household_id = @household AND NOT EXISTS (SELECT 1 FROM input WHERE input.id = old.id)
+                RETURNING old.id
+            ), saved AS (
+                INSERT INTO {table} AS old (household_id, id, name, position, {column}, extra, created_at, updated_at)
+                SELECT @household, id, name, position, value, extra, @now, @now FROM input
+                ON CONFLICT (household_id, id) DO UPDATE
+                SET name = EXCLUDED.name, position = EXCLUDED.position, {column} = EXCLUDED.{column},
+                    extra = EXCLUDED.extra, version = 1,
+                    updated_at = CASE WHEN (old.name, old.{column}, old.extra) IS DISTINCT FROM
+                                           (EXCLUDED.name, EXCLUDED.{column}, EXCLUDED.extra)
+                                      THEN EXCLUDED.updated_at ELSE old.updated_at END
+            )
+            UPDATE households SET last_active_at = GREATEST(last_active_at, @now)
+            WHERE id = @household AND (EXISTS (SELECT 1 FROM changed) OR EXISTS (SELECT 1 FROM removed));
             """, connection, transaction);
         replace.Parameters.AddWithValue("household", householdId);
         replace.Parameters.AddWithValue("items", json);
+        replace.Parameters.AddWithValue("now", now);
         await replace.ExecuteNonQueryAsync(cancellationToken);
         return true;
     }

@@ -39,18 +39,19 @@ internal static class AuthEndpoints
 
         routes.MapGet("/config", () => Results.Ok(new { mode = "phase-two", googleClientId = clientId }));
         routes.MapPost("/google",
-            [RequestSizeLimit(16_384)] async (GoogleCredential request, HttpContext context, GoogleIdentity google, AppSessions sessions, LegacyClaim legacy) =>
+            [RequestSizeLimit(16_384)] async (GoogleCredential request, HttpContext context, GoogleIdentity google, AppSessions sessions,
+                LegacyClaim legacy, AdminAccess admins) =>
             {
                 var account = await google.Verify(request.Credential);
                 if (account is null)
                     return Results.Unauthorized();
 
                 var user = await sessions.Start(account, context);
-                return Results.Ok(await Describe(user, context, legacy));
+                return Results.Ok(await Describe(user, context, legacy, admins));
             });
 
-        routes.MapGet("/session", async (HttpContext context, LegacyClaim legacy) =>
-            Results.Ok(await Describe(AppSessions.User(context.User), context, legacy)))
+        routes.MapGet("/session", async (HttpContext context, LegacyClaim legacy, AdminAccess admins) =>
+            Results.Ok(await Describe(AppSessions.User(context.User), context, legacy, admins)))
             .RequireAuthorization();
 
         routes.MapPut("/profile", [RequestSizeLimit(4_096)] async (Profile request, HttpContext context, NpgsqlDataSource source) =>
@@ -101,9 +102,10 @@ internal static class AuthEndpoints
         }).RequireAuthorization();
     }
 
-    private static async Task<object> Describe(SessionUser user, HttpContext context, LegacyClaim legacy) =>
+    private static async Task<object> Describe(SessionUser user, HttpContext context, LegacyClaim legacy, AdminAccess admins) =>
         new { user.UserId, user.Email, user.DisplayName, user.AvatarId,
-            CanClaimLegacy = await legacy.IsAvailable(user.UserId, context.RequestAborted) };
+            CanClaimLegacy = await legacy.IsAvailable(user.UserId, context.RequestAborted),
+            IsAdmin = await admins.IsAdmin(user.UserId, context.RequestAborted) };
 
     private sealed record Profile(string? DisplayName, string? AvatarId);
     private sealed record GoogleCredential(string? Credential);

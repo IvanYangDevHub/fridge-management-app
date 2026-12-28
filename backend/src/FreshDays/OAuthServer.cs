@@ -328,6 +328,29 @@ internal sealed class OAuthServer(NpgsqlDataSource source, TimeProvider clock) :
             """, now, cancellationToken, ("grant", grantId), ("household", actor.HouseholdId), ("user", actor.UserId)) == 1;
     }
 
+    /// <summary>
+    /// Revokes every access and refresh token and unused code of a grant for a system administrator, in the usual
+    /// membership-then-grant lock order, and returns how many it revoked (0 when nothing was still unrevoked).
+    /// </summary>
+    public static async Task<long> RevokeWholeGrant(NpgsqlTransaction transaction, HouseholdActor actor, Guid grantId,
+        DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        await LockMembership(transaction, actor, cancellationToken);
+        await LockGrant(transaction, grantId, cancellationToken);
+        await using var command = Command(transaction, """
+            WITH access AS (
+                UPDATE oauth_access_tokens SET revoked_at = @now WHERE grant_id = @grant AND revoked_at IS NULL RETURNING 1
+            ), refresh AS (
+                UPDATE oauth_refresh_tokens SET revoked_at = @now WHERE grant_id = @grant AND revoked_at IS NULL RETURNING 1
+            ), code AS (
+                UPDATE oauth_authorization_codes SET used_at = @now WHERE grant_id = @grant AND used_at IS NULL RETURNING 1
+            )
+            SELECT (SELECT count(*) FROM access) + (SELECT count(*) FROM refresh) + (SELECT count(*) FROM code);
+            """, null, now);
+        command.Parameters.AddWithValue("grant", grantId);
+        return (long)(await command.ExecuteScalarAsync(cancellationToken))!;
+    }
+
     private static OAuthException InvalidGrant(string description) => new("invalid_grant", description);
 
     public static byte[] Hash(string value) => SHA256.HashData(Encoding.UTF8.GetBytes(value));

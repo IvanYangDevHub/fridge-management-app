@@ -12,6 +12,7 @@ services:
       Product__PhaseTwo: ${Product__PhaseTwo:-false}
       Auth__GoogleClientId: ${Auth__GoogleClientId:-}
       Auth__LegacyOwnerEmail: ${Auth__LegacyOwnerEmail:-}
+      ADMIN_EMAILS: ${ADMIN_EMAILS:-}
     volumes:
       - ./certs:/etc/freshdays/certs:ro
 

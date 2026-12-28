@@ -57,6 +57,15 @@ public sealed class SqliteMigrationTests
         Assert.Equal((RetryKey, true), await store.Notification(new DateOnly(2026, 11, 21), Subscriber));
         Assert.Equal(("aaaaaaaa-bbbb-cccc-dddd-ffff00000000", false),
             await store.Notification(new DateOnly(2026, 11, 22), "U-previous"));
+        // Transferred phase one data has no known creation or activity time.
+        await using var times = source.CreateCommand("""
+            SELECT (SELECT count(*) FROM inventory_items WHERE created_at IS NULL AND updated_at IS NULL),
+                   (SELECT count(*) FROM shopping_items WHERE created_at IS NULL AND updated_at IS NULL),
+                   (SELECT count(*) FROM households WHERE created_at IS NULL AND last_active_at IS NULL);
+            """);
+        await using var reader = await times.ExecuteReaderAsync();
+        await reader.ReadAsync();
+        Assert.Equal((2L, 1L, 1L), (reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2)));
     }
 
     [Fact]

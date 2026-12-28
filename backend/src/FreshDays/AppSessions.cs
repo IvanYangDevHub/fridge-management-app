@@ -28,6 +28,9 @@ internal sealed class AppSessions(NpgsqlDataSource source, TimeProvider clock)
     public const string CookieName = "__Host-freshdays-session";
     private static readonly TimeSpan SessionLifetime = TimeSpan.FromDays(7);
 
+    /// <summary>A signed-in user's activity is written at most once per this interval.</summary>
+    public static readonly TimeSpan ActivityInterval = TimeSpan.FromMinutes(5);
+
     public static Guid UserId(ClaimsPrincipal principal) =>
         Guid.Parse(principal.FindFirstValue(ClaimTypes.NameIdentifier)!);
 
@@ -41,11 +44,12 @@ internal sealed class AppSessions(NpgsqlDataSource source, TimeProvider clock)
         var now = clock.GetUtcNow();
         await using var command = source.CreateCommand("""
             WITH account AS (
-                INSERT INTO users (id, google_sub, email, google_email_authoritative, display_name)
-                VALUES (@id, @sub, @email, @authoritative, @name)
+                INSERT INTO users (id, google_sub, email, google_email_authoritative, display_name, created_at, last_active_at)
+                VALUES (@id, @sub, @email, @authoritative, @name, @now, @now)
                 ON CONFLICT (google_sub) DO UPDATE
                 SET email = EXCLUDED.email, google_email_authoritative = EXCLUDED.google_email_authoritative,
-                    display_name = COALESCE(users.display_name, EXCLUDED.display_name)
+                    display_name = COALESCE(users.display_name, EXCLUDED.display_name),
+                    last_active_at = GREATEST(users.last_active_at, EXCLUDED.last_active_at)
                 RETURNING id, display_name, avatar_id
             ), expired AS (
                 DELETE FROM app_sessions WHERE expires_at <= @now
@@ -71,15 +75,27 @@ internal sealed class AppSessions(NpgsqlDataSource source, TimeProvider clock)
         return new SessionUser(reader.GetGuid(0), account.Email, reader.GetString(1), reader.GetString(2));
     }
 
+    /// <summary>
+    /// Returns the user of a valid session and records their activity when the last record is older than
+    /// <see cref="ActivityInterval"/>, so frequent requests do not write on every call.
+    /// </summary>
     public async Task<SessionUser?> Read(string token, CancellationToken cancellationToken)
     {
         await using var command = source.CreateCommand("""
-            SELECT users.id, users.email, users.display_name, users.avatar_id
-            FROM app_sessions JOIN users ON users.id = app_sessions.user_id
-            WHERE token_hash = @hash AND expires_at > @now;
+            WITH session AS (
+                SELECT users.id, users.email, users.display_name, users.avatar_id
+                FROM app_sessions JOIN users ON users.id = app_sessions.user_id
+                WHERE token_hash = @hash AND expires_at > @now
+            ), active AS (
+                UPDATE users SET last_active_at = GREATEST(users.last_active_at, @now) FROM session
+                WHERE users.id = session.id AND (users.last_active_at IS NULL OR users.last_active_at < @stale)
+            )
+            SELECT id, email, display_name, avatar_id FROM session;
             """);
+        var now = clock.GetUtcNow();
         command.Parameters.AddWithValue("hash", Hash(token));
-        command.Parameters.AddWithValue("now", clock.GetUtcNow());
+        command.Parameters.AddWithValue("now", now);
+        command.Parameters.AddWithValue("stale", now - ActivityInterval);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         return await reader.ReadAsync(cancellationToken)
             ? new SessionUser(reader.GetGuid(0), reader.GetString(1),

@@ -6,7 +6,12 @@ using Npgsql;
 
 namespace FreshDays;
 
-internal sealed class InventoryStore(NpgsqlTransaction transaction, Guid householdId, CancellationToken cancellationToken)
+/// <summary>
+/// Inventory of one household inside a transaction. Every write stamps the item and the household with
+/// <paramref name="now"/>, the time of the request.
+/// </summary>
+internal sealed class InventoryStore(NpgsqlTransaction transaction, Guid householdId, DateTimeOffset now,
+    CancellationToken cancellationToken)
 {
     private const string ItemJson = """
         extra || jsonb_build_object('id', id, 'name', name, 'version', version) ||
@@ -60,15 +65,18 @@ internal sealed class InventoryStore(NpgsqlTransaction transaction, Guid househo
     {
         await using var command = Command($"""
             WITH input AS (SELECT @item::jsonb AS data)
-            INSERT INTO inventory_items (household_id, id, name, position, expires_at, extra)
+            INSERT INTO inventory_items (household_id, id, name, position, expires_at, extra, created_at, updated_at)
             SELECT @household, @id, data->>'name', -1, data->'expiresAt',
-                   data - 'id' - 'name' - 'expiresAt' - 'version'
+                   data - 'id' - 'name' - 'expiresAt' - 'version', @now, @now
             FROM input
             RETURNING ({ItemJson})::text;
             """);
         command.Parameters.AddWithValue("id", Guid.NewGuid().ToString());
         command.Parameters.AddWithValue("item", item.GetRawText());
-        return (string)(await command.ExecuteScalarAsync(cancellationToken))!;
+        command.Parameters.AddWithValue("now", now);
+        var created = (string)(await command.ExecuteScalarAsync(cancellationToken))!;
+        await Touch();
+        return created;
     }
 
     public async Task<string?> Update(string id, long version, JsonElement item)
@@ -79,7 +87,8 @@ internal sealed class InventoryStore(NpgsqlTransaction transaction, Guid househo
             SET name = data->>'name',
                 expires_at = COALESCE(data->'expiresAt', expires_at),
                 extra = extra || (data - 'id' - 'name' - 'expiresAt' - 'version'),
-                version = version + 1
+                version = version + 1,
+                updated_at = @now
             FROM input
             WHERE household_id = @household AND id = @id AND version = @version
             RETURNING ({ItemJson})::text;
@@ -87,7 +96,11 @@ internal sealed class InventoryStore(NpgsqlTransaction transaction, Guid househo
         command.Parameters.AddWithValue("id", id);
         command.Parameters.AddWithValue("version", version);
         command.Parameters.AddWithValue("item", item.GetRawText());
-        return (string?)await command.ExecuteScalarAsync(cancellationToken);
+        command.Parameters.AddWithValue("now", now);
+        var updated = (string?)await command.ExecuteScalarAsync(cancellationToken);
+        if (updated is not null)
+            await Touch();
+        return updated;
     }
 
     public async Task<bool> Delete(string id, long version)
@@ -97,8 +110,14 @@ internal sealed class InventoryStore(NpgsqlTransaction transaction, Guid househo
             """);
         command.Parameters.AddWithValue("id", id);
         command.Parameters.AddWithValue("version", version);
-        return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
+        if (await command.ExecuteNonQueryAsync(cancellationToken) != 1)
+            return false;
+
+        await Touch();
+        return true;
     }
+
+    private Task Touch() => HouseholdAccess.Touch(transaction, householdId, now, cancellationToken);
 
     /// <summary>Lists active items expiring on or before <paramref name="today"/> plus <paramref name="days"/>.</summary>
     public async Task<string> Expiring(DateOnly today, int days)
@@ -125,7 +144,7 @@ internal sealed class InventoryStore(NpgsqlTransaction transaction, Guid househo
         InventorySuggestions.Suggest(transaction, householdId, names, baseDate, cancellationToken);
 
     /// <summary>Adds an item, applying the same defaults as the household app.</summary>
-    public async Task<string> Add(InventoryDraft draft, DateTimeOffset now)
+    public async Task<string> Add(InventoryDraft draft)
     {
         var item = new JsonObject
         {
