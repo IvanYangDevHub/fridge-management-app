@@ -49,6 +49,29 @@ public class ActivityTimeTests
     }
 
     [Fact]
+    public async Task ASignInOrSessionReadThatCommitsAfterANewerOneDoesNotMoveUserActivityBack()
+    {
+        await using var harness = await McpTestHarness.Create();
+        using var first = await harness.Browser("alice");
+        const string activity = "SELECT last_active_at FROM users WHERE google_sub = 'alice'";
+
+        // A concurrent sign-in or session read took its time later, but committed first.
+        await harness.Scalar<object>("UPDATE users SET last_active_at = @later WHERE google_sub = 'alice'",
+            ("later", Start.AddHours(1)));
+        harness.Clock.Now = Start.AddMinutes(10);
+        using var second = await harness.Browser("alice");
+        Assert.Equal(Start.AddHours(1), await AdminTestKit.Time(harness, activity));
+        await first.GetFromJsonAsync<JsonElement>("/api/households");
+        Assert.Equal(Start.AddHours(1), await AdminTestKit.Time(harness, activity));
+
+        // A user from before migration 10 records the sign-in time.
+        await harness.Scalar<object>("UPDATE users SET last_active_at = NULL WHERE google_sub = 'alice'");
+        harness.Clock.Now = Start.AddMinutes(20);
+        using var third = await harness.Browser("alice");
+        Assert.Equal(Start.AddMinutes(20), await AdminTestKit.Time(harness, activity));
+    }
+
+    [Fact]
     public async Task HouseholdsMembershipsInvitationsAndLineBindingsRecordWhenTheyStart()
     {
         await using var harness = await McpTestHarness.Create();

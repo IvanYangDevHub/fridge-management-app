@@ -49,7 +49,7 @@ internal sealed class AppSessions(NpgsqlDataSource source, TimeProvider clock)
                 ON CONFLICT (google_sub) DO UPDATE
                 SET email = EXCLUDED.email, google_email_authoritative = EXCLUDED.google_email_authoritative,
                     display_name = COALESCE(users.display_name, EXCLUDED.display_name),
-                    last_active_at = EXCLUDED.last_active_at
+                    last_active_at = GREATEST(users.last_active_at, EXCLUDED.last_active_at)
                 RETURNING id, display_name, avatar_id
             ), expired AS (
                 DELETE FROM app_sessions WHERE expires_at <= @now
@@ -87,7 +87,7 @@ internal sealed class AppSessions(NpgsqlDataSource source, TimeProvider clock)
                 FROM app_sessions JOIN users ON users.id = app_sessions.user_id
                 WHERE token_hash = @hash AND expires_at > @now
             ), active AS (
-                UPDATE users SET last_active_at = @now FROM session
+                UPDATE users SET last_active_at = GREATEST(users.last_active_at, @now) FROM session
                 WHERE users.id = session.id AND (users.last_active_at IS NULL OR users.last_active_at < @stale)
             )
             SELECT id, email, display_name, avatar_id FROM session;
