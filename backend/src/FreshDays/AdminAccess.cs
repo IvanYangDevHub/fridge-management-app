@@ -4,8 +4,7 @@ namespace FreshDays;
 
 /// <summary>
 /// System administrators, listed by email in <c>ADMIN_EMAILS</c> (comma separated, trimmed, case-insensitive). An
-/// unset or empty list admits nobody. Like the legacy household claim, only an email Google is authoritative for
-/// (Gmail or a Google Workspace domain) counts, so a lapsed custom domain cannot be re-registered into admin access.
+/// unset or empty list admits nobody.
 /// </summary>
 internal sealed class AdminAccess(NpgsqlDataSource source, IConfiguration configuration)
 {
@@ -22,9 +21,10 @@ internal sealed class AdminAccess(NpgsqlDataSource source, IConfiguration config
             return false;
 
         await using var command = source.CreateCommand("""
-            SELECT lower(email) FROM users WHERE id = @user AND google_email_authoritative;
+            SELECT EXISTS (SELECT 1 FROM users WHERE id = @user AND lower(email) = ANY(@emails));
             """);
         command.Parameters.AddWithValue("user", userId);
-        return await command.ExecuteScalarAsync(cancellationToken) is string email && emails.Contains(email);
+        command.Parameters.AddWithValue("emails", emails.ToArray());
+        return (bool)(await command.ExecuteScalarAsync(cancellationToken))!;
     }
 }

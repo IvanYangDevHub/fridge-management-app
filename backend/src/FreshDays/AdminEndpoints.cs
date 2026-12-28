@@ -4,7 +4,7 @@ using Microsoft.Extensions.Primitives;
 namespace FreshDays;
 
 /// <summary>
-/// System admin API under <c>/api/admin</c>. Every route, unknown ones included, needs a session (401) and an
+/// System admin API under <c>/api/admin</c>. Every route, unknown paths and methods included, needs a session (401) and an
 /// administrator (403) before anything else, so malformed IDs and parameters are only reported to administrators.
 /// </summary>
 internal static class AdminEndpoints
@@ -67,8 +67,8 @@ internal static class AdminEndpoints
         routes.MapPost("/invitations/{invitationId}/revoke", (string invitationId, HttpContext context, AdminActions actions) =>
             Act(invitationId, context, actions.RevokeInvitation));
 
-        routes.MapMethods("/{**path}", [HttpMethods.Get, HttpMethods.Post, HttpMethods.Put, HttpMethods.Patch, HttpMethods.Delete],
-            () => Results.NotFound());
+        // No method constraint, so HEAD, OPTIONS and any other method reach authorization too.
+        routes.Map("/{**path}", () => Results.NotFound());
     }
 
     private static async Task<IResult> Act(string target, HttpContext context,

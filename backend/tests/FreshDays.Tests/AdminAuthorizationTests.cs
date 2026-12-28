@@ -21,6 +21,9 @@ public class AdminAuthorizationTests
         (HttpMethod.Post, $"/api/admin/oauth-grants/{Id}/revoke"), (HttpMethod.Post, $"/api/admin/invitations/{Id}/revoke"),
         (HttpMethod.Post, "/api/admin/invitations/not-a-guid/revoke"), (HttpMethod.Get, "/api/admin/unknown"),
         (HttpMethod.Delete, "/api/admin/users"), (HttpMethod.Get, "/api/admin"),
+        (HttpMethod.Head, "/api/admin/overview"), (HttpMethod.Head, "/api/admin/unknown"),
+        (HttpMethod.Options, "/api/admin/overview"), (HttpMethod.Options, "/api/admin/unknown"),
+        (HttpMethod.Put, "/api/admin/overview"), (new HttpMethod("PROPFIND"), "/api/admin/users"),
     ];
 
     [Theory]
@@ -61,10 +64,15 @@ public class AdminAuthorizationTests
         Assert.Equal(HttpStatusCode.OK, await AdminTestKit.Status(admin, HttpMethod.Get, "/api/admin/overview"));
         Assert.Equal(HttpStatusCode.NotFound, await AdminTestKit.Status(admin, HttpMethod.Get, "/api/admin/unknown"));
 
-        // Google is not authoritative for a custom domain without Workspace, so that email is never an administrator.
-        using var custom = await harness.Browser("ops", "ops@corp.example");
-        Assert.False((await custom.GetFromJsonAsync<JsonElement>("/api/auth/session")).GetProperty("isAdmin").GetBoolean());
-        Assert.Equal(HttpStatusCode.Forbidden, await AdminTestKit.Status(custom, HttpMethod.Get, "/api/admin/overview"));
+        Assert.Equal(HttpStatusCode.NotFound, await AdminTestKit.Status(admin, HttpMethod.Head, "/api/admin/overview"));
+        Assert.Equal(HttpStatusCode.NotFound, await AdminTestKit.Status(admin, HttpMethod.Options, "/api/admin/unknown"));
+
+        // Only the email is compared: a listed custom-domain address is an administrator even though Google is not
+        // authoritative for it.
+        using var custom = await harness.Browser("ops", "OPS@corp.example");
+        Assert.False(await harness.Scalar<bool>("SELECT google_email_authoritative FROM users WHERE google_sub = 'ops'"));
+        Assert.True((await custom.GetFromJsonAsync<JsonElement>("/api/auth/session")).GetProperty("isAdmin").GetBoolean());
+        Assert.Equal(HttpStatusCode.OK, await AdminTestKit.Status(custom, HttpMethod.Get, "/api/admin/overview"));
 
         using var member = await harness.Browser("member");
         var session = await member.GetFromJsonAsync<JsonElement>("/api/auth/session");

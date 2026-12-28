@@ -94,6 +94,30 @@ public class ActivityTimeTests
     }
 
     [Fact]
+    public async Task AWriteThatCommitsAfterANewerOneDoesNotMoveHouseholdActivityBack()
+    {
+        await using var harness = await McpTestHarness.Create();
+        using var browser = await harness.Browser("owner");
+        var household = await McpTestHarness.CreateHousehold(browser, "Home");
+        const string activity = "SELECT last_active_at FROM households WHERE id = @id";
+
+        // A concurrent request took its time later, but committed first.
+        await harness.Scalar<object>("UPDATE households SET last_active_at = @later WHERE id = @id",
+            ("later", Start.AddHours(1)), ("id", household));
+        harness.Clock.Now = Start.AddMinutes(1);
+        var milk = await AdminTestKit.AddInventory(browser, household, new { name = "Milk" });
+        await AdminTestKit.AddShopping(browser, household, "Rice");
+        Assert.Equal(Start.AddMinutes(1), await AdminTestKit.Time(harness,
+            "SELECT updated_at FROM inventory_items WHERE id = @id", ("id", milk.GetProperty("id").GetString()!)));
+        Assert.Equal(Start.AddHours(1), await AdminTestKit.Time(harness, activity, ("id", household)));
+
+        // A newer write still moves it forward.
+        harness.Clock.Now = Start.AddHours(2);
+        await AdminTestKit.AddShopping(browser, household, "Egg");
+        Assert.Equal(Start.AddHours(2), await AdminTestKit.Time(harness, activity, ("id", household)));
+    }
+
+    [Fact]
     public async Task InventoryWritesStampTheItemAndTheHouseholdOnlyWhenTheyChangeSomething()
     {
         await using var harness = await McpTestHarness.Create();
@@ -241,6 +265,13 @@ public class ActivityTimeTests
         clock.Now = Start.AddMinutes(5);
         await Put("inventory", "[]");
         Assert.Equal(Start.AddMinutes(5), await harness.Time("SELECT last_active_at FROM households"));
+
+        // A replacement whose time is older than activity recorded meanwhile does not move it back.
+        Assert.Equal(Start.AddHours(1).AddMinutes(5), await harness.Time(
+            "UPDATE households SET last_active_at = last_active_at + interval '1 hour' RETURNING last_active_at"));
+        clock.Now = Start.AddMinutes(6);
+        await Put("shopping", "[]");
+        Assert.Equal(Start.AddHours(1).AddMinutes(5), await harness.Time("SELECT last_active_at FROM households"));
     }
 
     private static async Task<(DateTimeOffset?, DateTimeOffset?, DateTimeOffset?)> Times(McpTestHarness harness, string table,

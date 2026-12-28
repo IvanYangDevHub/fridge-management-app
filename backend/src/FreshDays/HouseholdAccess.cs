@@ -29,11 +29,14 @@ internal static class HouseholdAccess
         return result;
     }
 
-    /// <summary>Records that the household's inventory or shopping list changed, for the admin dashboard.</summary>
+    /// <summary>
+    /// Records that the household's inventory or shopping list changed, for the admin dashboard. The time only moves
+    /// forward, so a write that took its time earlier but commits after a newer one cannot move it back.
+    /// </summary>
     public static async Task Touch(NpgsqlTransaction transaction, Guid householdId, DateTimeOffset now,
         CancellationToken cancellationToken)
     {
-        await using var command = new NpgsqlCommand("UPDATE households SET last_active_at = @now WHERE id = @household",
+        await using var command = new NpgsqlCommand("UPDATE households SET last_active_at = GREATEST(last_active_at, @now) WHERE id = @household",
             transaction.Connection, transaction);
         command.Parameters.AddWithValue("household", householdId);
         command.Parameters.AddWithValue("now", now);

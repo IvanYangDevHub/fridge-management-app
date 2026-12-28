@@ -80,7 +80,7 @@ public sealed class PostgresStore(NpgsqlDataSource source, TimeProvider? clock =
                                            (EXCLUDED.name, EXCLUDED.{column}, EXCLUDED.extra)
                                       THEN EXCLUDED.updated_at ELSE old.updated_at END
             )
-            UPDATE households SET last_active_at = @now
+            UPDATE households SET last_active_at = GREATEST(last_active_at, @now)
             WHERE id = @household AND (EXISTS (SELECT 1 FROM changed) OR EXISTS (SELECT 1 FROM removed));
             """, connection, transaction);
         replace.Parameters.AddWithValue("household", householdId);

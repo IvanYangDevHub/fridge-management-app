@@ -12,17 +12,15 @@ internal sealed class AdminActions(NpgsqlDataSource source, TimeProvider clock)
     public Task<IResult> RevokeSessions(SessionUser actor, Guid userId, CancellationToken ct) =>
         Run(actor, ct, async (transaction, now) =>
         {
-            await using var find = Command(transaction, "SELECT email FROM users WHERE id = @id FOR KEY SHARE;", userId);
-            if (await find.ExecuteScalarAsync(ct) is not string email)
+            if (await Scalar(transaction, "SELECT email FROM users WHERE id = @id FOR KEY SHARE;", userId, now, ct)
+                is not string email)
                 return Results.NotFound();
 
             // Expired sessions are removed too, but only sessions that still worked count as revoked.
-            await using var revoke = Command(transaction, """
+            var revokedCount = (long)(await Scalar(transaction, """
                 WITH revoked AS (DELETE FROM app_sessions WHERE user_id = @id RETURNING expires_at)
                 SELECT count(*) FILTER (WHERE expires_at > @now) FROM revoked;
-                """, userId);
-            revoke.Parameters.AddWithValue("now", now);
-            var revokedCount = (long)(await revoke.ExecuteScalarAsync(ct))!;
+                """, userId, now, ct))!;
             if (revokedCount > 0)
                 await Audit(transaction, actor, "revoke_user_sessions", "user", userId,
                     $"撤銷使用者 {email} 的 {revokedCount} 個登入工作階段。", now, ct);
@@ -32,24 +30,21 @@ internal sealed class AdminActions(NpgsqlDataSource source, TimeProvider clock)
     public Task<IResult> RevokeMcpToken(SessionUser actor, Guid tokenId, CancellationToken ct) =>
         Run(actor, ct, async (transaction, now) =>
         {
-            await using var find = Command(transaction, """
+            var token = await Single(transaction, """
                 SELECT token.revoked_at IS NOT NULL, token.name, users.email, households.name
                 FROM mcp_api_tokens AS token
                 JOIN users ON users.id = token.user_id
                 JOIN households ON households.id = token.household_id
                 WHERE token.id = @id
                 FOR UPDATE OF token;
-                """, tokenId);
-            var token = await Single(find, reader => (Revoked: reader.GetBoolean(0), Name: reader.GetString(1),
+                """, tokenId, reader => (Revoked: reader.GetBoolean(0), Name: reader.GetString(1),
                 Owner: reader.GetString(2), Household: reader.GetString(3)), ct);
             if (token is not { } found)
                 return Results.NotFound();
             if (found.Revoked)
                 return AlreadyRevoked();
 
-            await using var revoke = Command(transaction, "UPDATE mcp_api_tokens SET revoked_at = @now WHERE id = @id;", tokenId);
-            revoke.Parameters.AddWithValue("now", now);
-            await revoke.ExecuteNonQueryAsync(ct);
+            await Scalar(transaction, "UPDATE mcp_api_tokens SET revoked_at = @now WHERE id = @id;", tokenId, now, ct);
             await Audit(transaction, actor, "revoke_mcp_token", "mcp_token", tokenId,
                 $"撤銷 {found.Owner} 在家庭「{found.Household}」的 MCP Token「{found.Name}」。", now, ct);
             return Revoked();
@@ -58,7 +53,7 @@ internal sealed class AdminActions(NpgsqlDataSource source, TimeProvider clock)
     public Task<IResult> RevokeOAuthGrant(SessionUser actor, Guid grantId, CancellationToken ct) =>
         Run(actor, ct, async (transaction, now) =>
         {
-            await using var find = Command(transaction, """
+            var grant = await Single(transaction, """
                 SELECT grants.household_id, grants.user_id, client.client_name, users.email, households.name
                 FROM (
                     SELECT household_id, user_id, client_id FROM oauth_authorization_codes WHERE grant_id = @id
@@ -69,8 +64,7 @@ internal sealed class AdminActions(NpgsqlDataSource source, TimeProvider clock)
                 JOIN users ON users.id = grants.user_id
                 JOIN households ON households.id = grants.household_id
                 LIMIT 1;
-                """, grantId);
-            var grant = await Single(find, reader => (Actor: new HouseholdActor(reader.GetGuid(0), reader.GetGuid(1)),
+                """, grantId, reader => (Actor: new HouseholdActor(reader.GetGuid(0), reader.GetGuid(1)),
                 Client: reader.GetString(2), Owner: reader.GetString(3), Household: reader.GetString(4)), ct);
             if (grant is not { } found)
                 return Results.NotFound();
@@ -85,14 +79,13 @@ internal sealed class AdminActions(NpgsqlDataSource source, TimeProvider clock)
     public Task<IResult> RevokeInvitation(SessionUser actor, Guid invitationId, CancellationToken ct) =>
         Run(actor, ct, async (transaction, now) =>
         {
-            await using var find = Command(transaction, """
+            var invitation = await Single(transaction, """
                 SELECT invitation.redeemed_at IS NOT NULL, invitation.revoked_at IS NOT NULL, invitation.email,
                     households.name
                 FROM household_invitations AS invitation JOIN households ON households.id = invitation.household_id
                 WHERE invitation.id = @id
                 FOR UPDATE OF invitation;
-                """, invitationId);
-            var invitation = await Single(find, reader => (Accepted: reader.GetBoolean(0), Revoked: reader.GetBoolean(1),
+                """, invitationId, reader => (Accepted: reader.GetBoolean(0), Revoked: reader.GetBoolean(1),
                 Email: reader.GetString(2), Household: reader.GetString(3)), ct);
             if (invitation is not { } found)
                 return Results.NotFound();
@@ -101,10 +94,8 @@ internal sealed class AdminActions(NpgsqlDataSource source, TimeProvider clock)
             if (found.Revoked)
                 return AlreadyRevoked();
 
-            await using var revoke = Command(transaction, "UPDATE household_invitations SET revoked_at = @now WHERE id = @id;",
-                invitationId);
-            revoke.Parameters.AddWithValue("now", now);
-            await revoke.ExecuteNonQueryAsync(ct);
+            await Scalar(transaction, "UPDATE household_invitations SET revoked_at = @now WHERE id = @id;", invitationId,
+                now, ct);
             await Audit(transaction, actor, "revoke_invitation", "invitation", invitationId,
                 $"撤銷家庭「{found.Household}」寄給 {found.Email} 的邀請。", now, ct);
             return Revoked();
@@ -148,9 +139,20 @@ internal sealed class AdminActions(NpgsqlDataSource source, TimeProvider clock)
         await command.ExecuteNonQueryAsync(ct);
     }
 
-    private static async Task<T?> Single<T>(NpgsqlCommand command, Func<NpgsqlDataReader, T> map, CancellationToken ct)
-        where T : struct
+    /// <summary>Runs a statement with <c>@id</c> and <c>@now</c> and returns its first value, if any.</summary>
+    private static async Task<object?> Scalar(NpgsqlTransaction transaction, string sql, Guid id, DateTimeOffset now,
+        CancellationToken ct)
     {
+        await using var command = Command(transaction, sql, id);
+        command.Parameters.AddWithValue("now", now);
+        return await command.ExecuteScalarAsync(ct);
+    }
+
+    /// <summary>Reads the first row of a query with <c>@id</c>, or null when there is none.</summary>
+    private static async Task<T?> Single<T>(NpgsqlTransaction transaction, string sql, Guid id,
+        Func<NpgsqlDataReader, T> map, CancellationToken ct) where T : struct
+    {
+        await using var command = Command(transaction, sql, id);
         await using var reader = await command.ExecuteReaderAsync(ct);
         return await reader.ReadAsync(ct) ? map(reader) : null;
     }
