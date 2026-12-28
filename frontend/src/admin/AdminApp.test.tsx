@@ -767,6 +767,15 @@ test('總覽重設參數',async () => {
   pageStatus=200;
   click('重設搜尋與分頁');
   await waitFor(()=>expect(fetcher.mock.calls.at(-1)![0]).toContain('days=14'));
+  await waitFor(() => expect(button('重新整理')).toBeEnabled());
+  click('30 天');
+  await waitFor(() => expect(button('30 天')).toHaveAttribute('aria-pressed','true'));
+  pageStatus=400;
+  click('重新整理');
+  await screen.findByText('查詢條件無法使用');
+  pageStatus=200;
+  click('重設搜尋與分頁');
+  await waitFor(() => expect(button('14 天')).toHaveAttribute('aria-pressed','true'));
 });
 test('未綁定、單一綁定與已刪除家庭，支援 inert',async () => {
   Object.defineProperty(HTMLElement.prototype,'inert',{configurable:true,value:false});
@@ -949,4 +958,35 @@ test.each([true,false])('離線開啟抽屜與重試均不要求詳情，重連�
   await drawer().findByText('基本資料');
   expect(drawer().getByRole('heading',{name:'小文'})).toBeVisible();
   expect(requests()).toHaveLength(1);
+});
+
+test('離線切換搜尋條件或視圖時顯示不可用提示且不留下空卡片',async () => {
+  const router = start();
+  await screen.findByText('1 / 2');
+  connection(false);
+  expect(screen.getByText(/畫面顯示離線前載入的資料/)).toBeInTheDocument();
+  for (const path of ['?q=new','/admin/households','/admin']) {
+    await act(async () => {await router.navigate(path);});
+    expect(screen.getByText('目前無法載入資料（離線）')).toBeInTheDocument();
+    expect(screen.queryByText(/畫面顯示離線前載入的資料/)).toBeNull();
+    expect(document.querySelector('.admin-card')).toBeNull();
+  }
+  connection(true);
+  await screen.findByText('每日趨勢');
+});
+
+test('總覽切換失敗後可再點 30 天，重新整理仍依畫面抓取 14 天',async () => {
+  start('/admin');
+  await screen.findByText('每日趨勢');
+  pageStatus = 500;
+  for (const attempts of [1,2]) {
+    click('30 天');
+    await screen.findByText('無法載入數據總覽');
+    expect(button('14 天')).toHaveAttribute('aria-pressed','true');
+    expect(fetcher.mock.calls.filter(([url]) => url.endsWith('days=30'))).toHaveLength(attempts);
+  }
+  pageStatus = 200;
+  click('重新整理');
+  await waitFor(() => expect(fetcher.mock.calls.at(-1)![0]).toContain('days=14'));
+  expect(screen.queryByRole('alert')).toBeNull();
 });

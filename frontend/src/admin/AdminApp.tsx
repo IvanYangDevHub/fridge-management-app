@@ -83,8 +83,6 @@ export default function AdminApp({session,isCurrent,onMismatch,onForbidden,mount
         <Link className="admin-back" to="/today" aria-label="返回鮮日子">{icon('back')}<span>鮮日子</span></Link>
       </header>
       <main id="admin-main" tabIndex={-1} className="admin-main"><div className="admin-main-inner">
-        {!online && <div className="admin-banner admin-banner-warn" role="status">{icon('offline')}<div className="admin-banner-text">
-          <strong>目前離線</strong>畫面顯示離線前載入的資料，可能不是最新；撤銷等支援動作已暫停，恢復連線後會自動重新整理。</div></div>}
         <Page key={view} api={api} route={route} query={normalized} change={(q,page,replace) => setQuery(params(q,page),{replace})}
           online={online} announce={announce}/>
       </div></main>
@@ -103,6 +101,7 @@ function Page({api,route,query,change,online,announce}: PageProps) {
   const [selected,select] = useState('');
   useLayoutEffect(() => { select(''); },[pathname,search]);
   const [,title,,,,subtitle] = route;
+  const restoringRange = useRef(false);
   const [days,setDays] = useState(14);
   const [loaded,setLoaded] = useState<{url: string; data: Overview|Listing; updated: string}>();
   const [error,setError] = useState(0);
@@ -119,7 +118,14 @@ function Page({api,route,query,change,online,announce}: PageProps) {
     if (!answer) return false;
     setBusy(false);
     if (answer.status === 400) rejectedUrl.current = url;
-    if (answer.status !== 200) { setError(answer.status || 500); return false; }
+    if (answer.status !== 200) {
+      if (data && 'days' in data && days !== data.days) {
+        restoringRange.current = true;
+        setDays(data.days);
+      }
+      setError(answer.status || 500);
+      return false;
+    }
     const result = answer.body!;
     if ('items' in result && !result.items.length && page > Math.max(1,Math.ceil(result.total/result.pageSize))) {
       change(q,Math.max(1,Math.ceil(result.total/result.pageSize)),true);
@@ -136,7 +142,9 @@ function Page({api,route,query,change,online,announce}: PageProps) {
   useLayoutEffect(() => {
     api.start();
     rejectedUrl.current = null;
-    if (navigator.onLine) void refresh();
+    // Restoring the displayed range must preserve the failed request's alert.
+    if (restoringRange.current) restoringRange.current = false;
+    else if (navigator.onLine) void refresh();
     else {
       setBusy(false);
       setError(0);
@@ -160,9 +168,13 @@ function Page({api,route,query,change,online,announce}: PageProps) {
   }
   let body: ReactNode;
   if (data && 'series' in data) body = <Dashboard data={data} change={setDays} busy={busy}/>;
-  else if (view !== 'overview') body = <section className="admin-card admin-tablecard" aria-busy={busy}>
-    {data && <List view={view} data={data} q={q} change={change} selected={selected} open={select}/>}</section>;
+  else if (view !== 'overview' && data) body = <section className="admin-card admin-tablecard" aria-busy={busy}>
+    <List view={view} data={data} q={q} change={change} selected={selected} open={select}/></section>;
   return <>
+    {!online && <div className="admin-banner admin-banner-warn" role="status">{icon('offline')}<div className="admin-banner-text">
+      <strong>目前離線</strong>
+      {data ? '畫面顯示離線前載入的資料，可能不是最新；' : <div>目前無法載入資料（離線）</div>}
+      撤銷等支援動作已暫停，恢復連線後會自動重新整理。</div></div>}
     <div className="admin-pagehead"><div><h1 id="page-title" tabIndex={-1}>{title}</h1><p>{subtitle}</p></div>
       <div className="admin-pagehead-tools">{current && <span className="admin-updated">更新於 {current.updated}</span>}
         <button className="admin-btn admin-btn-secondary" disabled={!online || busy || error === 400} onClick={() => void refresh()}>
