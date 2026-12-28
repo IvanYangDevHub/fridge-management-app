@@ -66,11 +66,11 @@ export function Drawer({api,view,id,online,busy,close,refresh,announce}: Props) 
     else setSync('failed');
     const offline = () => {
       locked.current = true;
-      if (currentConfirm.current) {
-        const status = document.getElementById('confirm-status')!;
-        status.hidden = false;
-        status.focus();
-      }
+      if (!currentConfirm.current) return;
+      const status = document.getElementById('confirm-status')!;
+      status.hidden = false;
+      // Only the primary button is about to be disabled; 取消 and the status stay where they are (MF-12).
+      if (document.activeElement!.matches('#confirm .admin-btn-danger')) status.focus();
     };
     const connected = () => { if (!posting.current) void load(false,true); };
     window.addEventListener('offline',offline);
@@ -93,6 +93,15 @@ export function Drawer({api,view,id,online,busy,close,refresh,announce}: Props) 
       (document.getElementById('feedback') ?? document.getElementById('drawer-title')!).focus();
     }
   }, [sync, confirm, busy, online]);
+
+  const status = pending ? (confirm!.busy.slice(0,-1)+'，完成前無法關閉此視窗。')
+    : !online ? '目前離線：恢復連線後才能執行。' : sync === 'failed' ? failedCheck
+    : sync === 'loading' ? '正在確認最新狀態，完成後才能執行。'
+    : checkFailed ? '無法確認目前操作身分，操作尚未送出，請稍後再試。' : '';
+  // The confirmation outlived a reconnect: its status line hides, so focus returns to 取消, never the primary button.
+  useLayoutEffect(() => {
+    if (!status && document.activeElement!.id === 'confirm-status') document.querySelector<HTMLElement>('#confirm [data-cancel]')!.focus();
+  }, [status]);
 
   async function send(a: Action) {
     if (!navigator.onLine) {
@@ -139,10 +148,6 @@ export function Drawer({api,view,id,online,busy,close,refresh,announce}: Props) 
     : data === null ? '找不到此'+noun : sync === 'failed' ? '無法載入詳情' : '載入中…';
   const note = !online ? '離線中，支援動作暫停。' : sync === 'loading' ? '正在確認最新資料，完成前支援動作暫停。'
     : sync === 'failed' ? '資料尚未重新整理，支援動作暫停。' : '';
-  const status = pending ? (confirm!.busy.slice(0,-1)+'，完成前無法關閉此視窗。')
-    : !online ? '目前離線：恢復連線後才能執行。' : sync === 'failed' ? failedCheck
-    : sync === 'loading' ? '正在確認最新狀態，完成後才能執行。'
-    : checkFailed ? '無法確認目前操作身分，操作尚未送出，請稍後再試。' : '';
   const retry = <button className="admin-btn admin-btn-secondary" disabled={!online || sync === 'loading'} onClick={() => { if (navigator.onLine) void load(false); }}>
     {feedback?.unsure ? '重新整理狀態' : '重新整理'}</button>;
   return <>

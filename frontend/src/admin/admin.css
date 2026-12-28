@@ -96,7 +96,9 @@
 .admin-rowbtn { display: grid; gap: 0; width: 100%; min-height: var(--a-touch); padding: 4px 0; border: 0; background: transparent; text-align: left; }
 .admin-rowbtn-title { color: var(--a-accent-text); font-weight: 600; overflow-wrap: anywhere; }
 .admin-rowbtn-sub { color: var(--a-muted); font-size: var(--a-fs-sm); overflow-wrap: anywhere; }
-@media (hover: hover) { .admin-rowbtn:hover .admin-rowbtn-title { text-decoration: underline; text-underline-offset: 3px; } }
+@media (hover: hover) { .admin-rowbtn:not([aria-disabled="true"]):hover .admin-rowbtn-title { text-decoration: underline; text-underline-offset: 3px; } }
+/* MF-9: an earlier query's rows stay readable while the current one loads, but cannot be opened. */
+.admin-rowbtn[aria-disabled="true"], .admin-mcard[aria-disabled="true"] { cursor: not-allowed; }
 .admin-tablecard { overflow: hidden; }
 .admin-cards { display: none; }
 .admin-null { color: var(--a-muted); }

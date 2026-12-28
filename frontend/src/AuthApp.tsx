@@ -290,8 +290,9 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck, onSe
     setSession((current) => current && owns(current) ? change(current) : current);
   }
 
-  const onMismatch = useCallback(() => {
-    clearOfflineData();
+  // Another tab may already have signed in the server's account: only data of any other account is cleared.
+  const onMismatch = useCallback((serverUserId: string) => {
+    clearOtherAccountData(serverUserId);
     dropStep();
     generation.current++;
     adminRead.current++;
@@ -313,7 +314,7 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck, onSe
       const read = await checked(response).json() as Session;
       if (!current()) return;
       if (read.userId !== userId) {
-        onMismatch();
+        onMismatch(read.userId);
         return;
       }
       if (id === adminRead.current) {

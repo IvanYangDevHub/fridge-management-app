@@ -28,7 +28,7 @@ export type Listing = Page<UserRow | HouseholdRow | AuditLog>;
 export type Query = {q: string; page: number; view: ListView|'overview'};
 export type Change = (q: string, page: number, replace: boolean) => void;
 
-export function Search({query: {view, q, page}, change, drawerOpen, resetId}: {resetId: number; query: Query; change: Change; drawerOpen: boolean}) {
+export function Search({query: {view, q, page}, change, clear, drawerOpen, resetId}: {resetId: number; query: Query; change: Change; clear: () => void; drawerOpen: boolean}) {
   const [value, set] = useState(q);
   const timer = useRef<number>(0);
   const composing = useRef(false);
@@ -69,9 +69,7 @@ export function Search({query: {view, q, page}, change, drawerOpen, resetId}: {r
         if (e.key === 'Enter' && (e.nativeEvent.isComposing || e.keyCode === 229)) e.preventDefault();
       }}
       onChange={e => edit(e.target.value)}/>
-    {value && <button type="button" className="admin-iconbtn" aria-label="清除搜尋" onClick={() => {
-      commit(''); document.getElementById('admin-q')!.focus();
-    }}>{icon('x')}</button>}
+    {value && <button type="button" className="admin-iconbtn" aria-label="清除搜尋" onClick={clear}>{icon('x')}</button>}
   </form></div>;
 }
 
@@ -79,8 +77,12 @@ const headings = {
   users: ['使用者','建立時間','最後活躍','家庭','Session','MCP','OAuth'],
   households: ['家庭','成員','有效庫存','即期','過期','待買','LINE','邀請','最後活躍'],
 };
-type DirectoryProps = {rows: (UserRow|HouseholdRow)[]; view: keyof typeof headings; selected: string; open: (id: string) => void; page: number};
-function Directory({rows, view, selected, open, page}: DirectoryProps) {
+type DirectoryProps = {rows: (UserRow|HouseholdRow)[]; view: keyof typeof headings; selected: string; open: (id: string) => void; page: number;
+  stale: boolean};
+function Directory({rows, view, selected, open, page, stale}: DirectoryProps) {
+  // aria-disabled keeps a focused row focusable while an earlier query's rows wait to be replaced.
+  const row = (id: string) => ({'data-id': id, 'aria-haspopup': 'dialog' as const, 'aria-disabled': stale || undefined,
+    onClick: () => { if (!stale) open(id); }});
   const caption = nouns[view]+'清單';
   const numeric = (label: string) => ['成員','有效庫存','即期','過期','待買','邀請','Session','MCP','OAuth'].includes(label)
     || (view === 'users' && label === '家庭');
@@ -91,7 +93,7 @@ function Directory({rows, view, selected, open, page}: DirectoryProps) {
         ? <th key={label} aria-sort="descending">{label}<span className="admin-sort" aria-hidden="true">↓</span></th>
         : <th key={label} className={numeric(label) ? 'is-num' : ''}>{label}</th>)}</tr></thead>
       <tbody>{rows.map(r => <tr key={r.id} className={selected === r.id ? 'is-open' : ''}>
-        <td><button className="admin-rowbtn" data-id={r.id} aria-haspopup="dialog" onClick={() => open(r.id)}>
+        <td><button className="admin-rowbtn" {...row(r.id)}>
           <span className="admin-rowbtn-title">{'email' in r ? r.displayName : r.name}</span>
           <span className="admin-rowbtn-sub">{'email' in r ? r.email : <>建立 {r.createdAt ? dt(r.createdAt).slice(0,10) : when(null,'created')}</>}</span>
         </button></td>
@@ -105,7 +107,7 @@ function Directory({rows, view, selected, open, page}: DirectoryProps) {
       </tr>)}</tbody>
     </table></div>
     <ul className="admin-cards" aria-label={caption}>{rows.map(r => <li key={r.id}>
-      <button className="admin-mcard" data-id={r.id} aria-haspopup="dialog" onClick={() => open(r.id)}>
+      <button className="admin-mcard" {...row(r.id)}>
         <span className="admin-mcard-top"><span><span className="admin-mcard-title">{'email' in r ? r.displayName : r.name}</span>
           <span className="admin-mcard-sub">{'email' in r ? r.email : <>{r.memberCount} 位成員 · LINE {r.lineBound ? '已綁定' : '未綁定'}</>}</span>
         </span>{icon('chev')}</span>
@@ -118,24 +120,25 @@ function Directory({rows, view, selected, open, page}: DirectoryProps) {
   </>;
 }
 
-export function List({data,view,q,change,selected,open}: {data: Listing; view: ListView; q: string; change: Change} & Pick<DirectoryProps,'selected'|'open'>) {
+export function List({data,view,q,change,selected,open,stale,clear}: {data: Listing; view: ListView; q: string; change: Change; clear: () => void}
+  & Pick<DirectoryProps,'selected'|'open'|'stale'>) {
   const {page,items,total,pageSize} = data;
   const pages = Math.ceil(total/pageSize), start = (page-1)*pageSize+1;
   const noun = nouns[view];
   if (!total) return <div className="admin-empty admin-wrap" role="status">{q ? <>
     {icon('search')}<strong>找不到符合「{q}」的{noun}</strong>
     <p>可用{view === 'users' ? ' email 或顯示名稱' : '家庭名稱'}的一部分搜尋，不分大小寫。</p>
-    <button className="admin-btn admin-btn-secondary" onClick={() => {
-      change('',1,true); document.getElementById('admin-q')!.focus();
-    }}>清除搜尋</button></> : <><strong>目前沒有{noun}</strong>
+    <button className="admin-btn admin-btn-secondary" onClick={clear}>清除搜尋</button></> : <><strong>目前沒有{noun}</strong>
     <p>{view === 'audit-logs' ? '管理員執行強制登出或撤銷後，會在這裡留下紀錄。' : '有新的'+noun+'建立後會出現在這裡。'}</p></>}</div>;
   return <><p className="admin-sr" role="status">共 {total} {view === 'users' ? '位' : '筆'}{noun}</p>
     {view === 'audit-logs' ? <Audit items={items as AuditLog[]} caption={'稽核紀錄，第 '+page+' 頁'}/>
-      : <Directory view={view} rows={items as DirectoryProps['rows']} selected={selected} open={open} page={page}/>}
+      : <Directory view={view} rows={items as DirectoryProps['rows']} selected={selected} open={open} page={page} stale={stale}/>}
     <nav className="admin-pager" aria-label="分頁"><span className="admin-pager-info">第 {n(start)}–{n(start+items.length-1)} 筆，共 {n(total)} 筆</span>
       <div className="admin-pager-btns">
-        <button className="admin-btn admin-btn-secondary" disabled={page <= 1} aria-label="上一頁" onClick={() => change(q,page-1,false)}>{icon('prev')}</button>
+        <button className="admin-btn admin-btn-secondary" disabled={page <= 1} aria-disabled={stale || undefined} aria-label="上一頁"
+          onClick={() => { if (!stale) change(q,page-1,false); }}>{icon('prev')}</button>
         <span className="admin-pager-page" aria-current="page">{page} / {pages}</span>
-        <button className="admin-btn admin-btn-secondary" disabled={page >= pages} aria-label="下一頁" onClick={() => change(q,page+1,false)}>{icon('chev')}</button>
+        <button className="admin-btn admin-btn-secondary" disabled={page >= pages} aria-disabled={stale || undefined} aria-label="下一頁"
+          onClick={() => { if (!stale) change(q,page+1,false); }}>{icon('chev')}</button>
       </div></nav></>;
 }

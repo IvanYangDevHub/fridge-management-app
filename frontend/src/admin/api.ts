@@ -72,7 +72,7 @@ export function listUrl(path: '/api/admin/users' | '/api/admin/households' | '/a
 export type Detail = UserDetail | HouseholdDetail;
 export type Answer<T> = {status: number; body: T | null; submitted?: boolean};
 
-export function transport(userId: string, isCurrent: () => boolean, onMismatch: () => void, forbidden: () => void) {
+export function transport(userId: string, isCurrent: () => boolean, onMismatch: (serverUserId: string) => void, forbidden: () => void) {
   const slots = new Map<string, AbortController>();
   let alive = true;
   function stop() {
@@ -108,7 +108,7 @@ export function transport(userId: string, isCurrent: () => boolean, onMismatch: 
         if (!current()) return;
         if (preflight.signal.aborted || !navigator.onLine) status = 0;
         if (status !== 200 || !actor) return {status, body: null, submitted: false};
-        if (actor.userId !== userId) { stop(); onMismatch(); return; }
+        if (actor.userId !== userId) { stop(); onMismatch(String(actor.userId)); return; }
         if (actor.isAdmin === false) { stop(); forbidden(); return; }
         if (actor.isAdmin !== true) return {status, body: null, submitted: false};
       }

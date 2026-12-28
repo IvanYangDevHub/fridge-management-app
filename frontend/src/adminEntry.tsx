@@ -91,7 +91,7 @@ export class AdminChunkBoundary extends Component<{children: ReactNode}> {
 }
 
 type EntryProps = {session: Session | null; expired: boolean; check: Check; retry: () => void;
-  isCurrent: () => boolean; onMismatch: () => void; onForbidden: () => void};
+  isCurrent: () => boolean; onMismatch: (serverUserId: string) => void; onForbidden: () => void};
 
 export function entryKind(online: boolean, mounted: boolean, {session, expired, check}: Pick<EntryProps, 'session'|'expired'|'check'>) {
   if (session && check === 'mismatch') return 'account';

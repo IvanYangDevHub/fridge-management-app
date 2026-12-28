@@ -1193,3 +1193,200 @@ test.each([200,500])('操作回饋仍在時刷新 %s 不搶走關閉詳情焦點
   expect(screen.queryByText('正在重新整理畫面…')).toBeNull();
   expect(close).toHaveFocus();
 });
+
+// MF-9：前次查詢的列在新查詢完成前仍顯示，但不可換頁或開啟詳情。
+const rowButtons = () => [...document.querySelectorAll<HTMLButtonElement>('.admin-rowbtn,.admin-mcard')];
+test.each([
+  ['pending','表格'],['pending','卡片'],['failed','表格'],['failed','卡片'],
+] as const)('搜尋 B %s 時舊 A 的分頁與%s列不改寫查詢、不開抽屜',async (state,layout) => {
+  const mobile = layout === '卡片';
+  const router = start('/admin/users?q=alice&page=2');
+  await screen.findByText('2 / 2');
+  const pending = defer();
+  get = path => path.includes('q=bob') ? pending.promise : handle(path);
+  const input = screen.getByRole('searchbox');
+  fireEvent.change(input,{target:{value:'bob'}});
+  fireEvent.submit(input.closest('form')!);
+  if (state === 'failed') {
+    await act(async () => pending.resolve(json({},500)));
+    await screen.findByText('無法載入使用者管理');
+  }
+  const list = document.querySelector('.admin-tablecard')!;
+  expect(list).toHaveAttribute('aria-busy',String(state === 'pending'));
+  expect(list).toHaveTextContent('小文');
+  expect(document.querySelector('.admin-stale')).toHaveTextContent(state === 'pending' ? '正在載入目前的查詢結果' : '目前的查詢結果尚未載入');
+  const previous = button('上一頁');
+  expect(previous).toBeEnabled();
+  expect(previous).toHaveAttribute('aria-disabled','true');
+  for (const row of rowButtons()) expect(row).toHaveAttribute('aria-disabled','true');
+  fetcher.mockClear();
+  previous.focus();
+  fireEvent.click(previous);
+  expect(previous).toHaveFocus();
+  expect(button('下一頁')).toBeDisabled();
+  fireEvent.click(rowButtons()[Number(mobile)]);
+  await act(async () => {});
+  expect(new URLSearchParams(router.state.location.search).get('q')).toBe('bob');
+  expect(router.state.location.search).not.toContain('page');
+  expect(fetcher.mock.calls.map(([path]) => path).filter(path => path.includes('alice') || path.endsWith(id))).toEqual([]);
+  expect(document.getElementById('drawer')).toBeNull();
+  if (state === 'pending') await act(async () => pending.resolve(handle('/api/admin/users?q=bob&page=1')));
+  else {
+    get = handle;
+    click('重試');
+  }
+  await waitFor(() => expect(document.querySelector('.admin-stale')).toBeNull());
+  expect(button('下一頁')).not.toHaveAttribute('aria-disabled');
+  await open(false,mobile);
+  expect(document.getElementById('drawer')).toBeInTheDocument();
+});
+
+test('預設查詢載入中清除舊空結果，也取消新草稿與其 debounce',async () => {
+  const router = start('/admin/users?q=none');
+  await screen.findByText(/找不到符合「none」/);
+  const pending = defer();
+  get = () => pending.promise;
+  fireEvent.click(screen.getAllByRole('button',{name:'清除搜尋'})[0]);
+  expect(router.state.location.search).toBe('');
+  expect(screen.getByText(/找不到符合「none」/)).toBeVisible();
+  vi.useFakeTimers();
+  fetcher.mockClear();
+  const input = screen.getByRole('searchbox');
+  fireEvent.change(input,{target:{value:'draft'}});
+  fireEvent.click(within(document.querySelector<HTMLElement>('.admin-empty')!).getByRole('button',{name:'清除搜尋'}));
+  expect(input).toHaveValue('');
+  expect(input).toHaveFocus();
+  await act(() => vi.advanceTimersByTimeAsync(300));
+  expect(router.state.location.search).toBe('');
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+// MF-10：刷新途中斷線不移除已呈現的資料，重連後才以目前查詢取代。
+test.each([
+  ['page',200],['page',500],['search',200],['search',500],
+] as const)('%s GET 進行中離線保留原清單，重連 %s',async (kind,status) => {
+  const router = start();
+  await screen.findByText('1 / 2');
+  const pending = defer();
+  get = () => pending.promise;
+  if (kind === 'page') fireEvent.click(button('下一頁'));
+  else await act(async () => {await router.navigate('?q=bob');});
+  connection(false);
+  const list = document.querySelector('.admin-tablecard')!;
+  expect(list).toHaveTextContent('小文');
+  expect(list).toHaveTextContent('1 / 2');
+  expect(screen.queryByText('正在載入…')).toBeNull();
+  expect(screen.queryByText('目前無法載入資料（離線）')).toBeNull();
+  expect(screen.getByText(/畫面顯示離線前載入的資料/)).toBeVisible();
+  expect(document.querySelector('.admin-stale')).toBeInTheDocument();
+  expect(button('下一頁')).toHaveAttribute('aria-disabled','true');
+  const target = router.state.location.search;
+  fireEvent.click(button('下一頁'));
+  expect(router.state.location.search).toBe(target);
+  fetcher.mockClear();
+  get = path => status === 200 ? handle(path) : json({},status);
+  connection(true);
+  await waitFor(() => expect(fetcher).toHaveBeenCalled());
+  expect(fetcher.mock.calls[0][0]).toBe(kind === 'page' ? '/api/admin/users?page=2&pageSize=20' : '/api/admin/users?q=bob&page=1&pageSize=20');
+  if (status === 200) {
+    await screen.findByText(kind === 'page' ? '2 / 2' : '1 / 2');
+    await waitFor(() => expect(document.querySelector('.admin-stale')).toBeNull());
+    expect(button('下一頁')).not.toHaveAttribute('aria-disabled');
+  } else {
+    await screen.findByText('無法載入使用者管理');
+    expect(document.querySelector('.admin-tablecard')).toHaveTextContent('1 / 2');
+    expect(document.querySelector('.admin-stale')).toHaveTextContent('目前的查詢結果尚未載入');
+    expect(screen.queryByText('正在載入…')).toBeNull();
+  }
+});
+
+// MF-11：伺服器帳號 B 與分頁帳號 A 不一致時，只清除不屬於 B 的離線資料。
+const serverUser = 'other-admin';
+const ownerOf = (userId: string) => ({userId, householdId:id});
+const rawCache = (userId: string) => localStorage.setItem(`fresh-days-list-cache:${userId}:${id}`,JSON.stringify({v:1,inventory:[{id}],inventoryFetchedAt:1}));
+const hints = {
+  A: () => seedOfflineData(),
+  B: () => {
+    writeOfflineHint(serverUser,home);
+    writeCachedList(ownerOf(serverUser),'inventory',[{id}],1);
+  },
+  none: () => rawCache(id),
+  corrupt: () => { rawCache(id); localStorage.setItem('fresh-days-offline-hint','{broken'); },
+};
+test.each((['preflight','reread'] as const).flatMap(entry => (Object.keys(hints) as (keyof typeof hints)[]).map(hint => [entry,hint] as const)))(
+  '%s 發現帳號 B（hint %s）只清除其他帳號資料並顯示 mismatch',async (entry,hint) => {
+    if (entry === 'preflight') {
+      auth();
+      await open();
+      ask(1);
+      hints[hint]();
+      session = {...admin,userId:serverUser};
+      send();
+    } else {
+      get = path => path.endsWith('/session') ? json({...admin,isAdmin:'true'}) : handle(path);
+      auth();
+      await screen.findByText('無法確認管理員身分');
+      hints[hint]();
+      get = path => path.endsWith('/session') ? json({...admin,userId:serverUser}) : handle(path);
+      click('重試');
+    }
+    await screen.findByText('登入帳號已變更');
+    expect(document.querySelector('.admin-shell')).toBeNull();
+    expect(posts()).toHaveLength(0);
+    expect(readCachedList(ownerOf(id),'inventory')).toBeNull();
+    if (hint === 'B') {
+      expect(readOfflineHint()?.userId).toBe(serverUser);
+      expect(readCachedList(ownerOf(serverUser),'inventory')).not.toBeNull();
+    } else {
+      expect(readOfflineHint()).toBeNull();
+      expect(localStorage.getItem('fresh-days-offline-hint')).toBeNull();
+    }
+  });
+
+// MF-12：確認窗斷線只在主按鈕即將停用時移交焦點，重連後不遺失焦點。
+async function confirmToken() {
+  start();
+  await open();
+  await ready();
+  ask(1);
+  return {cancel: document.querySelector<HTMLElement>('#confirm [data-cancel]')!, status: document.getElementById('confirm-status')!};
+}
+test('焦點在取消時斷線與重連都留在取消',async () => {
+  const {cancel,status} = await confirmToken();
+  expect(cancel).toHaveFocus();
+  connection(false);
+  expect(cancel).toHaveFocus();
+  expect(status).toBeVisible();
+  expect(status).toHaveTextContent('目前離線');
+  connection(true);
+  await waitFor(() => expect(status).not.toBeVisible());
+  expect(cancel).toHaveFocus();
+  expect(document.getElementById('confirm')).toBeInTheDocument();
+});
+test.each(['same','changed','failed'] as const)('焦點在主按鈕時斷線移至狀態列，重連 %s 焦點仍在確認或回饋範圍',async outcome => {
+  const {cancel,status} = await confirmToken();
+  const primary = document.querySelector<HTMLElement>('#confirm .admin-btn-danger')!;
+  primary.focus();
+  connection(false);
+  expect(status).toHaveFocus();
+  expect(primary).toBeDisabled();
+  if (outcome === 'changed') detail.mcpTokens[0] = {...detail.mcpTokens[0],lastUsedAt:now};
+  if (outcome === 'failed') detailStatus = 500;
+  connection(true);
+  if (outcome === 'same') {
+    await waitFor(() => expect(status).not.toBeVisible());
+    expect(document.getElementById('confirm')).toBeInTheDocument();
+    expect(cancel).toHaveFocus();
+  } else if (outcome === 'changed') {
+    await screen.findByText('項目狀態已變更，已取消原本的確認');
+    expect(document.getElementById('confirm')).toBeNull();
+    expect(document.getElementById('feedback')).toHaveFocus();
+  } else {
+    await waitFor(() => expect(status).toHaveTextContent('無法取得最新狀態'));
+    expect(status).toBeVisible();
+    expect(status).toHaveFocus();
+    expect(document.getElementById('confirm')).toContainElement(document.activeElement as HTMLElement);
+  }
+  expect(document.activeElement).not.toBe(document.body);
+  expect(document.activeElement).not.toBe(primary);
+});

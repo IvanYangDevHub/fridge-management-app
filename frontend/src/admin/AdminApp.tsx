@@ -18,7 +18,7 @@ const views = [
   ['audit-logs','稽核紀錄','稽核','log','/admin/audit-logs','所有管理員支援操作，依時間新到舊（台北時間），每頁 20 筆'],
 ] as const;
 type View = typeof views[number];
-type Props = {session: Session; isCurrent: () => boolean; onMismatch: () => void; onForbidden: () => void; mounted: (yes: boolean) => void};
+type Props = {session: Session; isCurrent: () => boolean; onMismatch: (serverUserId: string) => void; onForbidden: () => void; mounted: (yes: boolean) => void};
 
 export function params(q: string,page: number) {
   const result = new URLSearchParams();
@@ -110,10 +110,17 @@ function Page({api,route,query,change,online,announce}: PageProps) {
   const rejectedUrl = useRef<string | null>(null);
   const [busy,setBusy] = useState(false);
   const url = view === 'overview' ? '/api/admin/overview?days='+days : listUrl(`/api/admin/${view}`,{q,page});
-  // Page is keyed by view. Keep the last successful query together with its rows.
-  const unavailable = view !== 'overview' && (!online || error === 400) && loaded?.url !== url;
+  // The query whose last successful rows were still on screen when the connection dropped (MF-10).
+  const [held,setHeld] = useState<string | null>(null);
+  const displayed = useRef<string | null>(null);
+  // Page is keyed by view. Keep the last successful query together with its rows; a query navigated to while
+  // offline never shows another query's rows, but rows already on screen stay when the connection drops.
+  const unavailable = view !== 'overview' && loaded?.url !== url && (error === 400 || (!online && held !== url));
   const current = unavailable ? undefined : loaded;
   const data = current?.data;
+  // Rows of an earlier query stay visible (and aria-busy) but can no longer open details or page (MF-9).
+  const stale = current != null && current.url !== url;
+  useLayoutEffect(() => { displayed.current = current ? url : null; });
   async function refresh() {
     if (rejectedUrl.current === url) return false;
     setBusy(true);
@@ -158,6 +165,11 @@ function Page({api,route,query,change,online,announce}: PageProps) {
     return () => api.cancel('page');
   },[url]);
   useLayoutEffect(() => {
+    const disconnected = () => setHeld(displayed.current);
+    window.addEventListener('offline',disconnected);
+    return () => window.removeEventListener('offline',disconnected);
+  }, []);
+  useLayoutEffect(() => {
     const connected = async () => {
       if (!selected && error !== 400) announce(await refresh() ? '已恢復連線，資料已重新整理' : '已恢復連線，但資料未能重新整理');
     };
@@ -173,14 +185,26 @@ function Page({api,route,query,change,online,announce}: PageProps) {
     else void refresh();
     (document.getElementById('admin-q') ?? document.getElementById('page-title')!).focus();
   }
+  // The search box × and an empty result's 清除搜尋 share this: the reset also drops a draft and its debounce
+  // when the URL already shows the default query.
+  function clear() {
+    setResetId(id => id+1);
+    if (q) change('',1,true);
+    document.getElementById('admin-q')!.focus();
+  }
   function changeDays(nextDays: number) {
     if (!navigator.onLine) return;
     setDays(nextDays);
   }
   let body: ReactNode;
   if (data && 'series' in data) body = <Dashboard data={data} online={online} change={changeDays} busy={busy}/>;
-  else if (view !== 'overview' && current && 'items' in current.data) body = <section className="admin-card admin-tablecard" aria-busy={busy}>
-    <List view={view} data={current.data} q={current.q} change={change} selected={selected} open={select}/></section>;
+  else if (view !== 'overview' && current && 'items' in current.data) body = <>
+    {stale && <div className="admin-banner admin-banner-info admin-stale" role="status">{icon('info')}<div className="admin-banner-text">
+      <strong>{busy ? '正在載入目前的查詢結果' : '目前的查詢結果尚未載入'}</strong>
+      下方為前次查詢的結果，與目前的搜尋或頁碼不符；更新完成前無法開啟詳情或換頁。</div></div>}
+    <section className={'admin-card admin-tablecard'+(stale ? ' is-stale' : '')} aria-busy={busy}>
+      <List view={view} data={current.data} q={current.q} change={change} selected={selected} open={select}
+        stale={stale} clear={clear}/></section></>;
   return <>
     {!online && <div className="admin-banner admin-banner-warn" role="status">{icon('offline')}<div className="admin-banner-text">
       <strong>目前離線</strong>
@@ -190,7 +214,7 @@ function Page({api,route,query,change,online,announce}: PageProps) {
       <div className="admin-pagehead-tools">{current && <span className="admin-updated">更新於 {current.updated}</span>}
         <button className="admin-btn admin-btn-secondary" disabled={!online || busy || error === 400} onClick={() => void refresh()}>
           {busy ? <span className="admin-spinner"/> : icon('refresh')}重新整理</button></div></div>
-    {(view === 'users' || view === 'households') && <Search resetId={resetId} query={query} change={change} drawerOpen={!!selected}/>}
+    {(view === 'users' || view === 'households') && <Search resetId={resetId} query={query} change={change} clear={clear} drawerOpen={!!selected}/>}
     {!!error && <div className="admin-banner admin-banner-error" role="alert">{icon('alert')}{error === 400 ? <>
       <div className="admin-banner-text"><strong>查詢條件無法使用</strong>搜尋字詞或頁碼不符合伺服器接受的格式。請重設搜尋與分頁後再查詢，系統不會自動重送相同條件。</div>
       <button className="admin-btn admin-btn-secondary" onClick={reset}>重設搜尋與分頁</button></> : <>
