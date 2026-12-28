@@ -561,6 +561,38 @@ test('pending 連點、Escape、斷線與不明結果只重新 GET',async () => 
   await screen.findByText('目前離線，撤銷未送出');
   expect(posts()).toHaveLength(1);
 });
+// Round 34: a reload, tab close or leaving the document mid-revocation is warned about only while the POST is pending.
+test('撤銷進行中才在 beforeunload 時警告，結束或卸載後移除',async () => {
+  const unload = () => {
+    const event = new Event('beforeunload',{cancelable:true});
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  const router = start();
+  await open();
+  expect(unload()).toBe(false);
+  const deferred = defer();
+  post = () => deferred.promise;
+  ask();
+  expect(unload()).toBe(false);
+  send();
+  expect(unload()).toBe(true);
+  expect(unload()).toBe(true);
+  await act(async () => deferred.reject(new TypeError()));
+  await screen.findByText('連線中斷，無法確認撤銷結果');
+  expect(unload()).toBe(false);
+  const again = defer();
+  post = () => again.promise;
+  fireEvent.click(drawer().getByText('重新整理狀態'));
+  await screen.findByText(/仍有活躍 Session/);
+  ask();
+  send();
+  expect(unload()).toBe(true);
+  await act(async () => {await router.navigate('/admin');});
+  expect(unload()).toBe(true);
+  cleanup();
+  expect(unload()).toBe(false);
+});
 test('撤銷狀態分類、重新驗證指紋與不明結果',() => {
   const sessionTarget=sessionAction(user);
   const invitation=inviteAction(home.pendingInvitations[0]);
@@ -1385,6 +1417,28 @@ test('validRead 依讀取種類檢查必要欄位',() => {
   for (const end of ['2028-02-29','2000-02-29','2026-03-01','2026-12-31','2027-01-01'])
     expect([end,validRead('/api/admin/overview?days=14',dated(14,end)),validRead('/api/admin/overview?days=30',dated(30,end))])
       .toEqual([end,true,true]);
+  // Round 34: the series must step one calendar day at a time — no repeated, missing or out-of-order day.
+  const reorder = (body: ReturnType<typeof overview>, change: (dates: string[]) => string[]) => {
+    const dates = change(body.series.map(point => point.date));
+    return {...body,series:body.series.map((point,i) => ({...point,date:dates[i]}))};
+  };
+  const broken: [string,(dates: string[]) => string[]][] = [
+    ['repeat',d => d.map((x,i) => i === 5 ? d[4] : x)],
+    ['repeat-last',d => d.map((x,i) => i === 13 ? d[12] : x)],
+    ['gap',d => [...d.slice(0,5),...d.slice(6),'2026-12-15']],
+    ['gap-and-repeat',d => d.map((x,i) => i === 6 ? d[7] : x)],
+    ['reversed',d => [...d].reverse()],
+    ['swapped',d => d.map((x,i) => i === 3 ? d[4] : i === 4 ? d[3] : x)],
+    ['shifted-first',d => ['2026-11-29',...d.slice(1)]],
+  ];
+  for (const [name,change] of broken)
+    expect([name,validRead('/api/admin/overview?days=14',reorder(overview(14),change))]).toEqual([name,false]);
+  expect(validRead('/api/admin/overview?days=30',reorder(overview(30),d => d.map((x,i) => i === 29 ? d[0] : x)))).toBe(false);
+  expect(validRead('/api/admin/overview?days=30',dated(30,'2027-01-15'))).toBe(true);
+  expect(validRead('/api/admin/overview?days=14',reorder(dated(14,'2024-03-05'),d => d.filter(x => x !== '2024-02-29').concat('2024-03-06'))))
+    .toBe(false);
+  expect(validRead('/api/admin/overview?days=14',reorder(dated(14,'2026-03-05'),d => d.map(x => x === '2026-03-01' ? '2026-02-29' : x))))
+    .toBe(false);
   expect(validRead('/api/admin/users?page=1',{...list,total:'0'})).toBe(false);
   expect(validRead('/api/admin/users/'+id,{...user,sessions:[]})).toBe(false);
   expect(validRead('/api/admin/households/'+id,user)).toBe(false);
@@ -1584,6 +1638,8 @@ test.each([
   ['/admin','數據總覽','每日趨勢',misdated('2026-02-31')],
   ['/admin','數據總覽','每日趨勢',misdated('2026-13-01')],
   ['/admin','數據總覽','每日趨勢',misdated('2026-02-29')],
+  ['/admin','數據總覽','每日趨勢',misdated('2026-12-13')],
+  ['/admin','數據總覽','每日趨勢',{...overview(14),series:[...overview(14).series].reverse()}],
   ['/admin','數據總覽','每日趨勢',{...overview(14),recentAuditLogs:[{...audit[0],targetId:undefined}]}],
   ['/admin/audit-logs','稽核紀錄','測試摘要',{page:1,pageSize:20,total:1,items:[{...audit[0],targetId:undefined}]}],
   ['/admin/users','使用者管理','小文',{items:[rows.users],total:1,pageSize:20}],

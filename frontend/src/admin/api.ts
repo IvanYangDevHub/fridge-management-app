@@ -106,10 +106,14 @@ const listing = (url: string, check: Check): Check => {
   return v => check(v) && (v as Page<unknown>).page === page && (v as Page<unknown>).pageSize === pageSize;
 };
 /** PR #72 answers `days` 14 (also when not asked) or 30 with one series point per day; any other range would misstate
- *  the reporting period (and an absurd one breaks `rangeLabel()`), so it must be the range asked for, point for point. */
+ *  the reporting period (and an absurd one breaks `rangeLabel()`), so it must be the range asked for, point for point.
+ *  `Dashboard` dates the range from the last point and `Plot` places points by index, so each date must be the calendar day
+ *  after the one before it: no repeat, gap or reordering. Valid `ymd` dates parse to UTC midnight, so the step is exactly
+ *  one day across month, year and leap-day boundaries. */
 const overview = (url: string): Check => {
   const days = new URLSearchParams(url.split('?')[1]).get('days') === '30' ? 30 : 14;
-  return v => reads.overview(v) && (v as Overview).days === days && (v as Overview).series.length === days;
+  return v => reads.overview(v) && (v as Overview).days === days && (v as Overview).series.length === days
+    && (v as Overview).series.every((point, i, all) => !i || Date.parse(point.date) - Date.parse(all[i - 1].date) === 864e5);
 };
 const reads: Record<string, Check> = {
   overview: obj({days: num, kpis: obj(each('totalUsers newUsers7d newUsers30d totalHouseholds newHouseholds7d newHouseholds30d '

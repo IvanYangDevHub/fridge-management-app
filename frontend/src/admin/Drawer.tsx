@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useBlocker } from 'react-router';
 import { icon } from './icons';
 import { type Api, type Detail, type HouseholdDetail, type UserDetail } from './api';
@@ -22,6 +22,14 @@ export function Drawer({api,view,id,online,busy,close,refresh,announce}: Props) 
   const locked = useRef(true);
   const posting = useRef(false);
   useBlocker(pending);
+  // Reloading, closing the tab or leaving the document mid-revocation would drop the confirmation and its outcome while the
+  // server may already have acted, so the browser asks first for as long as the POST is pending (same pattern as HouseholdApp).
+  useEffect(() => {
+    if (!pending) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [pending]);
   const readId = useRef(0);
   const currentConfirm = useRef(confirm);
   currentConfirm.current = confirm;
