@@ -36,7 +36,6 @@ export default function AdminApp({session,isCurrent,onForbidden,mounted}: Props)
   const {pathname,search} = useLocation();
   const [api] = useState(() => transport(isCurrent,onForbidden));
   const [menu,setMenu] = useState(false);
-  const [selected,select] = useState('');
   const [online,setOnline] = useState(navigator.onLine);
   const [notice,announce] = useState('');
   const route = views.find(v => v[4] === pathname || '/admin/'+v[0] === pathname || (pathname === '/admin/audit' && v[0] === 'audit-logs'));
@@ -59,7 +58,7 @@ export default function AdminApp({session,isCurrent,onForbidden,mounted}: Props)
       document.body.style.overflow = overflow;
     };
   }, []);
-  useLayoutEffect(() => { select(''); setMenu(false); },[pathname,search]);
+  useLayoutEffect(() => { setMenu(false); },[pathname,search]);
   if (!route) return <Navigate replace to="/admin"/>;
   const [view,,short] = route;
   const normalized = normalizeSearch(view,query);
@@ -87,7 +86,7 @@ export default function AdminApp({session,isCurrent,onForbidden,mounted}: Props)
         {!online && <div className="admin-banner admin-banner-warn" role="status">{icon('offline')}<div className="admin-banner-text">
           <strong>目前離線</strong>畫面顯示離線前載入的資料，可能不是最新；撤銷等支援動作已暫停，恢復連線後會自動重新整理。</div></div>}
         <Page key={view} api={api} route={route} query={normalized} change={(q,page,replace) => setQuery(params(q,page),{replace})}
-          online={online} selected={selected} select={select} announce={announce}/>
+          online={online} announce={announce}/>
       </div></main>
     </div><nav className="admin-tabbar" aria-label="系統管理分頁">{views.map(v => navLink(v,true))}</nav></div>
     {menu && <Modal id="navsheet" close={() => setMenu(false)} restore=".admin-menu-btn">{sidebar(true)}</Modal>}
@@ -96,17 +95,21 @@ export default function AdminApp({session,isCurrent,onForbidden,mounted}: Props)
 }
 
 type PageProps = {api: Api; route: View; query: Query; change: Change; online: boolean;
-  selected: string; select: (id: string) => void; announce: (text: string) => void};
+  announce: (text: string) => void};
 
-function Page({api,route,query,change,online,selected,select,announce}: PageProps) {
+function Page({api,route,query,change,online,announce}: PageProps) {
   const {view,q,page} = query;
+  const {pathname,search} = useLocation();
+  const [selected,select] = useState('');
+  useLayoutEffect(() => { select(''); },[pathname,search]);
   const [,title,,,,subtitle] = route;
   const [days,setDays] = useState(14);
-  const [data,setData] = useState<Overview|Listing>();
+  const [loaded,setLoaded] = useState<{url: string; data: Overview|Listing; updated: string}>();
   const [error,setError] = useState(0);
   const [busy,setBusy] = useState(false);
-  const [updated,setUpdated] = useState('');
   const url = view === 'overview' ? '/api/admin/overview?days='+days : listUrl(`/api/admin/${view}`,{q,page});
+  const current = view === 'overview' || loaded?.url === url ? loaded : undefined;
+  const data = current?.data;
   async function refresh() {
     setBusy(true);
     setError(0);
@@ -119,8 +122,7 @@ function Page({api,route,query,change,online,selected,select,announce}: PageProp
       change(q,Math.max(1,Math.ceil(result.total/result.pageSize)),true);
       return false;
     }
-    setData(result);
-    setUpdated(fmtTime.format(new Date()));
+    setLoaded({url,data:result,updated:fmtTime.format(new Date())});
     return true;
   }
   useLayoutEffect(() => {
@@ -131,6 +133,10 @@ function Page({api,route,query,change,online,selected,select,announce}: PageProp
   useLayoutEffect(() => {
     api.start();
     if (navigator.onLine) void refresh();
+    else {
+      setBusy(false);
+      setError(0);
+    }
     return () => api.cancel('page');
   },[url]);
   useLayoutEffect(() => {
@@ -153,7 +159,7 @@ function Page({api,route,query,change,online,selected,select,announce}: PageProp
     {data && <List view={view} data={data} q={q} change={change} selected={selected} open={select}/>}</section>;
   return <>
     <div className="admin-pagehead"><div><h1 id="page-title" tabIndex={-1}>{title}</h1><p>{subtitle}</p></div>
-      <div className="admin-pagehead-tools">{updated && <span className="admin-updated">更新於 {updated}</span>}
+      <div className="admin-pagehead-tools">{current && <span className="admin-updated">更新於 {current.updated}</span>}
         <button className="admin-btn admin-btn-secondary" disabled={!online || busy || error === 400} onClick={() => void refresh()}>
           {busy ? <span className="admin-spinner"/> : icon('refresh')}重新整理</button></div></div>
     {(view === 'users' || view === 'households') && <Search query={query} change={change}/>}

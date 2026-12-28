@@ -210,6 +210,54 @@ test.each(['users','households'])('%s 搜尋、清除、IME、超界與分頁',a
   fireEvent.click(button('下一頁'));
   await screen.findByText('2 / 2');
 });
+test('換頁載入與失敗時隱藏舊列，重試載入目標頁',async () => {
+  start();
+  await screen.findByText('1 / 2');
+  const pending = defer();
+  get = () => pending.promise;
+  fireEvent.click(button('下一頁'));
+  await screen.findByText('正在載入…');
+  expect(screen.queryAllByText('小文')).toHaveLength(0);
+  await act(async () => pending.resolve(json({},500)));
+  expect(screen.getByRole('alert')).toHaveTextContent('無法載入使用者管理');
+  expect(screen.queryByText('1 / 2')).toBeNull();
+  expect(screen.queryAllByText('小文')).toHaveLength(0);
+  get = handle;
+  click('重試');
+  await screen.findByText('2 / 2');
+});
+
+test('搜尋失敗不沿用空結果，離線換詞後重連只顯示目前查詢',async () => {
+  const router = start('/admin/users?q=none');
+  await screen.findByText(/找不到符合/);
+  pageStatus = 500;
+  await act(async () => {await router.navigate('?q=new');});
+  await screen.findByRole('alert');
+  expect(screen.queryByText(/找不到符合/)).toBeNull();
+  pageStatus = 200;
+  click('重試');
+  await screen.findByText('1 / 2');
+  connection(false);
+  await act(async () => {await router.navigate('?q=none');});
+  expect(screen.queryAllByText('小文')).toHaveLength(0);
+  expect(screen.queryByText('正在載入…')).toBeNull();
+  connection(true);
+  await screen.findByText(/找不到符合「none」/);
+});
+
+test.each(['/admin/households','/admin'])('抽屜開啟時回到 %s 不傳送舊 ID',async path => {
+  const router = start(path);
+  await act(async () => {await router.navigate('/admin/users');});
+  await open();
+  fetcher.mockClear();
+  await act(async () => {await router.navigate(-1);});
+  expect(router.state.location.pathname).toBe(path);
+  expect(fetcher.mock.calls.map(([url]) => url)).not.toContainEqual(expect.stringContaining(id));
+  expect(document.getElementById('drawer')).toBeNull();
+  await act(async () => {await router.navigate(1);});
+  expect(document.getElementById('drawer')).toBeNull();
+});
+
 test('400 重設、500 重試、網路中斷與空資料',async () => {
   pageStatus = 400;
   start('/admin/users?q=abc');
