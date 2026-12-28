@@ -86,6 +86,10 @@ const opt = (check: Check): Check => v => v === null || check(v);
 const obj = (shape: Record<string, Check>): Check => v => isObject(v) && Object.entries(shape).every(([key, ok]) => ok(v[key]));
 const arr = (item: Check, min = 0): Check => v => Array.isArray(v) && v.length >= min && v.every(item);
 const each = (keys: string, check: Check) => Object.fromEntries(keys.split(' ').map(key => [key, check]));
+/** IDs that go through `encodeURIComponent` (directory rows, the detail itself, tokens, grants, invitations): an empty ID
+ *  names no resource and a lone UTF-16 surrogate makes `encodeURIComponent` throw while Details renders its actions, so
+ *  both are malformed reads. `\p{Cs}` under the `u` flag matches only unpaired surrogates (ES2022-safe `isWellFormed`). */
+const rid: Check = v => str(v) && v !== '' && !/\p{Cs}/u.test(v as string);
 const stamps = {createdAt: opt(time), lastActiveAt: opt(time)};
 const audit = obj({...each('id actorEmail action targetType targetId summary', str), actorUserId: opt(str), createdAt: time});
 /** `List` divides by `pageSize` and pages from `page`: both are positive whole numbers (PR #72 accepts page ≥ 1 and echoes an
@@ -94,8 +98,8 @@ const count = (min: number): Check => v => Number.isSafeInteger(v) && (v as numb
 const page = (item: Check) => obj({...each('page pageSize', count(1)), total: count(0), items: arr(item)});
 const member = {role: str, roleLabel: opt(str), joinedAt: opt(time)};
 const access = (scope: Record<string, Check>) => ({
-  mcpTokens: arr(obj({...each('id name tokenPrefix', str), ...scope, createdAt: time, lastUsedAt: opt(time)})),
-  oauthGrants: arr(obj({...each('grantId clientName', str), ...scope, createdAt: time, lastUsedAt: opt(time)})),
+  mcpTokens: arr(obj({id: rid, ...each('name tokenPrefix', str), ...scope, createdAt: time, lastUsedAt: opt(time)})),
+  oauthGrants: arr(obj({grantId: rid, clientName: str, ...scope, createdAt: time, lastUsedAt: opt(time)})),
 });
 /** PR #72 echoes the requested `page` (default 1, also past the last page) and `pageSize` (default 20) as given; a list for any
  *  other page would be stored and paged under the wrong URL, so both must be the ones asked for. */
@@ -120,21 +124,21 @@ const reads: Record<string, Check> = {
     + 'activeHouseholds7d activeHouseholds30d activeInventoryCount expiringSoonInventoryCount expiredInventoryCount '
     + 'pendingShoppingCount lineBoundHouseholdsCount mcpEnabledHouseholdsCount mcpActiveHouseholds7d', num)),
     series: arr(obj({date: ymd, ...each('newUsers newHouseholds activeHouseholds', num)}), 1), recentAuditLogs: arr(audit)}),
-  users: page(obj({...each('id email displayName', str), ...stamps,
+  users: page(obj({id: rid, ...each('email displayName', str), ...stamps,
     ...each('householdCount activeSessionCount activeMcpTokenCount activeOAuthGrantCount', num)})),
-  households: page(obj({...each('id name', str), ...stamps, lineBound: bool,
+  households: page(obj({id: rid, name: str, ...stamps, lineBound: bool,
     ...each('memberCount activeInventoryCount expiringSoonCount expiredCount pendingShoppingCount pendingInvitationCount', num)})),
   'audit-logs': page(audit),
-  user: obj({...each('id email displayName', str), ...stamps,
+  user: obj({id: rid, ...each('email displayName', str), ...stamps,
     sessions: obj({activeCount: num, nextExpiresAt: opt(time), latestExpiresAt: opt(time)}),
     households: arr(obj({...member, ...each('householdId householdName', str)})),
     ...access(each('householdName', str))}),
-  household: obj({...each('id name', str), ...stamps,
+  household: obj({id: rid, name: str, ...stamps,
     inventory: obj(each('activeCount expiringSoonCount expiredCount consumedCount', num)),
     shopping: obj(each('pendingCount completedCount', num)),
     line: obj({isBound: bool, boundAt: opt(time), bindingCount: num}),
     members: arr(obj({...member, ...each('userId displayName email', str)})),
-    pendingInvitations: arr(obj({...each('id invitedEmail', str), createdAt: opt(time), expiresAt: time})),
+    pendingInvitations: arr(obj({id: rid, invitedEmail: str, createdAt: opt(time), expiresAt: time})),
     ...access(each('userEmail', str))}),
 };
 /** A 200 admin GET is only usable when every field the screens read is present and well-formed (array elements too);

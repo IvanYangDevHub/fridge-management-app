@@ -561,6 +561,33 @@ test('pending 連點、Escape、斷線與不明結果只重新 GET',async () => 
   await screen.findByText('目前離線，撤銷未送出');
   expect(posts()).toHaveLength(1);
 });
+// Round 35: the skip link focuses main without a native #hash navigation, so it adds no history entry React Router
+// cannot index and a later back press mid-revocation stays blocked.
+test('跳到主要內容只移動焦點，不改 hash 或歷史紀錄，撤銷進行中的上一頁仍被阻擋',async () => {
+  const router = start();
+  await screen.findAllByText('小文');
+  const [hash,length,key] = [location.hash,history.length,router.state.location.key];
+  const skip = screen.getByRole('link',{name:'跳到主要內容'});
+  expect(skip).toHaveAttribute('href','#admin-main');
+  skip.focus();
+  expect(fireEvent.click(skip)).toBe(false);
+  expect(document.getElementById('admin-main')).toHaveFocus();
+  expect([location.hash,history.length,router.state.location.key]).toEqual([hash,length,key]);
+  expect(router.state.location.hash).toBe('');
+  await act(async () => {await router.navigate('/admin/households');});
+  await act(async () => {await router.navigate('/admin/users');});
+  await open();
+  await ready();
+  const deferred = defer();
+  post = () => deferred.promise;
+  ask();
+  send();
+  await act(async () => {await router.navigate(-1);});
+  expect(router.state.location.pathname).toBe('/admin/users');
+  expect(document.getElementById('confirm-status')).toHaveFocus();
+  await act(async () => deferred.resolve(json({revokedCount:1})));
+  await screen.findByText('已強制登出 1 個 Session');
+});
 // Round 34: a reload, tab close or leaving the document mid-revocation is warned about only while the POST is pending.
 test('撤銷進行中才在 beforeunload 時警告，結束或卸載後移除',async () => {
   const unload = () => {
@@ -1628,6 +1655,26 @@ test('validRead 檢查巢狀欄位與陣列元素',() => {
   for (const [url,body] of bad) expect([url,body,validRead(url,body)]).toEqual([url,body,false]);
 });
 
+// Round 35: every ID that goes through encodeURIComponent must be a non-empty, well-formed string (no lone surrogate).
+test('validRead 拒絕空字串或落單 surrogate 的資源 ID，接受合法 UUID 與成對 surrogate',() => {
+  const page = (items: object[]) => ({page:1,pageSize:20,total:items.length,items});
+  const ids = (value: string): [string,object][] => [
+    ['/api/admin/users',page([{...rows.users,id:value}])],
+    ['/api/admin/households',page([{...rows.households,id:value}])],
+    ['/api/admin/users/'+id,{...user,id:value}],
+    ['/api/admin/users/'+id,{...user,mcpTokens:[{...user.mcpTokens[0],id:value}]}],
+    ['/api/admin/users/'+id,{...user,oauthGrants:[{...user.oauthGrants[0],grantId:value}]}],
+    ['/api/admin/households/'+id,{...home,id:value}],
+    ['/api/admin/households/'+id,{...home,pendingInvitations:[{...home.pendingInvitations[0],id:value}]}],
+    ['/api/admin/households/'+id,{...home,mcpTokens:[{...home.mcpTokens[0],id:value}]}],
+    ['/api/admin/households/'+id,{...home,oauthGrants:[{...home.oauthGrants[0],grantId:value}]}],
+  ];
+  for (const value of ['','\uD800','x\uDC00','\uDC00\uD800',1 as unknown as string])
+    for (const [url,body] of ids(value)) expect([url,value,validRead(url,body)]).toEqual([url,value,false]);
+  for (const value of [crypto.randomUUID(),'A1B2C3D4-0000-4000-8000-00000000000F','id-\uD83D\uDE00'])
+    for (const [url,body] of ids(value)) expect([url,value,validRead(url,body)]).toEqual([url,value,true]);
+});
+
 test.each([
   ['/admin','數據總覽','每日趨勢',{}],
   ['/admin','數據總覽','每日趨勢',{...overview(14),series:[]}],
@@ -1645,6 +1692,8 @@ test.each([
   ['/admin/users','使用者管理','小文',{items:[rows.users],total:1,pageSize:20}],
   ['/admin/users','使用者管理','小文',{items:null,total:1,page:1,pageSize:20}],
   ['/admin/households','家庭管理','小家庭',[]],
+  ['/admin/users','使用者管理','小文',{page:1,pageSize:20,total:1,items:[{...rows.users,id:'\uD800'}]}],
+  ['/admin/households','家庭管理','小家庭',{page:1,pageSize:20,total:1,items:[{...rows.households,id:''}]}],
   ['/admin/audit-logs','稽核紀錄','測試摘要',null],
 ])('%s 格式異常的 200 回應走可重試錯誤並保留先前資料 (%#)',async (path,title,shown,body) => {
   start(path);
@@ -1677,6 +1726,24 @@ test('詳情格式異常的 200 回應：首次載入顯示失敗，已載入的
   await screen.findByText('資料未能重新整理');
   expect(drawer().getByText('基本資料')).toBeInTheDocument();
   expect(document.querySelector('[data-action]')).toBeDisabled();
+});
+
+test.each([
+  ['users',{...user,mcpTokens:[{...user.mcpTokens[0],id:'\uD800'}]}],
+  ['users',{...user,oauthGrants:[{...user.oauthGrants[0],grantId:''}]}],
+  ['households',{...home,pendingInvitations:[{...home.pendingInvitations[0],id:'\uDFFF'}]}],
+  ['households',{...home,mcpTokens:[{...home.mcpTokens[0],id:''}]}],
+])('詳情中格式錯誤的 %s 動作 ID 視為無效讀取、顯示可重試錯誤而不崩潰 (%#)',async (view,bad) => {
+  start('/admin/'+view);
+  detail = bad as UserDetail|HouseholdDetail;
+  fireEvent.click((await screen.findAllByText(view === 'users' ? '小文' : '小家庭'))[0]);
+  await screen.findByText('無法載入詳情');
+  expect(document.getElementById('admin-main')).toBeInTheDocument();
+  expect(document.querySelector('[data-action]')).toBeNull();
+  detail = structuredClone(view === 'users' ? user : home);
+  fireEvent.click(drawer().getByRole('button',{name:'重新整理'}));
+  await screen.findByText('基本資料');
+  await ready();
 });
 
 test('總覽切換到 30 天後重連失敗，仍顯示並重新整理 30 天',async () => {

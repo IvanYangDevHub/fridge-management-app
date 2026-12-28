@@ -75,7 +75,12 @@ export default function AdminApp({session,isCurrent,onMismatch,onForbidden,mount
     <div className="admin-side-foot"><p className="admin-side-who"><strong>{session.displayName}</strong>{session.email}</p>
       <Link className="admin-back" to="/today">{icon('back')}返回鮮日子</Link></div></nav>;
   return <div className="admin-root">
-    <a className="admin-skip" href="#admin-main">跳到主要內容</a>
+    {/* A native #hash jump would add a history entry React Router has no index for, and a later POP across it could not be
+        blocked mid-revocation; focusing main directly keeps the link's behaviour without touching history. */}
+    <a className="admin-skip" href="#admin-main" onClick={event => {
+      event.preventDefault();
+      document.getElementById('admin-main')!.focus();
+    }}>跳到主要內容</a>
     <div className="admin-shell">{sidebar(false)}<div className="admin-col">
       <header className="admin-topbar">
         <button className="admin-iconbtn admin-menu-btn" aria-label="開啟選單" aria-haspopup="dialog" onClick={() => setMenu(true)}>{icon('menu')}</button>
