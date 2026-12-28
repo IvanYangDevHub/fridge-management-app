@@ -509,7 +509,12 @@ test('舊 GET、失效世代及網路例外不覆蓋新資料',async () => {
   const next=api.request('/api/admin/users','page');
   expect(await first).toBeUndefined();
   expect((await next)?.status).toBe(200);
+  const stale = defer();
+  get = () => stale.promise;
+  const pending = api.request('/api/admin/users','page');
   api.stop();
+  stale.reject(new TypeError());
+  expect(await pending).toBeUndefined();
   expect(await api.request('/test')).toBeUndefined();
   expect(event).not.toHaveBeenCalled();
   window.removeEventListener('fresh-days:unauthorized',event);
@@ -581,7 +586,48 @@ test.each([0,500])('撤銷前 session 查詢失敗 %s 不送出 POST',async stat
     if (!status) throw new TypeError();
     return json({},status);
   };
-  expect(await api.request('/test')).toEqual({status,body:null});
+  expect(await api.request('/test')).toEqual({status,body:null,submitted:false});
+  expect(posts()).toHaveLength(0);
+});
+
+test.each([0,500])('身分檢查失敗 %s 提示尚未送出，可重試或取消',async status => {
+  start();
+  await open();
+  ask();
+  get = () => {
+    if (!status) throw new TypeError();
+    return json({},status);
+  };
+  send();
+  await screen.findByText('無法確認目前操作身分，操作尚未送出，請稍後再試。');
+  expect(document.body).not.toHaveTextContent('可能已完成');
+  expect(posts()).toHaveLength(0);
+  expect(button('取消')).toBeEnabled();
+  expect(document.querySelector('.admin-btn-danger')).toBeEnabled();
+  click('取消');
+  expect(document.getElementById('confirm')).toBeNull();
+});
+
+test.each(['offline','reconnect','silent'])('身分檢查期間斷線 %s 作廢舊確認',async mode => {
+  start();
+  await open();
+  const check = defer();
+  get = path => path.endsWith('/session') ? check.promise : handle(path);
+  ask(); send();
+  const signal = fetcher.mock.calls.at(-1)![1]!.signal!;
+  if (mode === 'silent') vi.spyOn(navigator,'onLine','get').mockReturnValue(false);
+  else {
+    connection(false);
+    expect(signal.aborted).toBe(true);
+    if (mode === 'reconnect') connection(true);
+  }
+  fetcher.mockClear();
+  await act(async () => check.resolve(json(admin)));
+  await screen.findByText(mode === 'reconnect' ? '連線曾中斷，操作尚未送出' : '目前離線，操作尚未送出');
+  expect(document.getElementById('confirm')).toBeNull();
+  if (mode !== 'reconnect') connection(true);
+  await waitFor(() => expect(document.querySelector('[data-action]')).toBeEnabled());
+  expect(fetcher.mock.calls.some(([path]) => path.endsWith(id))).toBe(true);
   expect(posts()).toHaveLength(0);
 });
 
@@ -729,11 +775,14 @@ test('離線競態阻擋開窗，pending 期間重連與底層關閉皆不重送
   const deferred=defer();
   post=()=>deferred.promise;
   send();
+  await waitFor(() => expect(posts()).toHaveLength(1));
   connection(false);connection(true);
   fireEvent.click(document.getElementById('drawer')!);
-  await waitFor(() => expect(posts()).toHaveLength(1));
+  expect(document.getElementById('confirm')).toBeInTheDocument();
+  expect(posts()).toHaveLength(1);
   await act(async()=>deferred.resolve(json({revokedCount:2})));
   await ready();
+  expect(posts()).toHaveLength(1);
 });
 test('已有 hint 離線啟動重讀 session',async () => {
   localStorage.setItem('fresh-days-offline-hint',JSON.stringify({v:1,userId:id,householdId:id,householdName:'假日',savedAt:Date.now()}));

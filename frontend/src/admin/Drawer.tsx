@@ -16,6 +16,7 @@ export function Drawer({api,view,id,online,busy,close,refresh,announce}: Props) 
   const [data, setData] = useState<Detail|null>();
   const [confirm, ask] = useState<Action>();
   const [feedback, show] = useState<Feedback>();
+  const [checkFailed, setCheckFailed] = useState(false);
   const [pending, setPending] = useState(false);
   const [sync, setSync] = useState<'loading'|'failed'|'ok'>('loading');
   const locked = useRef(true);
@@ -93,6 +94,7 @@ export function Drawer({api,view,id,online,busy,close,refresh,announce}: Props) 
       return;
     }
     if (!canAct()) return;
+    setCheckFailed(false);
     posting.current = true;
     const status = document.getElementById('confirm-status')!;
     status.hidden = false;
@@ -102,6 +104,19 @@ export function Drawer({api,view,id,online,busy,close,refresh,announce}: Props) 
     if (!result) return;
     posting.current = false;
     setPending(false);
+    if (result.submitted === false) {
+      if (locked.current || !navigator.onLine) {
+        cancel();
+        locked.current = true;
+        show({tone:'warn', title:navigator.onLine ? '連線曾中斷，操作尚未送出' : '目前離線，操作尚未送出',
+          text:'請待資料重新整理後，依最新狀態重新確認。'});
+        if (navigator.onLine) void load(false,true);
+        else setSync('failed');
+      } else {
+        setCheckFailed(true);
+      }
+      return;
+    }
     cancel();
     const message = outcomeOf(a,result);
     show(message);
@@ -117,7 +132,8 @@ export function Drawer({api,view,id,online,busy,close,refresh,announce}: Props) 
     : sync === 'failed' ? '資料尚未重新整理，支援動作暫停。' : '';
   const status = pending ? (confirm!.busy.slice(0,-1)+'，完成前無法關閉此視窗。')
     : !online ? '目前離線：恢復連線後才能執行。' : sync === 'failed' ? failedCheck
-    : sync === 'loading' ? '正在確認最新狀態，完成後才能執行。' : '';
+    : sync === 'loading' ? '正在確認最新狀態，完成後才能執行。'
+    : checkFailed ? '無法確認目前操作身分，操作尚未送出，請稍後再試。' : '';
   const retry = <button className="admin-btn admin-btn-secondary" disabled={!online || sync === 'loading'} onClick={() => void load(false)}>
     {feedback?.unsure ? '重新整理狀態' : '重新整理'}</button>;
   return <>
@@ -140,7 +156,7 @@ export function Drawer({api,view,id,online,busy,close,refresh,announce}: Props) 
           <button className="admin-iconbtn" aria-label="關閉提示" onClick={() => { show(undefined); titleFocus(); }}>{icon('x')}</button>
         </div>}
         {data ? <Details data={data} locked={!canAct()} note={note} ask={a => {
-          if (canAct()) { show(undefined); ask(a); }
+          if (canAct()) { show(undefined); setCheckFailed(false); ask(a); }
         }}/> : data === null ? <div className="admin-empty">{icon('alert')}<strong>{title}</strong>
           <p>可能已被刪除。清單已重新整理。</p><button className="admin-btn admin-btn-secondary" onClick={dismiss}>關閉</button>
         </div> : sync === 'loading' && <Skeleton count={7}/>}

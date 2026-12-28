@@ -70,7 +70,7 @@ export function listUrl(path: '/api/admin/users' | '/api/admin/households' | '/a
 }
 
 export type Detail = UserDetail | HouseholdDetail;
-export type Answer<T> = {status: number; body: T | null};
+export type Answer<T> = {status: number; body: T | null; submitted?: boolean};
 
 export function transport(userId: string, isCurrent: () => boolean, onMismatch: () => void, forbidden: () => void) {
   const slots = new Map<string, AbortController>();
@@ -89,12 +89,25 @@ export function transport(userId: string, isCurrent: () => boolean, onMismatch: 
     const current = () => alive && isCurrent() && !controller.signal.aborted;
     try {
       if (!slot) {
-        const check = await currentFetch(current, '/api/auth/session', {
-          method: 'GET', cache: 'no-store', credentials: 'same-origin',
-        });
-        const actor = check.status === 200 ? await check.json() : null;
+        const preflight = new AbortController();
+        const offline = () => preflight.abort();
+        window.addEventListener('offline', offline);
+        let actor;
+        let status = 0;
+        try {
+          const check = await currentFetch(current, '/api/auth/session', {
+            method: 'GET', cache: 'no-store', credentials: 'same-origin', signal: preflight.signal,
+          });
+          if (check.status === 200) actor = await check.json();
+          status = check.status;
+        } catch {
+          // Network, abort and JSON errors all leave the operation unsubmitted.
+        } finally {
+          window.removeEventListener('offline', offline);
+        }
         if (!current()) return;
-        if (check.status !== 200) return {status: check.status, body: null};
+        if (preflight.signal.aborted || !navigator.onLine) status = 0;
+        if (status !== 200 || !actor) return {status, body: null, submitted: false};
         if (actor.userId !== userId) { stop(); onMismatch(); return; }
         if (actor.isAdmin !== true) { stop(); forbidden(); return; }
       }
