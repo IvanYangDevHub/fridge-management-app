@@ -976,6 +976,50 @@ test('帶 hint 線上啟動失敗的離線 Gate，手動重試失敗顯示錯誤
   click('重試');
   await screen.findByText('每日趨勢');
 });
+test('帶 hint 的離線 Gate 連按兩次重試，第一次晚到的失敗不蓋成錯誤 Gate，第二次成功進入後台',async () => {
+  offlineHint();
+  get=()=>{throw new TypeError();};
+  auth('/admin');
+  await screen.findByText('系統管理需要網路連線');
+  const first=defer(),second=defer();
+  const calls:string[]=[];
+  get=path=>{
+    if (!path.endsWith('/config')) return handle(path);
+    calls.push(path);
+    return (calls.length===1 ? first : second).promise;
+  };
+  click('重試');
+  click('重試');
+  await waitFor(() => expect(calls).toHaveLength(2));
+  await act(async () => first.reject(new TypeError()));
+  await act(async () => { await new Promise(resolve => setTimeout(resolve,20)); });
+  expect(screen.queryByText('無法確認管理員身分')).toBeNull();
+  expect(screen.getByText('系統管理需要網路連線')).toBeInTheDocument();
+  await act(async () => second.resolve(handle('/api/auth/config')));
+  await screen.findByText('每日趨勢');
+});
+test('帶 hint 的離線 Gate 重試未回應時斷線並返回鮮日子，原請求失敗不把前台離線畫面換成錯誤畫面',async () => {
+  offlineHint();
+  get=()=>{throw new TypeError();};
+  auth('/admin');
+  await screen.findByText('系統管理需要網路連線');
+  const pending=defer();
+  get=path=>{
+    if (path.endsWith('/config')) return pending.promise;
+    throw new TypeError();
+  };
+  click('重試');
+  // Offline again: the household view opened from the hint reads nothing and does not check the session itself.
+  connection(false);
+  click('返回鮮日子');
+  await waitFor(() => expect(location.pathname).toBe('/today'));
+  await screen.findByText('本機還沒有可以瀏覽的清單資料。連線後會自動載入。');
+  await act(async () => pending.reject(new TypeError()));
+  await act(async () => { await new Promise(resolve => setTimeout(resolve,20)); });
+  expect(screen.queryByText('無法連線到鮮日子。')).toBeNull();
+  expect(screen.getByText('本機還沒有可以瀏覽的清單資料。連線後會自動載入。')).toBeInTheDocument();
+  expect(readOfflineHint()?.userId).toBe(id);
+});
 test('帶 hint 離線開啟後台，重連時已登出則維持登入要求，不改為錯誤 Gate',async () => {
   offlineHint();
   connection(false);

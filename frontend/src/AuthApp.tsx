@@ -132,10 +132,10 @@ function Startup() {
   /**
    * The connection returned to an app opened offline: true when the same account is still signed in. `live()` is the
    * reconnect's own lifetime: once the network drops again during the check, its answer (200, 401 or another account)
-   * neither clears data nor replaces the session, so the next reconnect checks again (§其他掛載邊界).
+   * neither clears data nor replaces the session, so the next reconnect checks again (§其他掛載邊界). `latest()` is the
+   * read's number, taken by the caller: `false` alone cannot tell a failed check from one a newer read replaced.
    */
-  const recheck = useCallback(async (userId: string, live: () => boolean = () => true) => {
-    const latest = nextRead();
+  const checkSession = useCallback(async (latest: () => boolean, userId: string, live: () => boolean = () => true) => {
     try {
       // readStartup checks this last, right before it returns, so the session is set in the same turn it was checked.
       const signed = await readStartup(() => latest() && live());
@@ -148,6 +148,7 @@ function Startup() {
       return false;
     }
   }, []);
+  const recheck = useCallback((userId: string, live?: () => boolean) => checkSession(nextRead(), userId, live), [checkSession]);
 
   /**
    * An app opened offline knows no Google client ID. Once its session ends (a 401, signing out, deleting the account),
@@ -182,9 +183,14 @@ function Startup() {
     if (startup.mode === 'phase-one') return <Gate kind="phase-one" />;
     // A failed check (5xx, network error) leaves the hint's offline mode: online it is the retryable error Gate, offline
     // still the offline Gate. A check that already replaced the start-up (401, another account) is kept as it is.
-    if (startup.mode === 'offline') return <Gate kind="offline" retry={() => void recheck(startup.session.userId).then((same) => {
-      if (!same) setStartup((current) => current.mode === 'offline' ? { mode: 'error' } : current);
-    })} />;
+    // Only the latest check fails the Gate, and only while still on /admin: one a newer retry or reconnect replaced,
+    // or one answering after "返回鮮日子", leaves the start-up (and the offline household view) as it is.
+    if (startup.mode === 'offline') return <Gate kind="offline" retry={() => {
+      const latest = nextRead();
+      void checkSession(latest, startup.session.userId).then((same) => {
+        if (!same && latest() && isAdminPath(location.pathname)) setStartup((current) => current.mode === 'offline' ? { mode: 'error' } : current);
+      });
+    }} />;
     // Online, a failed start-up offers its retry; offline, the offline Gate retries by itself on `online` (§4.5).
     return <Gate kind={online ? 'error' : 'offline'} retry={() => {
       setStartup({ mode: 'loading' });
