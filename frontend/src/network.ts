@@ -8,9 +8,14 @@ export const UNAUTHORIZED_EVENT = 'fresh-days:unauthorized';
  * then known to be the run's own failure (the run fails, with its retry) rather than another request finding the
  * network gone (see useConnection).
  */
-export type RunCheck = (() => boolean) & { run?: () => boolean };
+export type RunCheck = (() => boolean) & { run?: () => boolean; signedOut?: true };
 /** `check`, marked as sent by the reconnect run whose `live()` is `run`. */
 export const forRun = (run: () => boolean, check: () => boolean): RunCheck => Object.assign(check, { run });
+/**
+ * `check` for a request sent while signed out (a signed-out visitor checking the sign-in again): its 401 is the expected
+ * answer, not a session ending, so it fires no unauthorized event and the caller handles it itself.
+ */
+export const signedOut = (check: () => boolean): RunCheck => Object.assign(check, { signedOut: true as const });
 
 /** fetch() rejects with a TypeError when the request never reached the server; an abort is a DOMException instead. */
 export const isNetworkError = (error: unknown) => error instanceof TypeError;
@@ -44,6 +49,6 @@ export async function currentFetch(current: RunCheck, ...request: Parameters<typ
     if (isNetworkError(error) && live()) window.dispatchEvent(new CustomEvent(NETWORK_ERROR_EVENT, { detail: current.run ?? current }));
     throw error;
   }
-  if (response.status === 401 && live()) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+  if (response.status === 401 && !current.signedOut && live()) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
   return response;
 }

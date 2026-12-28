@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import AuthApp from './AuthApp';
 import { UNAUTHORIZED_EVENT } from './network';
 
-const signedIn = { userId: 'owner-id', email: 'owner@gmail.com', canClaimLegacy: false, displayName: '小葵', avatarId: 'milk' };
+const signedIn = { isAdmin: false, userId: 'owner-id', email: 'owner@gmail.com', canClaimLegacy: false, displayName: '小葵', avatarId: 'milk' };
 const phaseTwo = { mode: 'phase-two', googleClientId: 'test-google-client' };
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
 const response = (status: number) => new Response(null, { status });
@@ -270,7 +270,12 @@ test('a Google script that fails to load replaces the empty button slot with an 
   const slot = gis().firstElementChild!;
   expect(slot.matches(hidden)).toBe(false);
 
-  const script = document.head.querySelector<HTMLScriptElement>('script[src="https://accounts.google.com/gsi/client"]')!;
+  // The script tag is added by an effect, which may run after the heading is on screen.
+  const script = await waitFor(() => {
+    const tag = document.head.querySelector<HTMLScriptElement>('script[src="https://accounts.google.com/gsi/client"]');
+    expect(tag?.onerror).toBeTypeOf('function');
+    return tag!;
+  });
   act(() => { script.onerror!(new Event('error')); });
   expect(within(gis()).getByRole('alert')).toHaveTextContent('無法載入 Google 登入，請再試一次。');
   expect(slot.matches(hidden)).toBe(true);

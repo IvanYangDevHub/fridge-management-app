@@ -1,19 +1,20 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { createBrowserRouter, RouterProvider, useNavigate } from 'react-router';
+import { createBrowserRouter, RouterProvider, useLocation, useNavigate } from 'react-router';
 import { OAUTH_AUTHORIZE_PATH } from './oauth';
 import { OAuthAuthorize, OAuthNotice } from './OAuthAuthorize';
+import { AdminEntry, AdminEntryLink, Gate, adminFlag, isAdminPath, type Check } from './adminEntry';
 import LegacyApp from './App';
 import HouseholdApp, { type AccountProfile, type HouseholdGuard, type Unresolved } from './HouseholdApp';
 import { readBack, saveJson } from './HouseholdEditors';
 import type { Release } from './householdScope';
-import { currentFetch, isNetworkError, UNAUTHORIZED_EVENT } from './network';
+import { currentFetch, isNetworkError, signedOut, UNAUTHORIZED_EVENT } from './network';
 import { isAvatarId, isDisplayName, isHouseholdName } from './profile';
 import { clearOfflineData, clearOtherAccountData, readOfflineHint, type OfflineHint } from './offlineData';
 import { UpdateContext, useServiceWorkerUpdate } from './UpdatePrompt';
 import { icons } from './ui';
+import { isSession, type Session } from './session';
 
-/** #64: the name and portrait are global to the account; an older answer may lack them, so they are optional here. */
-export type Session = { userId: string; email: string; canClaimLegacy: boolean; displayName?: string; avatarId?: string };
+export { isSession, type Session } from './session';
 type ProfileStatus = AccountProfile['status'];
 const completeProfile = (session: Session) => isDisplayName(session.displayName) && isAvatarId(session.avatarId);
 /** Takes only the profile fields a session read confirms; a field it lacks keeps what is already known. */
@@ -84,15 +85,20 @@ async function readStartup(latest: () => boolean, signal?: AbortSignal): Promise
     clearOfflineData();
     return { ...product, session: null };
   }
-  const session = await checked(current).json() as Session;
+  const session: unknown = await checked(current).json();
   if (!latest()) throw replaced();
+  // A 200 without a usable session is a failed read: it neither clears another account's data nor opens the app.
+  if (!isSession(session)) throw new Error('Invalid session');
   clearOtherAccountData(session.userId);
-  return { ...product, session };
+  return { ...product, session: { ...session, isAdmin: adminFlag(session) } };
 }
 
 const offlineStartup = (hint: OfflineHint): Startup => ({ mode: 'offline', hint, session: { userId: hint.userId, email: '', canClaimLegacy: false } });
 
 function Startup() {
+  const { pathname } = useLocation();
+  /** Subscribed here, not read at render: a failed admin start-up turns into the offline Gate when the network drops. */
+  const online = useOnline();
   const [startup, setStartup] = useState<Startup>({ mode: 'loading' });
   const [attempt, setAttempt] = useState(0);
   /**
@@ -104,6 +110,22 @@ function Startup() {
     const id = ++sessionRead.current;
     return () => id === sessionRead.current;
   };
+  /**
+   * /admin opened from the offline hint: its reconnect check failed (5xx, network error). Kept apart from the start-up,
+   * so "返回鮮日子" still opens the offline household view. Every `offline` event clears it and bumps `drops`, which
+   * ends the check in flight like the household reconnect's `live()`: its answer, even a 401, neither clears the hint
+   * and the cached lists nor replaces the offline session.
+   */
+  const [adminFailed, setAdminFailed] = useState(false);
+  const drops = useRef(0);
+  useEffect(() => {
+    const drop = () => {
+      drops.current++;
+      setAdminFailed(false);
+    };
+    window.addEventListener('offline', drop);
+    return () => window.removeEventListener('offline', drop);
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -128,10 +150,10 @@ function Startup() {
   /**
    * The connection returned to an app opened offline: true when the same account is still signed in. `live()` is the
    * reconnect's own lifetime: once the network drops again during the check, its answer (200, 401 or another account)
-   * neither clears data nor replaces the session, so the next reconnect checks again (§其他掛載邊界).
+   * neither clears data nor replaces the session, so the next reconnect checks again (§其他掛載邊界). `latest()` is the
+   * read's number, taken by the caller: `false` alone cannot tell a failed check from one a newer read replaced.
    */
-  const recheck = useCallback(async (userId: string, live: () => boolean = () => true) => {
-    const latest = nextRead();
+  const checkSession = useCallback(async (latest: () => boolean, userId: string, live: () => boolean = () => true) => {
     try {
       // readStartup checks this last, right before it returns, so the session is set in the same turn it was checked.
       const signed = await readStartup(() => latest() && live());
@@ -144,6 +166,7 @@ function Startup() {
       return false;
     }
   }, []);
+  const recheck = useCallback((userId: string, live?: () => boolean) => checkSession(nextRead(), userId, live), [checkSession]);
 
   /**
    * An app opened offline knows no Google client ID. Once its session ends (a 401, signing out, deleting the account),
@@ -172,6 +195,29 @@ function Startup() {
     if (startup.mode === 'phase-one') return <OAuthNotice kind="legacy" />;
     if (startup.mode === 'disconnected') return <OAuthNotice kind="offline" retry={() => recheck('')} />;
     if (startup.mode === 'offline') return <OAuthNotice kind="offline" retry={() => recheck(startup.session.userId)} />;
+  }
+  if (isAdminPath(pathname) && startup.mode !== 'phase-two') {
+    if (startup.mode === 'loading') return <Gate kind="boot" />;
+    if (startup.mode === 'phase-one') return <Gate kind="phase-one" />;
+    // A failed check (5xx, network error) keeps the hint's offline start-up and shows the retryable error Gate until
+    // the network drops. A check that already replaced the start-up (401, another account) is kept as it is. Only the
+    // latest check on a connection that has not dropped since fails the Gate, and only while still on /admin: one a
+    // newer retry or reconnect replaced, or one answering after "返回鮮日子", changes nothing. Pressed while still
+    // offline, "重試" checks nothing: the offline Gate stays, with its `online` listener checking once connected.
+    if (startup.mode === 'offline') return <Gate kind={adminFailed ? 'error' : 'offline'} retry={() => {
+      if (!navigator.onLine) return;
+      const latest = nextRead();
+      const drop = drops.current;
+      const live = () => drop === drops.current;
+      void checkSession(latest, startup.session.userId, live).then((same) => {
+        if (!same && latest() && live() && isAdminPath(location.pathname)) setAdminFailed(true);
+      });
+    }} />;
+    // Online, a failed start-up offers its retry; offline, the offline Gate retries by itself on `online` (§4.5).
+    return <Gate kind={online ? 'error' : 'offline'} retry={() => {
+      setStartup({ mode: 'loading' });
+      setAttempt((current) => current + 1);
+    }} />;
   }
   if (startup.mode === 'phase-one') return <LegacyApp />;
   // Signing in, signing out, deleting the account or a 401 replaces every session read still in flight: a start-up
@@ -206,6 +252,13 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck, onSe
   const [profileStatus, setProfileStatus] = useState<ProfileStatus>('ready');
   /** Bumped whenever the signed-in account changes or ends: answers to older requests are then ignored. */
   const generation = useRef(0);
+  const { pathname } = useLocation();
+  const [check, setCheck] = useState<Check>('idle');
+  const adminRead = useRef(0);
+  function resetCheck() {
+    adminRead.current++;
+    setCheck('idle');
+  }
   /** Bumped by every profile read and save, so only the latest one is applied. */
   const profileRequest = useRef(0);
   /** Numbers every profile PUT: only the latest one's answer is merged. */
@@ -222,6 +275,7 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck, onSe
   const [givenSession, setGivenSession] = useState(initialSession);
   if (initialSession !== givenSession) {
     generation.current++;
+    resetCheck();
     profileRequest.current++;
     setGivenSession(initialSession);
     setSession(initialSession);
@@ -271,25 +325,49 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck, onSe
     setSession((current) => current && owns(current) ? change(current) : current);
   }
 
-  /** Reads the session again for a profile the Google answer left incomplete (once, or when the family retries). */
-  const readProfile = useCallback(async (userId: string) => {
-    const request = ++profileRequest.current;
-    /** Signing out or in replaces this read: its 401 or lost connection then says nothing about the app now. */
-    const current = () => request === profileRequest.current;
-    setProfileStatus('pending');
+  // Another tab may already have signed in the server's account: only data of any other account is cleared.
+  const onMismatch = useCallback((serverUserId: string) => {
+    clearOtherAccountData(serverUserId);
+    dropStep();
+    generation.current++;
+    adminRead.current++;
+    profileRequest.current++;
+    setCheck('mismatch');
+    setProfileStatus('failed');
+  }, []);
+
+  // A profile save supersedes the profile fields, but not the permission check on the same GET.
+  const readProfile = useCallback(async (userId: string, profile = true) => {
+    const id = ++adminRead.current;
+    const request = profile ? ++profileRequest.current : undefined;
+    const ownsProfile = () => request === profileRequest.current;
+    const current = () => id === adminRead.current || ownsProfile();
+    setCheck('pending');
+    if (profile) setProfileStatus('pending');
     try {
       const response = await currentFetch(current, '/api/auth/session', { cache: 'no-store' });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const read = await response.json() as Session;
+      const read: unknown = await checked(response).json();
+      // Without a usable session the read establishes no account: a failed check, never an account switch.
+      if (!isSession(read)) throw new Error('Invalid session');
       if (!current()) return;
-      if (read.userId !== userId) throw new Error('another account');
-      // The request number changes with every sign-in and sign-out, so this is still the account that asked.
-      setSession((current) => mergeProfile(current!, read));
-      setProfileStatus('ready');
+      if (read.userId !== userId) {
+        onMismatch(read.userId);
+        return;
+      }
+      if (id === adminRead.current) {
+        const flag = adminFlag(read) ?? sessionNow.current?.isAdmin;
+        updateSession(c => c.userId === userId, c => ({ ...c, isAdmin: flag }));
+        setCheck(flag === undefined ? 'failed' : 'idle');
+      }
+      if (ownsProfile()) {
+        setSession(c => mergeProfile(c!, read));
+        setProfileStatus('ready');
+      }
     } catch {
-      if (current()) setProfileStatus('failed');
+      if (id === adminRead.current) setCheck('failed');
+      if (ownsProfile()) setProfileStatus('failed');
     }
-  }, []);
+  }, [onMismatch]);
 
   const signIn = useCallback(async (credential: string) => {
     setBusy(true);
@@ -300,15 +378,22 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck, onSe
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ credential }),
       });
-      const signedIn = await checked(response).json() as Session;
+      const signedIn: unknown = await checked(response).json();
+      // Like the start-up and admin checks, only a usable session is a sign-in: anything else clears nothing.
+      if (!isSession(signedIn)) throw new Error('Invalid session');
       // A new sign-in, the same account's too: everything begun before belongs to the sign-in it replaced.
       onSessionChanged();
       clearOtherAccountData(signedIn.userId);
       generation.current++;
+      resetCheck();
       dropStep();
       profileRequest.current++;
+      signedIn.isAdmin = adminFlag(signedIn);
       setSession(signedIn);
-      if (completeProfile(signedIn)) setProfileStatus('ready');
+      if (completeProfile(signedIn)) {
+        setProfileStatus('ready');
+        if (signedIn.isAdmin === undefined) void readProfile(signedIn.userId, false);
+      }
       else void readProfile(signedIn.userId);
     } catch {
       setMessage(SIGN_IN_FAILED);
@@ -320,6 +405,7 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck, onSe
   function clearSession() {
     onSessionChanged();
     generation.current++;
+    resetCheck();
     profileRequest.current++;
     clearOfflineData();
     setSession(null);
@@ -589,8 +675,57 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck, onSe
   // No client ID yet (opened offline, its configuration still to come): Google Identity Services is not set up without one.
   const googleButton = !clientId && signInConfig ? <ConfigRetry failed={signInConfig.failed} retry={signInConfig.read} />
     : <GoogleButton clientId={clientId} onCredential={signIn} />;
+  if (check === 'mismatch' && !isAdminPath(pathname)) {
+    return <main className="card" role="alert">
+      <h1>登入帳號已變更</h1>
+      <p>請重新載入頁面，以目前的帳號重新確認。</p>
+      <button className="btn primary" onClick={() => location.reload()}>重新載入</button>
+    </main>;
+  }
   if (location.pathname === OAUTH_AUTHORIZE_PATH) return <OAuthAuthorize session={session} updateSession={setSession}
     message={message} signOut={signOut} signIn={<div inert={busy}>{googleButton}</div>} />;
+
+  if (isAdminPath(pathname)) {
+    const started = generation.current;
+    const current = () => started === generation.current && sessionNow.current?.userId === session?.userId;
+    async function retry() {
+      if (!navigator.onLine) return;
+      if (session) {
+        updateSession(current, c => ({ ...c, isAdmin: undefined }));
+        await readProfile(session.userId, !completeProfile(session));
+        return;
+      }
+      const id = ++adminRead.current;
+      const live = () => id === adminRead.current && current();
+      try {
+        const result = await currentFetch(signedOut(live), '/api/auth/session', { cache: 'no-store' });
+        // Still signed out: the expected answer, not an expired session. The signed-out gate and its message stay.
+        if (result.status === 401) {
+          if (!live()) return;
+          clearOfflineData();
+          resetCheck();
+          return;
+        }
+        const read: unknown = await checked(result).json();
+        if (!live()) return;
+        // Like readProfile, only a usable session is a session: a malformed answer clears nothing and is retryable.
+        if (!isSession(read)) throw new Error('invalid session');
+        clearOtherAccountData(read.userId);
+        generation.current++;
+        resetCheck();
+        setMessage('');
+        setProfileStatus('ready');
+        setSession({ ...read, isAdmin: adminFlag(read) });
+      } catch {
+        if (live()) setCheck('failed');
+      }
+    }
+    return <AdminEntry key={started} session={session} expired={message === SESSION_EXPIRED}
+      check={check} retry={retry} isCurrent={current} onMismatch={onMismatch} onForbidden={() => {
+        adminRead.current++;
+        updateSession(current, c => ({ ...c, isAdmin: false }));
+      }} />;
+  }
 
   if (session === null) {
     return <SignInPage invited={Boolean(invitationToken)} busy={busy} message={message} googleButton={googleButton} />;
@@ -641,6 +776,7 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck, onSe
             }}>取消</button>
           </div>
         </div>}
+        {session.isAdmin === true && <AdminEntryLink />}
       </>,
     }}
     legacy={session.canClaimLegacy && ((ready) => <>
