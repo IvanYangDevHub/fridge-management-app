@@ -1,0 +1,31 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest';
+import { cleanup, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { afterEach, expect, test, vi } from 'vitest';
+import { AdminEntry } from './adminEntry';
+
+const download = vi.hoisted(() => vi.fn());
+vi.mock('./admin/AdminApp', () => {
+  download();
+  throw new Error('offline chunk');
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+test('訪客與非管理員不下載模組，管理員下載失敗才顯示重新載入', async () => {
+  const props = {check: 'idle' as const, expired:false, retry:vi.fn(), isCurrent:() => true, onForbidden:vi.fn()};
+  const session = {userId:'7fb8cb16-9682-43fd-ab48-e4c0f2dbbcad', email:'ops@example.org',canClaimLegacy:false};
+  const view = render(<MemoryRouter><AdminEntry {...props} session={null}/></MemoryRouter>);
+  expect(screen.getByText('需要管理員登入')).toBeVisible();
+  view.rerender(<MemoryRouter><AdminEntry {...props} session={{...session,isAdmin:false}}/></MemoryRouter>);
+  expect(screen.getByText('沒有系統管理權限')).toBeVisible();
+  expect(download).not.toHaveBeenCalled();
+  vi.spyOn(console,'error').mockImplementation(() => {});
+  view.rerender(<MemoryRouter><AdminEntry {...props} session={{...session,isAdmin:true}}/></MemoryRouter>);
+  expect(await screen.findByText('無法載入系統管理')).toBeVisible();
+  expect(download).toHaveBeenCalledOnce();
+});

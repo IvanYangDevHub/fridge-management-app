@@ -1,0 +1,739 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest';
+import {act,cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react';
+import { MemoryRouter, createMemoryRouter, RouterProvider } from 'react-router';
+import {afterEach,beforeEach,expect,test,vi} from 'vitest';
+import AuthApp from '../AuthApp';
+import AdminApp, {normalizeSearch} from './AdminApp';
+import {adminFlag,entryKind,AdminChunkBoundary,Gate} from '../adminEntry';
+import {clampPageSize,listUrl,normQ,parsePage,transport,type UserDetail,type HouseholdDetail} from './api';
+import {dt,pct,rangeLabel,shortId,when} from './format';
+import {yScale} from './Overview';
+import {Dashboard} from './Overview';
+import {inviteAction,sessionAction,grantAction,tokenAction,reconcile,outcomeOf} from './actions';
+
+const id = '3f496cf5-7f40-497e-a375-34d74631aad0';
+const email = 'ops@example.org';
+const admin = {userId:id, email, displayName:'管理員',avatarId:'milk',canClaimLegacy:false,isAdmin:true};
+const now = '2026-12-28T16:00:00Z';
+const base = {id,createdAt:null,lastActiveAt:null};
+const role = {role:'owner',roleLabel:'爸爸',joinedAt:null};
+const profile = {displayName:'小文',avatarId:'milk',email};
+const household = {householdId:id,householdName:'小家庭'};
+const token = {id:crypto.randomUUID(),name:'測試連線',tokenPrefix:'fdm_abc',createdAt:now,lastUsedAt:null};
+const grant = {grantId:crypto.randomUUID(),clientName:'測試應用',createdAt:now,lastUsedAt:now};
+const owner = {userId:id,userEmail:email};
+const user: UserDetail = {...base,...profile,sessions:{activeCount:1,nextExpiresAt:now,latestExpiresAt:now},
+  households:[{...household,...role}],mcpTokens:[{...token,...household}],oauthGrants:[{...grant,...household}]};
+const home: HouseholdDetail = {...base,name:'小家庭',inventory:{activeCount:2,expiringSoonCount:1,expiredCount:1,consumedCount:1},
+  shopping:{pendingCount:1,completedCount:0},line:{isBound:true,bindingCount:2,boundAt:null},
+  members:[{...profile,...role,userId:id}],pendingInvitations:[{id:crypto.randomUUID(),invitedEmail:'invite@example.org',createdAt:null,expiresAt:now}],
+  mcpTokens:[{...token,...owner}],oauthGrants:[{...grant,...owner}]};
+const rows = {
+  users:{...base,...profile,householdCount:1,activeSessionCount:1,activeMcpTokenCount:1,activeOAuthGrantCount:1},
+  households:{...base,name:'小家庭',lineBound:true,memberCount:1,activeInventoryCount:2,expiringSoonCount:1,expiredCount:1,pendingShoppingCount:1,pendingInvitationCount:1},
+};
+const audit = ['revoke_user_sessions','revoke_mcp_token','revoke_oauth_grant','revoke_invitation','unknown'].map((action,i) => ({
+  id:crypto.randomUUID(),actorUserId:i ? id : null,actorEmail:email,action,targetType:['user','mcp_token','oauth_grant','invitation','new'][i],
+  targetId:id,summary:'測試摘要',createdAt:now,
+}));
+function overview(days: 14|30, active = days as number) {
+  return {days,series:Array.from({length:days},(_,i) => ({date:'2026-12-'+String(i+1).padStart(2,'0'),
+    newUsers:Number(i<active),newHouseholds:0,activeHouseholds:Number(i<active)})),recentAuditLogs:active ? audit : [],
+    kpis:{totalUsers:active,newUsers7d:0,newUsers30d:active,totalHouseholds:active,newHouseholds7d:0,newHouseholds30d:0,
+      activeHouseholds7d:0,activeHouseholds30d:active,activeInventoryCount:active,expiringSoonInventoryCount:0,expiredInventoryCount:0,
+      pendingShoppingCount:0,lineBoundHouseholdsCount:0,mcpEnabledHouseholdsCount:0,mcpActiveHouseholds7d:active}};
+}
+const json = (data: unknown,status=200) => new Response(JSON.stringify(data),{status});
+let get: (url:string) => Response|Promise<Response>;
+let post: () => Response|Promise<Response>;
+let detail: UserDetail|HouseholdDetail;
+let pageStatus: number;
+let session: typeof admin|null;
+let detailStatus: number;
+const fetcher = vi.fn(async (path:string,options?:RequestInit) => options?.method === 'POST' ? post() : get(path));
+function handle(path:string) {
+  if (path.endsWith('/config')) return json({mode:'phase-two',googleClientId:'app'});
+  if (path.endsWith('/session')) return json(session,session ? 200 : 401);
+  if (!path.startsWith('/api/admin/')) return json([]);
+  if (path.endsWith(id)) return json(detail,detailStatus);
+  const url = new URL(path,location.origin);
+  const view = url.pathname.split('/').at(-1)!;
+  const page = Number(url.searchParams.get('page'));
+  if (view === 'overview') return json(overview(Number(url.searchParams.get('days')) as 14|30),pageStatus);
+  const empty = url.searchParams.get('q') === 'none';
+  const items = view === 'audit-logs' ? audit : [rows[view as keyof typeof rows]];
+  return json({page,pageSize:20,total:empty ? 0 : 21,items:empty || page>2 ? [] : items},pageStatus);
+}
+const mounted = vi.fn();
+function start(path='/admin/users') {
+  const router = createMemoryRouter([{path:'*',element:
+    <AdminApp session={admin} mounted={mounted} isCurrent={() => true} onForbidden={vi.fn()}/>}],{initialEntries:[path]});
+  render(<RouterProvider router={router}/>);
+  return router;
+}
+function auth(path='/admin/users') {
+  history.replaceState({},'',path);
+  return render(<AuthApp/>);
+}
+const click = (text:string) => fireEvent.click(screen.getAllByText(text)[0]);
+const button = (name:string) => screen.getByRole('button',{name});
+const drawer = () => within(document.getElementById('drawer')!);
+const ask = (index=0) => fireEvent.click(document.querySelectorAll('[data-action]')[index]);
+const send = () => fireEvent.click(document.querySelector('.admin-btn-danger')!);
+const escape = () => fireEvent.keyDown(document,{key:'Escape'});
+const posts = () => fetcher.mock.calls.filter(([,o]) => o?.method === 'POST');
+function connection(online:boolean) {
+  vi.spyOn(navigator,'onLine','get').mockReturnValue(online);
+  fireEvent(window,new Event(online ? 'online':'offline'));
+}
+async function open(house=false,mobile=false) {
+  const nodes = await screen.findAllByText(house ? '小家庭':'小文');
+  fireEvent.click(nodes[Number(mobile)]);
+  await screen.findByText('基本資料');
+}
+const ready = () => waitFor(() => expect(document.querySelector('[data-action]')).toBeEnabled());
+beforeEach(() => {
+  vi.stubGlobal('ResizeObserver',class {
+    constructor(private callback: (entries:unknown[])=>void){}
+    observe(){ this.callback([{contentRect:{width:320}}]); }
+    disconnect(){}
+  });
+  vi.stubGlobal('fetch',fetcher);
+  session = admin;
+  get = handle;
+  detail = structuredClone(user);
+  detailStatus = pageStatus = 200;
+  post = () => json({revokedCount:1});
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+  vi.useRealTimers();
+  localStorage.clear();
+  sessionStorage.clear();
+});
+
+test('台北日曆、null、百分比與刻度',() => {
+  expect(dt(now)).toBe('2026/12/29 00:00');
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-12-31T15:59:00Z'));
+  expect(rangeLabel(7)).toBe('12/25–12/31');
+  vi.setSystemTime(new Date('2026-12-31T16:00:00Z'));
+  expect(rangeLabel(30)).toBe('12/3–1/1');
+  expect(rangeLabel(14)).toBe('12/19–1/1');
+  expect(shortId('abc')).toBe('abc');
+  for (const kind of ['active','created','used'] as const) for (const compact of [false,true]) {
+    expect(when(null,kind,compact)).toBeTruthy();
+    expect(when(now,kind,compact)).toBeTruthy();
+  }
+  expect(pct(1,3)).toBe('33.3%');
+  expect(pct(0,0)).toBe('—');
+  expect([0,3,4,5,17,250,NaN].map(x => yScale(x).top)).toEqual([4,4,4,6,20,300,4]);
+});
+test('URL 清洗與 API 參數',() => {
+  for (const value of ['0','-1','1.5','abc','','01','1000000',null]) expect(parsePage(value)).toBe(1);
+  expect(normQ('x'.repeat(101))).toHaveLength(100);
+  expect([0,1.8,99,NaN].map(clampPageSize)).toEqual([1,1,50,20]);
+  expect(listUrl('/api/admin/users',{page:1})).toBe('/api/admin/users?page=1&pageSize=20');
+  expect(listUrl('/api/admin/audit-logs',{q:'a',page:2})).not.toContain('q=');
+  for (const view of ['users','households','audit-logs','overview'] as const) {
+    expect(normalizeSearch(view,new URLSearchParams('q=A%00B&q=C&page=2&page=3'))).toEqual({view,
+      q:['users','households'].includes(view)?'AB':'',page:view==='overview'?1:2});
+  }
+});
+test('總覽 14/30 日、鍵盤與觸控讀值、稽核分頁',async () => {
+  start('/admin/unknown');
+  await screen.findByText('每日趨勢');
+  expect(document.querySelectorAll('.admin-kpi')).toHaveLength(8);
+  const readout = document.querySelector('#chart-readout')!;
+  const chart = document.querySelector('.admin-chart')!;
+  expect(chart.querySelectorAll('polyline')).toHaveLength(3);
+  expect(chart.querySelector('polyline')!.getAttribute('points')!.split(' ')).toHaveLength(14);
+  for (const key of ['Home','ArrowRight','ArrowLeft','End','Enter']) fireEvent.keyDown(chart,{key});
+  fireEvent.pointerDown(chart,{clientX:30});
+  expect(readout).toHaveTextContent('12/1（');
+  fireEvent.pointerMove(chart,{clientX:320});
+  expect(readout).toHaveTextContent('今天');
+  expect(document.querySelector('#chart-readout')).toBe(readout);
+  click('30 天');
+  await waitFor(() => expect(document.querySelector('polyline')!.getAttribute('points')!.split(' ')).toHaveLength(30));
+  click('表格檢視');
+  expect(document.querySelectorAll('.admin-table-trend tbody tr')).toHaveLength(30);
+  click('圖表檢視');
+  click('檢視全部稽核紀錄');
+  await screen.findByText('1 / 2');
+  fireEvent.click(button('下一頁'));
+  await screen.findByText('2 / 2');
+  fireEvent.click(button('上一頁'));
+  await screen.findByText('1 / 2');
+  expect(screen.getAllByText('帳號已刪除')).toHaveLength(1);
+});
+test('零值與單筆稀少趨勢',() => {
+  const dashboard = (days:number,active:number) => <MemoryRouter><Dashboard busy={false} change={vi.fn()}
+    data={{...overview(14,active),series:overview(14,active).series.slice(0,days)}}/></MemoryRouter>;
+  const view = render(dashboard(14,0));
+  expect(screen.getByText('趨勢資料累積中')).toBeVisible();
+  expect(document.body).not.toHaveTextContent(/NaN|Infinity/);
+  view.rerender(dashboard(1,1));
+  expect(screen.getByText(/少數幾天/)).toBeVisible();
+});
+test.each(['users','households'])('%s 搜尋、清除、IME、超界與分頁',async view => {
+  start('/admin/'+view+'?q=&page=99');
+  await screen.findByText('2 / 2');
+  const input = screen.getByRole('searchbox');
+  const edit = (value:string) => fireEvent.change(input,{target:{value}});
+  vi.useFakeTimers();
+  edit('cancel');
+  fireEvent.compositionStart(input);
+  edit('拼');
+  fireEvent.keyDown(input,{key:'Enter',keyCode:229});
+  fireEvent.submit(input.closest('form')!);
+  await act(() => vi.advanceTimersByTimeAsync(310));
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  fireEvent.compositionEnd(input);
+  await act(() => vi.advanceTimersByTimeAsync(300));
+  expect(fetcher.mock.calls.at(-1)![0]).toContain('q=%E6%8B%BC');
+  vi.useRealTimers();
+  edit('none');
+  fireEvent.submit(input.closest('form')!);
+  await screen.findByText(/找不到符合/);
+  click('清除搜尋');
+  expect(input).toHaveFocus();
+  await screen.findByText('1 / 2');
+  edit('x');
+  fireEvent.click(button('清除搜尋'));
+  fireEvent.keyDown(input,{key:'a'});
+  fireEvent.keyDown(input,{key:'Enter'});
+  fireEvent.click(button('下一頁'));
+  await screen.findByText('2 / 2');
+});
+test('400 重設、500 重試、網路中斷與空資料',async () => {
+  pageStatus = 400;
+  start('/admin/users?q=abc');
+  await screen.findByText('查詢條件無法使用');
+  pageStatus=500;
+  click('重設搜尋與分頁');
+  await screen.findByText('無法載入使用者管理');
+  get = () => {throw new TypeError();};
+  click('重試');
+  await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(3));
+  get = () => json({items:[],page:1,pageSize:20,total:0});
+  click('重新整理');
+  await screen.findByText('目前沒有使用者');
+});
+test('導覽與無原生 dialog 的背景隔離、巢狀 Escape 和焦點還原',async () => {
+  start();
+  await screen.findByText('1 / 2');
+  fireEvent.click(button('開啟選單'));
+  fireEvent.click(button('關閉選單'));
+  fireEvent.click(button('開啟選單'));
+  escape();
+  await open();
+  expect(screen.getByText('小文',{selector:'h2'})).toHaveFocus();
+  expect(document.querySelector('.admin-shell')).toHaveAttribute('aria-hidden');
+  ask();
+  expect(button('取消')).toHaveFocus();
+  fireEvent.keyDown(document,{key:'Tab',shiftKey:true});
+  expect(button('強制登出')).toHaveFocus();
+  fireEvent.keyDown(document,{key:'Tab'});
+  expect(button('取消')).toHaveFocus();
+  document.getElementById('page-title')!.focus();
+  expect(button('取消')).toHaveFocus();
+  escape();
+  expect(button('強制登出全部 Session')).toHaveFocus();
+  fireEvent.click(document.querySelector('.admin-fallback-backdrop')!);
+  expect(document.querySelector('dialog')).toBeNull();
+  expect(document.body.style.overflow).toBe('');
+});
+
+
+test.each([
+  ['sessions',0,'強制登出','已強制登出 1 個 Session'],
+  ['mcp-tokens',1,'撤銷 Token','已撤銷 MCP Token'],
+  ['oauth-grants',2,'撤銷授權','已撤銷 OAuth 授權'],
+  ['invitations',0,'撤銷邀請','已撤銷邀請'],
+] as const)('%s 確認目標、無 body、重複、404',async (path,index,cta,success) => {
+  const house = path === 'invitations';
+  const sessions = path === 'sessions';
+  detail = house ? home : user;
+  start(house ? '/admin/households' : '/admin/users');
+  await open(house,true);
+  for (const status of ['success','already','404']) {
+    post = () => status === '404' ? json({},404) : json(sessions ? {revokedCount:Number(status === 'success')} :
+      {revoked:true,alreadyRevoked:status === 'already'});
+    ask(index);
+    const modal = screen.getByRole('alertdialog');
+    expect(modal).toHaveTextContent('實際執行異動時會寫入稽核紀錄');
+    expect(modal).toHaveTextContent(house ? 'invite@example.org' : sessions ? email : '家庭 小家庭');
+    fireEvent.click(within(modal).getByText(cta));
+    await screen.findByText(status === 'success' ? success : status === '404' ? /找不到這個/ : sessions ? /目前沒有活躍中的/ : /先前已撤銷/);
+    await ready();
+    expect(posts().at(-1)![0]).toContain(sessions ? '/revoke-sessions' : '/'+path+'/');
+    expect(posts().at(-1)![1]?.body).toBeUndefined();
+    expect(document.getElementById('feedback')).toHaveFocus();
+  }
+});
+test('家庭授權只顯示前綴與擁有者，409 同步新成員與邀請',async () => {
+  detail = structuredClone(home);
+  detail.oauthGrants.push({...detail.oauthGrants[0],grantId:crypto.randomUUID(),userEmail:'other@example.org'});
+  start('/admin/households');
+  await open(true);
+  expect(drawer().getByText('fdm_abc…')).toBeVisible();
+  expect(drawer().getByText('擁有者 · 爸爸')).toBeVisible();
+  for (const i of [1,2,3]) {
+    ask(i);
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('擁有者 '+(i===3?'other@example.org':email));
+    click('取消');
+  }
+  ask();
+  post = () => {
+    detail = {...home, pendingInvitations:[],members:[{...home.members[0],displayName:'新成員',role:'member',roleLabel:null}]};
+    return json({},409);
+  };
+  send();
+  await screen.findByText('新成員');
+  expect(screen.getByText('沒有待處理的邀請。')).toBeVisible();
+  expect(document.querySelector('#feedback')).toHaveTextContent('成員與邀請清單已重新整理');
+  expect(localStorage.length+sessionStorage.length).toBe(0);
+});
+test('不存在的詳情刷新清單，404 後可關閉',async () => {
+  start();
+  detailStatus=404;
+  fireEvent.click((await screen.findAllByText('小文'))[0]);
+  await screen.findByText('關閉');
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  click('關閉');
+  detailStatus=200;
+  await open();
+  ask();
+  post = () => {detailStatus=404;return json({},404);};
+  send();
+  await screen.findByText('關閉');
+  expect(screen.getAllByText('找不到此使用者')).toHaveLength(2);
+});
+test.each([false,true])('重連後先鎖定，再取消 Session 確認（歸零 %s）',async zero => {
+  start();
+  await open();
+  ask();
+  connection(false);
+  expect(button('強制登出')).toBeDisabled();
+  expect(button('取消')).toBeEnabled();
+  if (zero) detail = {...user,sessions:{activeCount:0,nextExpiresAt:null,latestExpiresAt:null}};
+  connection(true);
+  expect(button('強制登出')).toBeDisabled();
+  await screen.findByText(/已取消原本/);
+  expect(posts()).toHaveLength(0);
+  await ready();
+  fireEvent.click(button('關閉提示'));
+  ask(1);
+  connection(false);
+  detailStatus=500;
+  connection(true);
+  await screen.findByText(/無法取得最新狀態/);
+  expect(button('撤銷 Token')).toBeDisabled();
+  connection(false);
+  detailStatus=200;
+  connection(true);
+  await waitFor(() => expect(button('撤銷 Token')).toBeEnabled());
+  connection(false);
+  detail={...user,mcpTokens:[]};
+  connection(true);
+  await screen.findByText(/此項目已不在有效清單中/);
+});
+test.each([[500,200],[500,500],[200,200],[200,500]])('POST %s 刷新途中關閉提示，GET %s 不復活提示或搶焦點',async (status,reload) => {
+  start();
+  await open();
+  ask();
+  post = () => { detailStatus=500; return json({revokedCount:1},status); };
+  send();
+  const retry = await drawer().findByRole('button',{name:status===500?'重新整理狀態':'重新整理'});
+  expect(drawer().getByText('強制登出全部 Session')).toBeDisabled();
+  const deferred = defer();
+  get = path => path.endsWith(id) ? deferred.promise : handle(path);
+  fireEvent.click(retry);
+  fireEvent.click(button('關閉提示'));
+  expect(document.getElementById('drawer-title')).toHaveFocus();
+  const close = drawer().getByText('基本資料').closest('dialog')!.querySelector('button')!;
+  close.focus();
+  await act(async () => deferred.resolve(json({...user,displayName:'新名稱'},reload)));
+  expect(close).toHaveFocus();
+  expect(posts()).toHaveLength(1);
+  expect(document.getElementById('feedback')).toBeNull();
+  if (reload===500) {
+    expect(document.getElementById('sync-banner')).toHaveTextContent('尚未取得最新資料，為避免依舊資料操作，支援動作仍暫停。請重新整理後再試。');
+    detailStatus=200;
+    get=handle;
+    fireEvent.click(drawer().getByText('重新整理'));
+  } else expect(screen.getByText('新名稱')).toBeVisible();
+  await ready();
+});
+test('pending 連點、Escape、斷線與不明結果只重新 GET',async () => {
+  const router = start();
+  await open();
+  const deferred = defer();
+  post = () => deferred.promise;
+  ask();
+  send(); send(); escape();
+  await act(async () => {await router.navigate('/admin');});
+  expect(router.state.location.pathname).toBe('/admin/users');
+  expect(document.getElementById('confirm-status')).toHaveFocus();
+  expect(posts()).toHaveLength(1);
+  connection(false);
+  await act(async () => deferred.reject(new TypeError()));
+  expect(document.querySelector('#feedback')).toHaveTextContent('連線中斷，無法確認撤銷結果');
+  expect(drawer().getByText('重新整理狀態')).toBeDisabled();
+  detailStatus=500;
+  connection(true);
+  await screen.findByText('無法重新整理狀態');
+  detailStatus=200;
+  fireEvent.click(drawer().getByText('重新整理狀態'));
+  await screen.findByText(/仍有活躍 Session/);
+  expect(posts()).toHaveLength(1);
+  ask();
+  vi.spyOn(navigator,'onLine','get').mockReturnValue(false);
+  send();
+  await screen.findByText('目前離線，撤銷未送出');
+  expect(posts()).toHaveLength(1);
+});
+test('撤銷狀態分類、重新驗證指紋與不明結果',() => {
+  const sessionTarget=sessionAction(user);
+  const invitation=inviteAction(home.pendingInvitations[0]);
+  const mcp=tokenAction(user.mcpTokens[0]);
+  const oauth=grantAction(user.oauthGrants[0]);
+  for (const target of [sessionTarget,invitation,mcp,oauth]) {
+    expect(outcomeOf(target,{status:500,body:{revokedCount:0}}).unsure).toBe(target);
+    expect(reconcile(target,null,true)?.title).toContain('已取消');
+    expect(reconcile(target,null,false)?.title).toContain('狀態已重新整理');
+  }
+  expect(reconcile(invitation,home,true)).toBeUndefined();
+  expect(reconcile(oauth,user,false)?.title).toContain('仍然有效');
+  expect(reconcile(sessionTarget,{...user,sessions:{...user.sessions,activeCount:0}},false)?.title).toContain('目前沒有');
+  expect(reconcile(oauth,{...user,oauthGrants:[{...user.oauthGrants[0],clientName:'不同'}]},true)?.title).toContain('狀態已變更');
+});
+test('舊 GET、失效世代及網路例外不覆蓋新資料',async () => {
+  const api = transport(()=>true,vi.fn());
+  const event = vi.fn();
+  window.addEventListener('fresh-days:unauthorized',event);
+  const deferred=defer();
+  get=()=>deferred.promise;
+  const first=api.request('/api/admin/users','page');
+  get=handle;
+  deferred.resolve(json({},401));
+  const next=api.request('/api/admin/users','page');
+  expect(await first).toBeUndefined();
+  expect((await next)?.status).toBe(200);
+  api.stop();
+  expect(await api.request('/test')).toBeUndefined();
+  expect(event).not.toHaveBeenCalled();
+  window.removeEventListener('fresh-days:unauthorized',event);
+});
+
+function defer() {
+  let resolve!: (r: Response) => void, reject!: (e: Error) => void;
+  const promise = new Promise<Response>((yes,no) => {resolve=yes;reject=no;});
+  return {resolve,reject,promise};
+}
+
+test('未登入與過期、重新檢查登入狀態、非管理員不讀取後台',async () => {
+  session=null;
+  auth();
+  await screen.findByText('需要管理員登入');
+  click('重新檢查登入狀態');
+  await screen.findByText('登入已過期');
+  get=()=>json({},500);
+  click('重新檢查登入狀態');
+  await screen.findByText('無法確認管理員身分');
+  get=handle;
+  session={...admin,isAdmin:false};
+  click('重試');
+  await screen.findByText('沒有系統管理權限');
+  expect(fetcher.mock.calls.every(([path]) => !path.startsWith('/api/admin/'))).toBe(true);
+  expect(document.getElementById('gate-title')).toHaveFocus();
+});
+test('前台入口、已掛載離線、動作中權限移除清除 modal',async () => {
+  auth('/household');
+  fireEvent.click(await screen.findByRole('link',{name:'系統管理'}));
+  await screen.findByText('每日趨勢');
+  expect(location.pathname).toBe('/admin');
+  click('使用者管理');
+  await open();
+  connection(false);
+  expect(screen.getByText('基本資料')).toBeInTheDocument();
+  connection(true);
+  await ready();
+  post=()=>json({},403);
+  ask();send();
+  await screen.findByText('沒有系統管理權限');
+  expect(document.querySelector('dialog')).toBeNull();
+  expect(document.getElementById('gate-title')).toHaveFocus();
+  expect(document.body.style.overflow).toBe('');
+  click('返回鮮日子');
+  await waitFor(() => expect(location.pathname).not.toMatch(/^\/admin/));
+  expect(screen.queryByRole('link',{name:'系統管理'})).toBeNull();
+});
+test.each(['POST','GET'])('%s 401 統一中性提示',async stage => {
+  auth();
+  await open();
+  post=()=>{detailStatus=401; return json({revokedCount:1},stage==='POST'?401:200);};
+  ask();send();
+  await screen.findByText('登入已過期');
+  expect(document.body).toHaveTextContent('重新登入後，請先重新整理並確認最新的操作狀態再繼續。');
+  expect(document.querySelector('dialog')).toBeNull();
+});
+test('首次無離線提示、重連、啟動失敗與 phase one',async () => {
+  connection(false);
+  get=()=>{throw new TypeError();};
+  auth();
+  await screen.findByText('系統管理需要網路連線');
+  connection(true);
+  await screen.findByText('無法確認管理員身分');
+  get=()=>json({mode:'phase-one'});
+  click('重試');
+  await screen.findByText('此環境未啟用帳號登入');
+});
+test('缺欄位、字串都不授權，錯誤可重試，帳號變更需重新載入',async () => {
+  get=path=>path.endsWith('/session') ? json({...admin,isAdmin:'true'}) : handle(path);
+  auth();
+  await screen.findByText('無法確認管理員身分');
+  get=()=>json({},500);
+  click('重試');
+  await screen.findByText('無法確認管理員身分');
+  get=()=>json({...admin,userId:'other'});
+  click('重試');
+  await screen.findByText('登入帳號已變更');
+  connection(false);
+  expect(button('重新載入')).toBeDisabled();
+});
+test('載入失敗 boundary 與授權優先序',() => {
+  const error=vi.spyOn(console,'error').mockImplementation(()=>{});
+  function Broken():never { throw new Error('admin-chunk'); }
+  render(<MemoryRouter><AdminChunkBoundary><Broken/></AdminChunkBoundary></MemoryRouter>);
+  expect(screen.getByText('無法載入系統管理')).toBeInTheDocument();
+  click('重新載入');
+  expect(error).toHaveBeenCalled();
+  expect(()=>AdminChunkBoundary.getDerivedStateFromError(new Error('other'))).toThrow('other');
+  for(const isAdmin of [true,false,undefined]) {
+    const s={...admin,isAdmin};
+    expect(adminFlag(s)).toBe(isAdmin);
+    for(const check of ['mismatch','pending','idle','failed'] as const) {
+      for(const online of [true,false]) for(const mounted of [true,false]) {
+        expect(entryKind(online,mounted,{session:s,check,expired:false})).toBe(check==='mismatch'?'account':
+          !online&&!mounted?'offline':isAdmin===true?'app':isAdmin===false?'403':check==='failed'?'error':'boot');
+      }
+    }
+  }
+});
+test('離線 Gate 可重試',() => {
+  const retry=vi.fn();
+  render(<MemoryRouter><Gate kind="offline" retry={retry}/></MemoryRouter>);
+  click('重試');
+  expect(retry).toHaveBeenCalledTimes(1);
+});
+test('原生 CloseWatcher 重開並還原堆疊',async () => {
+  const proto=Object.getPrototypeOf(document.createElement('dialog'));
+  const showModal=vi.fn(function(this:HTMLElement){this.setAttribute('open','');});
+  const close=vi.fn(function(this:HTMLElement){this.removeAttribute('open');});
+  Object.assign(proto,{showModal,close});
+  try {
+    start();
+    await open();
+    ask();
+    const modal=document.getElementById('confirm')!;
+    const base=document.getElementById('drawer')!;
+    await act(async()=>base.removeAttribute('open'));
+    expect(base).toHaveAttribute('open');
+    expect(modal).toHaveAttribute('open');
+    fireEvent(modal,new Event('close'));
+    fireEvent(modal,new Event('cancel',{cancelable:true}));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    fireEvent.click(base);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  } finally {
+    delete proto.showModal;
+    delete proto.close;
+  }
+});
+
+
+test('無網路進入後台，重連後載入、失敗重試與稽核空狀態',async () => {
+  connection(false);
+  start('/admin/audit?q=bad');
+  await screen.findByText('目前離線');
+  pageStatus=500;
+  connection(true);
+  await screen.findByText('已恢復連線，但資料未能重新整理');
+  connection(false);
+  get=()=>json({items:[],page:1,pageSize:20,total:0});
+  connection(true);
+  await screen.findByText('目前沒有稽核紀錄');
+});
+test('總覽重設參數',async () => {
+  pageStatus=400;
+  start('/admin/overview');
+  await screen.findByText('重設搜尋與分頁');
+  pageStatus=200;
+  click('重設搜尋與分頁');
+  await screen.findByText('每日趨勢');
+  pageStatus=400;
+  click('30 天');
+  await screen.findByText('查詢條件無法使用');
+  pageStatus=200;
+  click('重設搜尋與分頁');
+  await waitFor(()=>expect(fetcher.mock.calls.at(-1)![0]).toContain('days=14'));
+});
+test('未綁定、單一綁定與已刪除家庭，支援 inert',async () => {
+  Object.defineProperty(HTMLElement.prototype,'inert',{configurable:true,value:false});
+  try {
+    get=path=>path.includes('households?') ? json({items:[{...rows.households,lineBound:false,createdAt:now}],total:1,page:1,pageSize:20}) : handle(path);
+    detail={...home,createdAt:now,lastActiveAt:now,line:{isBound:false,bindingCount:0,boundAt:null},members:[{...home.members[0],role:'guest'}]};
+    start('/admin/households');
+    await open(true);
+    expect(drawer().getByText('未綁定')).toBeInTheDocument();
+    expect(document.querySelector('.admin-shell')).toHaveAttribute('inert');
+    detail={...home,line:{isBound:true,bindingCount:1,boundAt:now}};
+    connection(false);connection(true);
+    await screen.findByText(/綁定時間：2026/);
+    detailStatus=404;
+    connection(false);connection(true);
+    await screen.findByText('關閉');
+    click('關閉');
+    detailStatus=500;
+    fireEvent.click(screen.getAllByText('小家庭')[0]);
+    await screen.findByText('無法載入詳情');
+    fireEvent.click(button('關閉詳情'));
+  } finally { Reflect.deleteProperty(HTMLElement.prototype,'inert'); }
+});
+test('離線競態阻擋開窗，pending 期間重連與底層關閉皆不重送',async () => {
+  start();
+  await open();
+  vi.spyOn(navigator,'onLine','get').mockReturnValue(false);
+  ask();
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+  vi.restoreAllMocks();
+  ask();
+  fireEvent.click(document.getElementById('drawer')!);
+  const deferred=defer();
+  post=()=>deferred.promise;
+  send();
+  connection(false);connection(true);
+  fireEvent.click(document.getElementById('drawer')!);
+  expect(posts()).toHaveLength(1);
+  await act(async()=>deferred.resolve(json({revokedCount:2})));
+  await ready();
+});
+test('已有 hint 離線啟動重讀 session',async () => {
+  localStorage.setItem('fresh-days-offline-hint',JSON.stringify({v:1,userId:id,householdId:id,householdName:'假日',savedAt:Date.now()}));
+  get=()=>{throw new TypeError();};
+  auth();
+  await screen.findByText('系統管理需要網路連線');
+  get=handle;
+  click('重試');
+  await screen.findByText('1 / 2');
+});
+test('已登入的前台離線點入口，首次不下載後台資料',async () => {
+  auth('/household');
+  const link=await screen.findByRole('link',{name:'系統管理'});
+  vi.spyOn(navigator,'onLine','get').mockReturnValue(false);
+  fireEvent.click(link);
+  await screen.findByText('系統管理需要網路連線');
+  click('重試');
+  expect(fetcher.mock.calls.every(([p])=>!p.startsWith('/api/admin/'))).toBe(true);
+  connection(true);
+  await screen.findByText('每日趨勢');
+});
+test('重複檢查登入只採最後回應',async () => {
+  session=null;
+  auth();
+  await screen.findByText('需要管理員登入');
+  const deferred=defer();
+  get=()=>deferred.promise;
+  click('重新檢查登入狀態');
+  session=admin;
+  get=handle;
+  click('重新檢查登入狀態');
+  await screen.findByText('1 / 2');
+  await act(async()=>deferred.resolve(json({...admin,isAdmin:false})));
+  expect(screen.getByText('1 / 2')).toBeVisible();
+});
+function google() {
+  let sign!: () => void;
+  vi.stubGlobal('google',{accounts:{id:{
+    initialize:({callback}:{callback:(input:object)=>void})=>{sign=()=>callback({credential:''});},
+    renderButton:(node:HTMLElement)=>{const b=document.createElement('button'); b.onclick=sign; b.textContent='登入測試';node.append(b);},
+  }}});
+  session=null;
+  auth('/household');
+}
+test.each([true,false])('登入 profile 完整 %s，缺管理權限補讀',async complete => {
+  google();
+  await screen.findByText('登入測試');
+  const deferred=defer();
+  post=()=>json({...admin,isAdmin:undefined,displayName:complete?'管理員':undefined});
+  get=p=>p.endsWith('/session') ? deferred.promise : handle(p);
+  click('登入測試');
+  await screen.findByText('登出');
+  expect(screen.queryByText('系統管理')).toBeNull();
+  await act(async()=>deferred.resolve(json(admin)));
+  await screen.findByRole('link',{name:'系統管理'});
+});
+test('profile 不完整且權限已知，帳號不符後重試不得繼承權限',async () => {
+  google();
+  await screen.findByText('登入測試');
+  post=()=>json({...admin,displayName:undefined});
+  get=p=>p.endsWith('/session') ? json({...admin,userId:'other'}) : handle(p);
+  click('登入測試');
+  await screen.findByText('重試');
+  get=p=>p.endsWith('/session') ? json({},500) : handle(p);
+  click('重試');
+  await screen.findByText('重試');
+  session=admin;
+  get=handle;
+  click('重試');
+  await waitFor(()=>expect(screen.queryByText('重試')).toBeNull());
+  expect(screen.queryByText('系統管理')).toBeNull();
+  history.pushState({},'','/admin');
+  fireEvent.popState(window);
+  await screen.findByText('登入帳號已變更');
+});
+
+test('重連事件與確認同一輪發生時不送出', async () => {
+  start();
+  await open();
+  ask();
+  act(() => {
+    window.dispatchEvent(new Event('online'));
+    document.querySelector<HTMLButtonElement>('.admin-btn-danger')!.click();
+  });
+  await screen.findByText('已取消原本的強制登出確認');
+  expect(posts()).toHaveLength(0);
+});
+test('登出後才抵達的補讀失敗不覆蓋新狀態',async () => {
+  google();
+  await screen.findByText('登入測試');
+  const deferred=defer();
+  post=()=>json({...admin,isAdmin:undefined});
+  get=p=>p.endsWith('/session') ? deferred.promise : handle(p);
+  click('登入測試');
+  await screen.findByText('登出');
+  click('登出');
+  await screen.findByText('登入測試');
+  await act(async()=>deferred.reject(new TypeError()));
+  expect(screen.queryByText('系統管理')).toBeNull();
+});
+test('缺漏或不合契約的成功回應不宣稱已執行',async () => {
+  const sessionTarget=sessionAction(user);
+  const grantTarget=grantAction(user.oauthGrants[0]);
+  for (const target of [sessionTarget,grantTarget]) {
+    for (const body of [null,{revokedCount:-1},{revokedCount:1.5},{revoked:false},{revoked:true}]) {
+      expect(outcomeOf(target,{status:200,body:body as never}).unsure).toBe(target);
+    }
+  }
+  const api=transport(()=>true,vi.fn());
+  for (const value of [null,'bad']) {
+    get=()=>json(value);
+    expect((await api.request('/api/admin/users','page'))?.status).toBe(0);
+  }
+});

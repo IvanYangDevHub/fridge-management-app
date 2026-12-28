@@ -42,7 +42,7 @@ test('Google sign-in submits the credential and lets the eligible owner claim an
   const initialize = installGoogle();
   let signedInYet = false;
   let claimed = false;
-  const profile = { ...signedIn, displayName: '小葵', avatarId: 'milk' };
+  const profile = { ...signedIn, isAdmin: false, displayName: '小葵', avatarId: 'milk' };
   const legacyHousehold = { id: 'legacy-id', name: '舊家庭', role: 'owner' };
   const fetcher = vi.fn(async (path: string, options?: RequestInit) => {
     switch (`${options?.method ?? 'GET'} ${path}`) {

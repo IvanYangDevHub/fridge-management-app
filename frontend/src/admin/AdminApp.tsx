@@ -1,0 +1,169 @@
+import { useLayoutEffect, useState, type ReactNode } from 'react';
+import { Link, Navigate, useLocation, useSearchParams } from 'react-router';
+import type { Session } from '../AuthApp';
+import { icon } from './icons';
+import { UNAUTHORIZED_EVENT } from '../network';
+import { listUrl, normQ, parsePage, transport, type Api, type Overview } from './api';
+import { Dashboard } from './Overview';
+import { type Change, type Listing, type Query, List, Search } from './Lists';
+import { Skeleton, fmtTime } from './format';
+import { Modal } from './Modal';
+import { Drawer } from './Drawer';
+import './admin.css';
+
+const views = [
+  ['overview','數據總覽','總覽','overview','/admin','全站彙總指標，不含任何家庭的食材或採買明細'],
+  ['users','使用者管理','使用者','users','/admin/users','查詢帳號、所屬家庭與登入授權狀態'],
+  ['households','家庭管理','家庭','home','/admin/households','僅顯示家庭中繼資料與彙總數量，不含食材或採買品項'],
+  ['audit-logs','稽核紀錄','稽核','log','/admin/audit-logs','所有管理員支援操作，依時間新到舊（台北時間），每頁 20 筆'],
+] as const;
+type View = typeof views[number];
+type Props = {session: Session; isCurrent: () => boolean; onForbidden: () => void; mounted: (yes: boolean) => void};
+
+export function params(q: string,page: number) {
+  const result = new URLSearchParams();
+  if (q) result.set('q',q);
+  if (page > 1) result.set('page',String(page));
+  return result;
+}
+export function normalizeSearch(view: Query['view'], search: URLSearchParams) {
+  const q = view === 'users' || view === 'households' ? normQ(search.get('q')) : '';
+  const page = view === 'overview' ? 1 : parsePage(search.get('page'));
+  return {view,q,page};
+}
+
+export default function AdminApp({session,isCurrent,onForbidden,mounted}: Props) {
+  const {pathname,search} = useLocation();
+  const [api] = useState(() => transport(isCurrent,onForbidden));
+  const [menu,setMenu] = useState(false);
+  const [selected,select] = useState('');
+  const [online,setOnline] = useState(navigator.onLine);
+  const [notice,announce] = useState('');
+  const route = views.find(v => v[4] === pathname || '/admin/'+v[0] === pathname || (pathname === '/admin/audit' && v[0] === 'audit-logs'));
+  const [query,setQuery] = useSearchParams();
+  useLayoutEffect(() => {
+    api.start();
+    mounted(true);
+    const update = () => setOnline(navigator.onLine);
+    window.addEventListener('online',update);
+    window.addEventListener('offline',update);
+    window.addEventListener(UNAUTHORIZED_EVENT,api.stop);
+    const title = document.title, overflow = document.body.style.overflow;
+    return () => {
+      window.removeEventListener('online',update);
+      window.removeEventListener('offline',update);
+      window.removeEventListener(UNAUTHORIZED_EVENT,api.stop);
+      api.stop();
+      mounted(false);
+      document.title = title;
+      document.body.style.overflow = overflow;
+    };
+  }, []);
+  useLayoutEffect(() => { select(''); setMenu(false); },[pathname,search]);
+  if (!route) return <Navigate replace to="/admin"/>;
+  const [view,,short] = route;
+  const normalized = normalizeSearch(view,query);
+  const canonical = params(normalized.q,normalized.page).toString();
+  if (canonical !== search.slice(1)) return <Navigate replace to={{pathname,search:canonical}}/>;
+  const navLink = ([key,title,label,mark,path]: View, compact: boolean) =>
+    <Link key={key} to={path} aria-current={view === key ? 'page' : undefined} onClick={() => setMenu(false)}>
+      {icon(mark)}<span>{compact ? label : title}</span></Link>;
+  const badge = <span className="admin-badge-sys">{icon('shield')}系統管理</span>;
+  const sidebar = (sheet: boolean) => <nav className="admin-sidebar" aria-label="系統管理">
+    {sheet && <div className="admin-navsheet-close"><button className="admin-iconbtn" aria-label="關閉選單" onClick={() => setMenu(false)}>{icon('x')}</button></div>}
+    <div className="admin-brand"><span className="admin-brand-name">鮮日子</span>{badge}</div>
+    <ul className="admin-nav">{views.map(v => <li key={v[0]}>{navLink(v,false)}</li>)}</ul>
+    <div className="admin-side-foot"><p className="admin-side-who"><strong>{session.displayName}</strong>{session.email}</p>
+      <Link className="admin-back" to="/today">{icon('back')}返回鮮日子</Link></div></nav>;
+  return <div className="admin-root">
+    <a className="admin-skip" href="#admin-main">跳到主要內容</a>
+    <div className="admin-shell">{sidebar(false)}<div className="admin-col">
+      <header className="admin-topbar">
+        <button className="admin-iconbtn admin-menu-btn" aria-label="開啟選單" aria-haspopup="dialog" onClick={() => setMenu(true)}>{icon('menu')}</button>
+        <div className="admin-topbar-title">{badge}<span>{short}</span></div>
+        <Link className="admin-back" to="/today" aria-label="返回鮮日子">{icon('back')}<span>鮮日子</span></Link>
+      </header>
+      <main id="admin-main" tabIndex={-1} className="admin-main"><div className="admin-main-inner">
+        {!online && <div className="admin-banner admin-banner-warn" role="status">{icon('offline')}<div className="admin-banner-text">
+          <strong>目前離線</strong>畫面顯示離線前載入的資料，可能不是最新；撤銷等支援動作已暫停，恢復連線後會自動重新整理。</div></div>}
+        <Page key={view} api={api} route={route} query={normalized} change={(q,page,replace) => setQuery(params(q,page),{replace})}
+          online={online} selected={selected} select={select} announce={announce}/>
+      </div></main>
+    </div><nav className="admin-tabbar" aria-label="系統管理分頁">{views.map(v => navLink(v,true))}</nav></div>
+    {menu && <Modal id="navsheet" close={() => setMenu(false)} restore=".admin-menu-btn">{sidebar(true)}</Modal>}
+    <div className="admin-sr" aria-live="polite">{notice}</div>
+  </div>;
+}
+
+type PageProps = {api: Api; route: View; query: Query; change: Change; online: boolean;
+  selected: string; select: (id: string) => void; announce: (text: string) => void};
+
+function Page({api,route,query,change,online,selected,select,announce}: PageProps) {
+  const {view,q,page} = query;
+  const [,title,,,,subtitle] = route;
+  const [days,setDays] = useState(14);
+  const [data,setData] = useState<Overview|Listing>();
+  const [error,setError] = useState(0);
+  const [busy,setBusy] = useState(false);
+  const [updated,setUpdated] = useState('');
+  const url = view === 'overview' ? '/api/admin/overview?days='+days : listUrl(`/api/admin/${view}`,{q,page});
+  async function refresh() {
+    setBusy(true);
+    setError(0);
+    const answer = await api.request<Overview|Listing>(url,'page');
+    if (!answer) return false;
+    setBusy(false);
+    if (answer.status !== 200) { setError(answer.status || 500); return false; }
+    const result = answer.body!;
+    if ('items' in result && !result.items.length && page > Math.max(1,Math.ceil(result.total/result.pageSize))) {
+      change(q,Math.max(1,Math.ceil(result.total/result.pageSize)),true);
+      return false;
+    }
+    setData(result);
+    setUpdated(fmtTime.format(new Date()));
+    return true;
+  }
+  useLayoutEffect(() => {
+    document.title = title+' · 系統管理 · 鮮日子';
+    window.scrollTo(0,0);
+    document.getElementById('page-title')!.focus();
+  }, []);
+  useLayoutEffect(() => {
+    api.start();
+    if (navigator.onLine) void refresh();
+    return () => api.cancel('page');
+  },[url]);
+  useLayoutEffect(() => {
+    const connected = async () => {
+      if (!selected) announce(await refresh() ? '已恢復連線，資料已重新整理' : '已恢復連線，但資料未能重新整理');
+    };
+    window.addEventListener('online',connected);
+    return () => window.removeEventListener('online',connected);
+  },[url,selected]);
+
+  function reset() {
+    if (days !== 14) setDays(14);
+    else if (q || page !== 1) change('',1,true);
+    else void refresh();
+    (document.getElementById('admin-q') ?? document.getElementById('page-title')!).focus();
+  }
+  let body: ReactNode;
+  if (data && 'series' in data) body = <Dashboard data={data} change={setDays} busy={busy}/>;
+  else if (view !== 'overview') body = <section className="admin-card admin-tablecard" aria-busy={busy}>
+    {data && <List view={view} data={data} q={q} change={change} selected={selected} open={select}/>}</section>;
+  return <>
+    <div className="admin-pagehead"><div><h1 id="page-title" tabIndex={-1}>{title}</h1><p>{subtitle}</p></div>
+      <div className="admin-pagehead-tools">{updated && <span className="admin-updated">更新於 {updated}</span>}
+        <button className="admin-btn admin-btn-secondary" disabled={!online || busy || error === 400} onClick={() => void refresh()}>
+          {busy ? <span className="admin-spinner"/> : icon('refresh')}重新整理</button></div></div>
+    {(view === 'users' || view === 'households') && <Search query={query} change={change}/>}
+    {!!error && <div className="admin-banner admin-banner-error" role="alert">{icon('alert')}{error === 400 ? <>
+      <div className="admin-banner-text"><strong>查詢條件無法使用</strong>搜尋字詞或頁碼不符合伺服器接受的格式。請重設搜尋與分頁後再查詢，系統不會自動重送相同條件。</div>
+      <button className="admin-btn admin-btn-secondary" onClick={reset}>重設搜尋與分頁</button></> : <>
+      <div className="admin-banner-text"><strong>無法載入{title}</strong>伺服器暫時沒有回應，請稍後再試。已載入的資料不會被清除。</div>
+      <button className="admin-btn admin-btn-secondary" disabled={!online} onClick={() => void refresh()}>重試</button></>}</div>}
+    {!data && busy ? <Skeleton count={8} overview={view === 'overview'}/> : body}
+    {selected && <Drawer key={selected} view={view} id={selected} close={() => select('')} api={api}
+      refresh={refresh} busy={busy} online={online} announce={announce}/>}
+  </>;
+}

@@ -1,0 +1,106 @@
+import { currentFetch } from "../network";
+export type ISO = string;                      // UTC ISO 8601（DateTimeOffset）
+export type Guid = string;
+// GET /api/admin/overview?days=14|30
+// NH-6：逐欄顯式型別，可直接貼進 strict: true 的 frontend/tsconfig.json（無 implicit any）。後端為 Int64，前端數量皆 < 2^53。
+export type Kpis = {
+  totalUsers: number; newUsers7d: number; newUsers30d: number;
+  totalHouseholds: number; newHouseholds7d: number; newHouseholds30d: number;
+  activeHouseholds7d: number; activeHouseholds30d: number;
+  activeInventoryCount: number; expiringSoonInventoryCount: number; expiredInventoryCount: number;
+  pendingShoppingCount: number; lineBoundHouseholdsCount: number;
+  mcpEnabledHouseholdsCount: number; mcpActiveHouseholds7d: number;
+}; // 15 欄
+export type SeriesPoint = { date: string /* YYYY-MM-DD，台北日曆日 */; newUsers: number; newHouseholds: number; activeHouseholds: number };
+/** PR #72 AdminActions.cs 目前寫入的四種值；`(string & {})` 保留未知值（前向相容）又不會讓已知值的自動完成消失。 */
+export type AuditAction = 'revoke_user_sessions' | 'revoke_mcp_token' | 'revoke_oauth_grant' | 'revoke_invitation';
+export type AuditTargetType = 'user' | 'mcp_token' | 'oauth_grant' | 'invitation';
+export type AuditLog = { id: Guid; actorUserId: Guid | null /* 管理員帳號已刪除 → null；actorEmail 仍保留 */; actorEmail: string;
+  action: AuditAction | (string & {}); targetType: AuditTargetType | (string & {}); targetId: string; summary: string; createdAt: ISO /* 非 null */ };
+export const ACTION_LABEL: Record<AuditAction, string> = { revoke_user_sessions: '強制登出 Session', revoke_mcp_token: '撤銷 MCP Token', revoke_oauth_grant: '撤銷 OAuth 授權', revoke_invitation: '撤銷邀請' };
+export const TARGET_LABEL: Record<AuditTargetType, string> = { user: '使用者', mcp_token: 'MCP Token', oauth_grant: 'OAuth 授權', invitation: '邀請' };
+/** 未知值 → null：呼叫端改以原字串、等寬、虛線 tag 顯示（§6.4）。 */
+export const actionLabel = (a: string): string | null => Object.hasOwn(ACTION_LABEL, a) ? ACTION_LABEL[a as AuditAction] : null;
+export const targetLabel = (t: string): string | null => Object.hasOwn(TARGET_LABEL, t) ? TARGET_LABEL[t as AuditTargetType] : null;
+export type Overview = { days: 14 | 30; kpis: Kpis; series: SeriesPoint[] /* 長度＝days，最後一筆＝今天 */; recentAuditLogs: AuditLog[] /* ≤10 */ };
+export type Page<T> = { items: T[]; total: number; page: number; pageSize: number };
+
+// GET /api/admin/users → Page<UserRow>
+export type UserRow = { id: Guid; email: string; displayName: string /* 後端已套用前台同款 fallback，永不為 null */; avatarId: string;
+  createdAt: ISO | null; lastActiveAt: ISO | null /* = GREATEST(users.last_active_at, 有效 MCP Token 與 OAuth 授權的最後使用) */;
+  householdCount: number; activeSessionCount: number; activeMcpTokenCount: number; activeOAuthGrantCount: number };
+
+// GET /api/admin/users/{userId}（注意：沒有 householdCount／active*Count，數量用陣列長度）
+export type UserDetail = { id: Guid; email: string; displayName: string; avatarId: string; createdAt: ISO | null; lastActiveAt: ISO | null;
+  sessions: { activeCount: number; nextExpiresAt: ISO | null /* 最近到期 min(expires_at) */; latestExpiresAt: ISO | null /* 最晚到期 max(expires_at) */ };
+  households: { householdId: Guid; householdName: string; role: 'owner' | 'member' | string; roleLabel: string | null; joinedAt: ISO | null }[];
+  mcpTokens: { id: Guid; name: string; tokenPrefix: string; householdId: Guid; householdName: string; createdAt: ISO; lastUsedAt: ISO | null }[];
+  oauthGrants: { grantId: Guid; clientName: string; householdId: Guid; householdName: string; createdAt: ISO; lastUsedAt: ISO | null }[] };
+
+// GET /api/admin/households → Page<HouseholdRow>
+export type HouseholdRow = { id: Guid; name: string; createdAt: ISO | null; lastActiveAt: ISO | null; memberCount: number;
+  activeInventoryCount: number; expiringSoonCount: number; expiredCount: number; pendingShoppingCount: number;
+  lineBound: boolean; pendingInvitationCount: number };
+
+// GET /api/admin/households/{householdId}（統計依 inventory／shopping／line 分組；沒有 memberCount／lineBound／pendingInvitationCount）
+export type HouseholdDetail = { id: Guid; name: string; createdAt: ISO | null; lastActiveAt: ISO | null;
+  inventory: { activeCount: number; expiringSoonCount: number; expiredCount: number; consumedCount: number };
+  shopping: { pendingCount: number; completedCount: number };
+  line: { isBound: boolean /* bindingCount > 0 */; boundAt: ISO | null /* max(bound_at)；上線前綁定或未綁定為 null */; bindingCount: number };
+  members: { userId: Guid; displayName: string; email: string; avatarId: string; role: string; roleLabel: string | null; joinedAt: ISO | null }[];
+  pendingInvitations: { id: Guid; invitedEmail: string; createdAt: ISO | null; expiresAt: ISO }[];
+  mcpTokens: { id: Guid; name: string; tokenPrefix: string; userId: Guid; userEmail: string; createdAt: ISO; lastUsedAt: ISO | null }[];
+  oauthGrants: { grantId: Guid; clientName: string; userId: Guid; userEmail: string; createdAt: ISO; lastUsedAt: ISO | null }[] };
+
+// POST 回應（AdminActions.cs）
+export type RevokeSessionsResult = { revokedCount: number };            // 只有這個欄位；沒有 revoked／alreadyRevoked
+export type RevokeResult = { revoked: true; alreadyRevoked: boolean };  // mcp-tokens／oauth-grants／invitations
+export const parsePage = (raw: string | null) => raw !== null && /^[1-9]\d{0,5}$/.test(raw) ? Number(raw) : 1;
+/** MF-12：PR #72 Listing() 對含 \0 的 q 回 400 → 前端一律「移除」NUL（不提示；NUL 不可能是有意義的搜尋字元），
+ *  再 trim、截到 100 字、再 trimEnd（截斷後不留尾端空白）。trim() 本身不會移除 NUL。 */
+export const normQ = (raw: string | null) => (raw ?? '').replace(/\0/g, '').trim().slice(0, 100).trimEnd();
+/** 共用 helper 若接受可變 pageSize，一律夾在 1–50；非數字 → 20。各頁固定傳 20。 */
+export const clampPageSize = (v: number) => { const x = Math.trunc(v); return Number.isFinite(x) ? Math.min(50, Math.max(1, x)) : 20; };
+export function listUrl(path: '/api/admin/users' | '/api/admin/households' | '/api/admin/audit-logs',
+  { q = '', page, pageSize = 20 }: { q?: string; page: number; pageSize?: number }): string {
+  const p = new URLSearchParams();                       // 一律 URLSearchParams 編碼（& = # 空白都安全）
+  if (q && path !== '/api/admin/audit-logs') p.set('q', q);
+  p.set('page', String(page)); p.set('pageSize', String(clampPageSize(pageSize)));
+  return `${path}?${p}`;
+}
+
+export type Detail = UserDetail | HouseholdDetail;
+export type Answer<T> = {status: number; body: T | null};
+
+export function transport(isCurrent: () => boolean, forbidden: () => void) {
+  const slots = new Map<string, AbortController>();
+  let alive = true;
+  function stop() {
+    alive = false;
+    slots.forEach(c => c.abort());
+    slots.clear();
+  }
+  async function request<T>(url: string, slot?: string): Promise<Answer<T> | undefined> {
+    const controller = new AbortController();
+    if (slot) {
+      slots.get(slot)?.abort();
+      slots.set(slot,controller);
+    }
+    const current = () => alive && isCurrent() && !controller.signal.aborted;
+    try {
+      const response = await currentFetch(current,url,{
+        method: slot ? 'GET' : 'POST', signal: slot ? controller.signal : undefined,
+        cache: 'no-store', credentials: 'same-origin', headers: {Accept:'application/json'},
+      });
+      const body = response.ok ? await response.json() : null;
+      if (response.ok && (!body || typeof body !== 'object')) throw new Error('Invalid response');
+      if (!current()) return;
+      if (response.status === 403) { stop(); forbidden(); return; }
+      return {status: response.status, body};
+    } catch {
+      if (current()) return {status: 0, body: null};
+    }
+  }
+  return {request, stop, start() { alive = true; }, cancel(slot: string) { slots.get(slot)?.abort(); }};
+}
+export type Api = ReturnType<typeof transport>;
