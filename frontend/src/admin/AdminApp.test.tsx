@@ -208,6 +208,26 @@ test('抽屜重連時不重送已被 400 拒絕的清單查詢',async () => {
   expect(fetcher.mock.calls.map(([path]) => path)).toEqual(['/api/admin/users/'+id]);
 });
 
+test('搜尋停頓後保留尾端空白，直到明確提交',async () => {
+  const router = start();
+  await screen.findByText('1 / 2');
+  const input = screen.getByRole<HTMLInputElement>('searchbox');
+  vi.useFakeTimers();
+  async function type(text: string, expected: string) {
+    fireEvent.change(input,{target:{value:input.value + text}});
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    expect(new URLSearchParams(router.state.location.search).get('q')).toBe(expected);
+    expect(new URL(fetcher.mock.calls.at(-1)![0],location.href).searchParams.get('q')).toBe(expected);
+  }
+  await type('Jane ','Jane');
+  expect(input).toHaveValue('Jane ');
+  await type('Doe','Jane Doe');
+  await type(' ','Jane Doe');
+  expect(input).toHaveValue('Jane Doe ');
+  fireEvent.submit(input.closest('form')!);
+  expect(input).toHaveValue('Jane Doe');
+});
+
 test.each(['users','households'])('%s 搜尋、清除、IME、超界與分頁',async view => {
   start('/admin/'+view+'?q=&page=99');
   await screen.findByText('2 / 2');
@@ -1135,6 +1155,8 @@ test('預設查詢 400 重設取消草稿計時器，只重新載入一次',asyn
   await act(() => vi.advanceTimersByTimeAsync(300));
   fireEvent.change(input,{target:{value:'   '}});
   await act(() => vi.advanceTimersByTimeAsync(300));
+  expect(input).toHaveValue('   ');
+  fireEvent.submit(input.closest('form')!);
   expect(input).toHaveValue('');
   expect(router.state.location.search).toBe('');
   expect(fetcher.mock.calls.map(([url]) => url)).toEqual(['/api/admin/users?page=1&pageSize=20']);

@@ -32,22 +32,29 @@ export function Search({query: {view, q, page}, change, drawerOpen, resetId}: {r
   const [value, set] = useState(q);
   const timer = useRef<number>(0);
   const composing = useRef(false);
+  // Skip only the URL update produced by this draft, never a reset or drawer change.
+  const pending = useRef<string | null>(null);
+  const syncKey = (query: string, currentPage: number) => JSON.stringify([query,currentPage,drawerOpen,resetId]);
   const cancel = () => clearTimeout(timer.current);
   useLayoutEffect(() => {
     composing.current = false;
-    set(q);
+    if (pending.current !== syncKey(q,page)) set(q);
+    pending.current = null;
     return cancel;
   }, [page, q, drawerOpen, resetId]);
-  function commit(raw: string) {
+  function commit(raw: string, explicit = true) {
     cancel();
     const normalized = normQ(raw);
-    set(normalized);
-    if (normalized !== q) change(normalized,1,true);
+    if (explicit) set(normalized);
+    if (normalized !== q) {
+      if (!explicit) pending.current = syncKey(normalized,1);
+      change(normalized,1,true);
+    }
   }
   function edit(raw: string) {
     set(raw);
     cancel();
-    if (!composing.current) timer.current = window.setTimeout(() => commit(raw),300);
+    if (!composing.current) timer.current = window.setTimeout(() => commit(raw,false),300);
   }
   return <div className="admin-toolbar"><form role="search" className="admin-search" onSubmit={e => {
     e.preventDefault();
