@@ -60,7 +60,7 @@ function handle(path:string) {
   if (path.endsWith(id)) return json(detail,detailStatus);
   const url = new URL(path,location.origin);
   const view = url.pathname.split('/').at(-1)!;
-  const page = Number(url.searchParams.get('page'));
+  const page = Number(url.searchParams.get('page') ?? 1); // PR #72 defaults an omitted page to 1
   if (view === 'overview') return json(overview(Number(url.searchParams.get('days')) as 14|30),pageStatus);
   const empty = url.searchParams.get('q') === 'none';
   const items = view === 'audit-logs' ? audit : [rows[view as keyof typeof rows]];
@@ -1284,6 +1284,80 @@ test('validRead 依讀取種類檢查必要欄位',() => {
   expect(validRead('/api/admin/households/'+id,user)).toBe(false);
 });
 
+// Round 27: List divides by pageSize and pages from page, so pagination fields must be in-contract whole numbers.
+test('validRead 檢查分頁欄位範圍',() => {
+  const list = {items:[],total:0,page:1,pageSize:20};
+  for (const ok of [list,{...list,page:99,total:21},{...list,pageSize:50,total:Number.MAX_SAFE_INTEGER}]) {
+    expect(validRead('/api/admin/users?page=1',ok)).toBe(true);
+  }
+  const bad = [{pageSize:0,total:5},{pageSize:-20},{pageSize:2.5},{page:0},{page:-1},{page:1.5},{page:Number.MAX_SAFE_INTEGER+1},
+    {total:-1},{total:1.5},{total:Infinity},{page:NaN},{pageSize:'20'}];
+  for (const fields of bad) {
+    for (const url of ['/api/admin/users?page=1','/api/admin/households?page=1','/api/admin/audit-logs?page=1']) {
+      expect([url,fields,validRead(url,{...list,...fields})]).toEqual([url,fields,false]);
+    }
+  }
+});
+
+test.each([
+  ['pageSize 0',{pageSize:0}],['負數 pageSize',{pageSize:-20}],['小數 page',{page:1.5}],['負數 page',{page:-1}],['負數 total',{total:-1}],
+] as const)('清單回應%s視為可重試錯誤，不顯示無限頁數',async (_,fields) => {
+  get = path => path.startsWith('/api/admin/users?') ? json({page:1,pageSize:20,total:21,items:[rows.users],...fields}) : handle(path);
+  start();
+  expect(await screen.findByRole('alert')).toHaveTextContent('無法載入使用者管理');
+  expect(document.querySelector('.admin-pager')).toBeNull();
+  expect(screen.queryByText(/Infinity/)).toBeNull();
+  get = handle;
+  click('重試');
+  await screen.findByText('1 / 2');
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+test('舊查詢的空結果在新搜尋載入中、離線與失敗時無法清除，目前查詢的空結果仍可清除',async () => {
+  const router = start('/admin/users?q=none');
+  await screen.findByText(/找不到符合「none」/);
+  const panelClear = () => within(document.querySelector<HTMLElement>('.admin-empty')!).getByRole('button',{name:'清除搜尋'});
+  expect(panelClear()).not.toHaveAttribute('aria-disabled');
+  const pending = defer();
+  get = () => pending.promise;
+  await act(async () => {await router.navigate('?q=new');});
+  expect(document.querySelector('.admin-stale')).toHaveTextContent('正在載入目前的查詢結果');
+  expect(screen.getByText(/找不到符合「none」/)).toBeVisible();
+  expect(panelClear()).toHaveAttribute('aria-disabled','true');
+  fetcher.mockClear();
+  fireEvent.click(panelClear());
+  await act(async () => {});
+  expect(router.state.location.search).toBe('?q=new');
+  expect(screen.getByRole('searchbox')).toHaveValue('new');
+  expect(fetcher).not.toHaveBeenCalled();
+  // Offline keeps the held empty result and its lock.
+  connection(false);
+  expect(screen.getByText(/找不到符合「none」/)).toBeVisible();
+  expect(panelClear()).toHaveAttribute('aria-disabled','true');
+  fireEvent.click(panelClear());
+  await act(async () => {});
+  expect(router.state.location.search).toBe('?q=new');
+  get = path => path.startsWith('/api/admin/users?') ? json({},500) : handle(path);
+  connection(true);
+  await screen.findByRole('alert');
+  expect(document.querySelector('.admin-stale')).toHaveTextContent('目前的查詢結果尚未載入');
+  expect(panelClear()).toHaveAttribute('aria-disabled','true');
+  fetcher.mockClear();
+  fireEvent.click(panelClear());
+  await act(async () => {});
+  expect(router.state.location.search).toBe('?q=new');
+  expect(fetcher).not.toHaveBeenCalled();
+  // Back on the query the empty result belongs to, the panel clears it again.
+  get = handle;
+  await act(async () => {await router.navigate('?q=none');});
+  await waitFor(() => expect(document.querySelector('.admin-stale')).toBeNull());
+  expect(panelClear()).not.toHaveAttribute('aria-disabled');
+  fireEvent.click(panelClear());
+  expect(router.state.location.search).toBe('');
+  expect(screen.getByRole('searchbox')).toHaveFocus();
+  await screen.findByText('1 / 2');
+});
+
 // Round 24: every field a renderer reads — array elements included — must be present and well-formed.
 test('validRead 檢查巢狀欄位與陣列元素',() => {
   const [log] = audit;
@@ -1566,7 +1640,13 @@ test('預設查詢載入中清除舊空結果，也取消新草稿與其 debounc
   fetcher.mockClear();
   const input = screen.getByRole('searchbox');
   fireEvent.change(input,{target:{value:'draft'}});
-  fireEvent.click(within(document.querySelector<HTMLElement>('.admin-empty')!).getByRole('button',{name:'清除搜尋'}));
+  // The empty result on screen belongs to「none」, not the default query now loading: its 清除搜尋 is locked.
+  const stalePanel = within(document.querySelector<HTMLElement>('.admin-empty')!).getByRole('button',{name:'清除搜尋'});
+  expect(stalePanel).toHaveAttribute('aria-disabled','true');
+  fireEvent.click(stalePanel);
+  expect(input).toHaveValue('draft');
+  // The search box × shares the same clear and still drops the draft and its debounce.
+  fireEvent.click(within(document.querySelector<HTMLElement>('.admin-search')!).getByRole('button',{name:'清除搜尋'}));
   expect(input).toHaveValue('');
   expect(input).toHaveFocus();
   await act(() => vi.advanceTimersByTimeAsync(300));

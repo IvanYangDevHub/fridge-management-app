@@ -128,7 +128,9 @@ export function List({data,view,q,change,selected,open,stale,clear}: {data: List
   if (!total) return <div className="admin-empty admin-wrap" role="status">{q ? <>
     {icon('search')}<strong>找不到符合「{q}」的{noun}</strong>
     <p>可用{view === 'users' ? ' email 或顯示名稱' : '家庭名稱'}的一部分搜尋，不分大小寫。</p>
-    <button className="admin-btn admin-btn-secondary" onClick={clear}>清除搜尋</button></> : <><strong>目前沒有{noun}</strong>
+    {/* An earlier query's empty result must not clear the query now loading or that failed to load (MF-9). */}
+    <button className="admin-btn admin-btn-secondary" aria-disabled={stale || undefined} onClick={() => { if (!stale) clear(); }}>清除搜尋</button></>
+    : <><strong>目前沒有{noun}</strong>
     <p>{view === 'audit-logs' ? '管理員執行強制登出或撤銷後，會在這裡留下紀錄。' : '有新的'+noun+'建立後會出現在這裡。'}</p></>}</div>;
   return <><p className="admin-sr" role="status">共 {total} {view === 'users' ? '位' : '筆'}{noun}</p>
     {view === 'audit-logs' ? <Audit items={items as AuditLog[]} caption={'稽核紀錄，第 '+page+' 頁'}/>

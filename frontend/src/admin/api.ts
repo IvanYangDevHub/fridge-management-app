@@ -85,7 +85,10 @@ const arr = (item: Check, min = 0): Check => v => Array.isArray(v) && v.length >
 const each = (keys: string, check: Check) => Object.fromEntries(keys.split(' ').map(key => [key, check]));
 const stamps = {createdAt: opt(time), lastActiveAt: opt(time)};
 const audit = obj({...each('id actorEmail action targetType targetId summary', str), actorUserId: opt(str), createdAt: time});
-const page = (item: Check) => obj({...each('page pageSize total', num), items: arr(item)});
+/** `List` divides by `pageSize` and pages from `page`: both are positive whole numbers (PR #72 accepts page ≥ 1 and echoes an
+ *  out-of-range page back with no items) and `total` is a count, so anything else is a malformed, retryable read. */
+const count = (min: number): Check => v => Number.isSafeInteger(v) && (v as number) >= min;
+const page = (item: Check) => obj({...each('page pageSize', count(1)), total: count(0), items: arr(item)});
 const member = {role: str, roleLabel: opt(str), joinedAt: opt(time)};
 const access = (scope: Record<string, Check>) => ({
   mcpTokens: arr(obj({...each('id name tokenPrefix', str), ...scope, createdAt: time, lastUsedAt: opt(time)})),
