@@ -80,7 +80,7 @@ function Plot({data, range}: {data: SeriesPoint[]; range: string}) {
   </>;
 }
 
-export function Dashboard({data, change, busy}: {data: Overview; change: (days: number) => void; busy: boolean}) {
+export function Dashboard({data, change, busy, online}: {data: Overview; online: boolean; change: (days: number) => void; busy: boolean}) {
   const {days, series, recentAuditLogs} = data;
   const today = series.at(-1)!.date;
   const dates = rangeLabel(days,today);
@@ -92,7 +92,7 @@ export function Dashboard({data, change, busy}: {data: Overview; change: (days: 
         <div className="admin-card-head"><div><h2 id="trend-title">每日趨勢</h2>
           <p>近 {days} 天（{dates}，含今天）· 新增使用者、新增家庭、活躍家庭</p></div>
           <div className="admin-chart-tools"><div className="admin-seg" role="group" aria-label="趨勢期間">
-            {[14,30].map(d => <button key={d} aria-pressed={days === d} onClick={() => change(d)}>{d} 天</button>)}</div>
+            {[14,30].map(d => <button key={d} disabled={!online} aria-pressed={days === d} onClick={() => change(d)}>{d} 天</button>)}</div>
             <button className="admin-btn admin-btn-secondary" aria-pressed={table} onClick={() => toggle(!table)}>
               {table ? <>{icon('chart')}圖表檢視</> : <>{icon('table')}表格檢視</>}</button></div>
         </div>

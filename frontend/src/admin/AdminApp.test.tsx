@@ -172,7 +172,7 @@ test('總覽 14/30 日、鍵盤與觸控讀值、稽核分頁',async () => {
   expect(screen.getAllByText('帳號已刪除')).toHaveLength(1);
 });
 test('零值與單筆稀少趨勢',() => {
-  const dashboard = (days:number,active:number) => <MemoryRouter><Dashboard busy={false} change={vi.fn()}
+  const dashboard = (days:number,active:number) => <MemoryRouter><Dashboard online busy={false} change={vi.fn()}
     data={{...overview(14,active),series:overview(14,active).series.slice(0,days)}}/></MemoryRouter>;
   const view = render(dashboard(14,0));
   expect(screen.getByText('趨勢資料累積中')).toBeVisible();
@@ -989,4 +989,24 @@ test('總覽切換失敗後可再點 30 天，重新整理仍依畫面抓取 14 
   click('重新整理');
   await waitFor(() => expect(fetcher.mock.calls.at(-1)![0]).toContain('days=14'));
   expect(screen.queryByRole('alert')).toBeNull();
+});
+
+test('總覽離線時無法切換天數，恢復連線後仍重整 14 天',async () => {
+  start('/admin');
+  await screen.findByText('每日趨勢');
+  fetcher.mockClear();
+  // The browser can report disconnection before the offline event arrives.
+  vi.spyOn(navigator,'onLine','get').mockReturnValue(false);
+  click('30 天');
+  connection(false);
+  expect(button('14 天')).toBeDisabled();
+  expect(button('30 天')).toBeDisabled();
+  click('30 天');
+  expect(button('14 天')).toHaveAttribute('aria-pressed','true');
+  expect(fetcher).not.toHaveBeenCalled();
+
+  connection(true);
+  await screen.findByText('已恢復連線，資料已重新整理');
+  expect(fetcher.mock.calls.map(([url]) => url)).toEqual(['/api/admin/overview?days=14']);
+  expect(button('30 天')).toBeEnabled();
 });

@@ -166,8 +166,12 @@ function Page({api,route,query,change,online,announce}: PageProps) {
     else void refresh();
     (document.getElementById('admin-q') ?? document.getElementById('page-title')!).focus();
   }
+  function changeDays(nextDays: number) {
+    if (!navigator.onLine) return;
+    setDays(nextDays);
+  }
   let body: ReactNode;
-  if (data && 'series' in data) body = <Dashboard data={data} change={setDays} busy={busy}/>;
+  if (data && 'series' in data) body = <Dashboard data={data} online={online} change={changeDays} busy={busy}/>;
   else if (view !== 'overview' && data) body = <section className="admin-card admin-tablecard" aria-busy={busy}>
     <List view={view} data={data} q={q} change={change} selected={selected} open={select}/></section>;
   return <>
