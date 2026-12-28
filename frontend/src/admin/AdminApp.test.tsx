@@ -1657,3 +1657,47 @@ test('預設查詢 400 後斷線，重設按鈕停用且不發出請求，重連
   await screen.findAllByText('小文');
   expect(fetcher.mock.calls.map(([url]) => url)).toEqual(['/api/admin/users?page=1&pageSize=20']);
 });
+test('帶 hint 的後台重連檢查未回應時再次斷線並返回鮮日子，晚到的 401 不清除 hint 與快取、不換掉離線家庭畫面',async () => {
+  offlineHint();
+  writeCachedList({userId:id,householdId:id},'inventory',[{id:'milk',name:'牛奶'}],1);
+  connection(false);
+  get=()=>{throw new TypeError();};
+  auth('/admin');
+  await screen.findByText('系統管理需要網路連線');
+  const pending=defer();
+  get=path=>path.endsWith('/session') ? pending.promise : handle(path);
+  connection(true);
+  await waitFor(() => expect(fetcher.mock.calls.some(([url]) => String(url).endsWith('/session'))).toBe(true));
+  // Offline again: the household view's own list reads cannot reach the server either.
+  get=path=>{
+    if (path.endsWith('/session')) return pending.promise;
+    throw new TypeError();
+  };
+  connection(false);
+  click('返回鮮日子');
+  await waitFor(() => expect(location.pathname).toBe('/today'));
+  await screen.findByText('牛奶');
+  await act(async () => pending.resolve(json({},401)));
+  await act(async () => { await new Promise(resolve => setTimeout(resolve,20)); });
+  expect(readOfflineHint()?.userId).toBe(id);
+  expect(readCachedList({userId:id,householdId:id},'inventory')).not.toBeNull();
+  expect(screen.getByText('牛奶')).toBeInTheDocument();
+  expect(screen.queryByText('今天先吃哪一樣，打開就知道。')).toBeNull();
+});
+test('帶 hint 的後台重連失敗顯示錯誤 Gate 後返回鮮日子，仍顯示快取的離線家庭畫面',async () => {
+  offlineHint();
+  writeCachedList({userId:id,householdId:id},'inventory',[{id:'milk',name:'牛奶'}],1);
+  connection(false);
+  get=()=>{throw new TypeError();};
+  auth('/admin');
+  await screen.findByText('系統管理需要網路連線');
+  get=path=>path.endsWith('/session') ? json({},500) : handle(path);
+  connection(true);
+  await screen.findByText('無法確認管理員身分');
+  get=()=>{throw new TypeError();};
+  click('返回鮮日子');
+  await waitFor(() => expect(location.pathname).toBe('/today'));
+  await screen.findByText('牛奶');
+  expect(screen.queryByText('無法連線到鮮日子。')).toBeNull();
+  expect(readOfflineHint()?.userId).toBe(id);
+});

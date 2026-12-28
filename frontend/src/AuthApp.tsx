@@ -108,6 +108,22 @@ function Startup() {
     const id = ++sessionRead.current;
     return () => id === sessionRead.current;
   };
+  /**
+   * /admin opened from the offline hint: its reconnect check failed (5xx, network error). Kept apart from the start-up,
+   * so "返回鮮日子" still opens the offline household view. Every `offline` event clears it and bumps `drops`, which
+   * ends the check in flight like the household reconnect's `live()`: its answer, even a 401, neither clears the hint
+   * and the cached lists nor replaces the offline session.
+   */
+  const [adminFailed, setAdminFailed] = useState(false);
+  const drops = useRef(0);
+  useEffect(() => {
+    const drop = () => {
+      drops.current++;
+      setAdminFailed(false);
+    };
+    window.addEventListener('offline', drop);
+    return () => window.removeEventListener('offline', drop);
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -181,14 +197,16 @@ function Startup() {
   if (isAdminPath(pathname) && startup.mode !== 'phase-two') {
     if (startup.mode === 'loading') return <Gate kind="boot" />;
     if (startup.mode === 'phase-one') return <Gate kind="phase-one" />;
-    // A failed check (5xx, network error) leaves the hint's offline mode: online it is the retryable error Gate, offline
-    // still the offline Gate. A check that already replaced the start-up (401, another account) is kept as it is.
-    // Only the latest check fails the Gate, and only while still on /admin: one a newer retry or reconnect replaced,
-    // or one answering after "返回鮮日子", leaves the start-up (and the offline household view) as it is.
-    if (startup.mode === 'offline') return <Gate kind="offline" retry={() => {
+    // A failed check (5xx, network error) keeps the hint's offline start-up and shows the retryable error Gate until
+    // the network drops. A check that already replaced the start-up (401, another account) is kept as it is. Only the
+    // latest check on a connection that has not dropped since fails the Gate, and only while still on /admin: one a
+    // newer retry or reconnect replaced, or one answering after "返回鮮日子", changes nothing.
+    if (startup.mode === 'offline') return <Gate kind={adminFailed ? 'error' : 'offline'} retry={() => {
       const latest = nextRead();
-      void checkSession(latest, startup.session.userId).then((same) => {
-        if (!same && latest() && isAdminPath(location.pathname)) setStartup((current) => current.mode === 'offline' ? { mode: 'error' } : current);
+      const drop = drops.current;
+      const live = () => drop === drops.current;
+      void checkSession(latest, startup.session.userId, live).then((same) => {
+        if (!same && latest() && live() && isAdminPath(location.pathname)) setAdminFailed(true);
       });
     }} />;
     // Online, a failed start-up offers its retry; offline, the offline Gate retries by itself on `online` (§4.5).
