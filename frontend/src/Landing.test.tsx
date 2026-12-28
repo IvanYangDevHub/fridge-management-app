@@ -270,7 +270,12 @@ test('a Google script that fails to load replaces the empty button slot with an 
   const slot = gis().firstElementChild!;
   expect(slot.matches(hidden)).toBe(false);
 
-  const script = document.head.querySelector<HTMLScriptElement>('script[src="https://accounts.google.com/gsi/client"]')!;
+  // The script tag is added by an effect, which may run after the heading is on screen.
+  const script = await waitFor(() => {
+    const tag = document.head.querySelector<HTMLScriptElement>('script[src="https://accounts.google.com/gsi/client"]');
+    expect(tag?.onerror).toBeTypeOf('function');
+    return tag!;
+  });
   act(() => { script.onerror!(new Event('error')); });
   expect(within(gis()).getByRole('alert')).toHaveTextContent('無法載入 Google 登入，請再試一次。');
   expect(slot.matches(hidden)).toBe(true);

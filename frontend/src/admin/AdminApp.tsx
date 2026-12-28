@@ -133,8 +133,10 @@ function Page({api,route,query,change,online,announce}: PageProps) {
       return false;
     }
     const result = answer.body!;
-    if ('items' in result && !result.items.length && page > Math.max(1,Math.ceil(result.total/result.pageSize))) {
-      change(q,Math.max(1,Math.ceil(result.total/result.pageSize)),true);
+    // The route says whether this is a listing: a validated listing may carry extra fields such as `series`.
+    const last = view === 'overview' ? page : Math.max(1,Math.ceil((result as Listing).total/(result as Listing).pageSize));
+    if (page > last && !(result as Listing).items.length) {
+      change(q,last,true);
       return false;
     }
     setLoaded({url,q,data:result,updated:fmtTime.format(new Date())});
@@ -196,13 +198,14 @@ function Page({api,route,query,change,online,announce}: PageProps) {
     else if (error) void refresh();
   }
   let body: ReactNode;
-  if (data && 'series' in data) body = <Dashboard data={data} online={online} change={changeDays} busy={busy}/>;
-  else if (view !== 'overview' && current && 'items' in current.data) body = <>
+  // The route, not the answer's keys, says which renderer applies: a validated listing may carry extra fields.
+  if (data && view === 'overview') body = <Dashboard data={data as Overview} online={online} change={changeDays} busy={busy}/>;
+  else if (view !== 'overview' && current) body = <>
     {stale && <div className="admin-banner admin-banner-info admin-stale" role="status">{icon('info')}<div className="admin-banner-text">
       <strong>{busy ? '正在載入目前的查詢結果' : '目前的查詢結果尚未載入'}</strong>
       下方為前次查詢的結果，與目前的搜尋或頁碼不符；更新完成前無法開啟詳情或換頁。</div></div>}
     <section className={'admin-card admin-tablecard'+(stale ? ' is-stale' : '')} aria-busy={busy}>
-      <List view={view} data={current.data} q={current.q} change={change} selected={selected} open={select}
+      <List view={view} data={current.data as Listing} q={current.q} change={change} selected={selected} open={select}
         stale={stale} clear={clear}/></section></>;
   return <>
     {!online && <div className="admin-banner admin-banner-warn" role="status">{icon('offline')}<div className="admin-banner-text">

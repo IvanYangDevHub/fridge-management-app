@@ -88,6 +88,14 @@ function connection(online:boolean) {
   vi.spyOn(navigator,'onLine','get').mockReturnValue(online);
   fireEvent(window,new Event(online ? 'online':'offline'));
 }
+/**
+ * The offline Gate, once its effect has run: that effect focuses the title and then listens for `online`, so a test
+ * that reconnects right after finding the text cannot fire the event before anything listens for it.
+ */
+async function offlineGate() {
+  await screen.findByText('系統管理需要網路連線');
+  await waitFor(() => expect(document.getElementById('gate-title')).toHaveFocus());
+}
 async function open(house=false,mobile=false) {
   const nodes = await screen.findAllByText(house ? '小家庭':'小文');
   fireEvent.click(nodes[Number(mobile)]);
@@ -744,7 +752,7 @@ test('首次無離線提示、重連、啟動失敗與 phase one',async () => {
   connection(false);
   get=()=>{throw new TypeError();};
   auth();
-  await screen.findByText('系統管理需要網路連線');
+  await offlineGate();
   connection(true);
   await screen.findByText('無法確認管理員身分');
   get=()=>json({mode:'phase-one'});
@@ -799,7 +807,7 @@ test('未登入重試失敗後離線改顯示離線 Gate，重連自動重新檢
   click('重新檢查登入狀態');
   await screen.findByText('無法確認管理員身分');
   connection(false);
-  await screen.findByText('系統管理需要網路連線');
+  await offlineGate();
   expect(screen.queryByText('無法確認管理員身分')).toBeNull();
   get=handle;
   session=admin;
@@ -814,7 +822,7 @@ test.each(['config','session'].flatMap(source => ['admin','member','fail'].map(o
   auth('/admin');
   await screen.findByText('無法確認管理員身分');
   connection(false);
-  await screen.findByText('系統管理需要網路連線');
+  await offlineGate();
   expect(screen.queryByText('無法確認管理員身分')).toBeNull();
   expect(button('重試')).toBeInTheDocument();
   expect(screen.getByText('返回鮮日子')).toBeInTheDocument();
@@ -965,7 +973,7 @@ test('已有 hint 離線啟動重讀 session',async () => {
   localStorage.setItem('fresh-days-offline-hint',JSON.stringify({v:1,userId:id,householdId:id,householdName:'假日',savedAt:Date.now()}));
   get=()=>{throw new TypeError();};
   auth();
-  await screen.findByText('系統管理需要網路連線');
+  await offlineGate();
   get=handle;
   click('重試');
   await screen.findByText('1 / 2');
@@ -976,14 +984,14 @@ test.each(['config','session'])('帶 hint 離線開啟後台，重連時 %s 回 
   connection(false);
   get=()=>{throw new TypeError();};
   auth('/admin');
-  await screen.findByText('系統管理需要網路連線');
+  await offlineGate();
   get=path=>path.endsWith('/'+source) ? json({},500) : handle(path);
   connection(true);
   await screen.findByText('無法確認管理員身分');
   expect(screen.queryByText('系統管理需要網路連線')).toBeNull();
   expect(readOfflineHint()?.userId).toBe(id);
   connection(false);
-  await screen.findByText('系統管理需要網路連線');
+  await offlineGate();
   get=handle;
   connection(true);
   await screen.findByText('每日趨勢');
@@ -992,7 +1000,7 @@ test('帶 hint 線上啟動失敗的離線 Gate，手動重試失敗顯示錯誤
   offlineHint();
   get=()=>{throw new TypeError();};
   auth('/admin');
-  await screen.findByText('系統管理需要網路連線');
+  await offlineGate();
   get=()=>json({},500);
   click('重試');
   await screen.findByText('無法確認管理員身分');
@@ -1004,7 +1012,7 @@ test('帶 hint 的離線 Gate 連按兩次重試，第一次晚到的失敗不�
   offlineHint();
   get=()=>{throw new TypeError();};
   auth('/admin');
-  await screen.findByText('系統管理需要網路連線');
+  await offlineGate();
   const first=defer(),second=defer();
   const calls:string[]=[];
   get=path=>{
@@ -1026,7 +1034,7 @@ test('帶 hint 的離線 Gate 重試未回應時斷線並返回鮮日子，原�
   offlineHint();
   get=()=>{throw new TypeError();};
   auth('/admin');
-  await screen.findByText('系統管理需要網路連線');
+  await offlineGate();
   const pending=defer();
   get=path=>{
     if (path.endsWith('/config')) return pending.promise;
@@ -1049,7 +1057,7 @@ test('帶 hint 離線開啟後台，重連時已登出則維持登入要求，�
   connection(false);
   get=()=>{throw new TypeError();};
   auth('/admin');
-  await screen.findByText('系統管理需要網路連線');
+  await offlineGate();
   session=null;
   get=handle;
   connection(true);
@@ -1063,7 +1071,7 @@ test('已登入的前台離線點入口，首次不下載後台資料',async () 
   const link=await screen.findByRole('link',{name:'系統管理'});
   vi.spyOn(navigator,'onLine','get').mockReturnValue(false);
   fireEvent.click(link);
-  await screen.findByText('系統管理需要網路連線');
+  await offlineGate();
   click('重試');
   expect(fetcher.mock.calls.every(([p])=>!p.startsWith('/api/admin/'))).toBe(true);
   connection(true);
@@ -1074,7 +1082,7 @@ test('已知管理員離線進入後台，重連時重新確認已撤銷的權�
   const link=await screen.findByRole('link',{name:'系統管理'});
   vi.spyOn(navigator,'onLine','get').mockReturnValue(false);
   fireEvent.click(link);
-  await screen.findByText('系統管理需要網路連線');
+  await offlineGate();
 
   const check=defer();
   fetcher.mockClear();
@@ -2081,7 +2089,7 @@ test('帶 hint 的後台重連檢查未回應時再次斷線並返回鮮日子�
   connection(false);
   get=()=>{throw new TypeError();};
   auth('/admin');
-  await screen.findByText('系統管理需要網路連線');
+  await offlineGate();
   const pending=defer();
   get=path=>path.endsWith('/session') ? pending.promise : handle(path);
   connection(true);
@@ -2108,7 +2116,7 @@ test('帶 hint 的後台重連失敗顯示錯誤 Gate 後返回鮮日子，仍�
   connection(false);
   get=()=>{throw new TypeError();};
   auth('/admin');
-  await screen.findByText('系統管理需要網路連線');
+  await offlineGate();
   get=path=>path.endsWith('/session') ? json({},500) : handle(path);
   connection(true);
   await screen.findByText('無法確認管理員身分');
@@ -2124,7 +2132,7 @@ test.each(['admin','member','fail'])('帶 hint 離線開啟後台，仍離線時
   connection(false);
   get=()=>{throw new TypeError();};
   auth('/admin');
-  await screen.findByText('系統管理需要網路連線');
+  await offlineGate();
   fetcher.mockClear();
   click('重試');
   await act(async () => { await new Promise(resolve => setTimeout(resolve,20)); });
@@ -2164,13 +2172,20 @@ const badDisplay = [
   ['物件 email',{...admin,email:{address:email}}],
   ['陣列 email',{...admin,email:[email]}],
   ['非管理員的物件 email',{...admin,isAdmin:false,email:{address:email}}],
+  // Round 31: users.email is never null, and the household account card falls back to it for the name.
+  ['缺少 email',{userId:id,displayName:'管理員',isAdmin:true,canClaimLegacy:false}],
+  ['null email',{...admin,email:null}],
+  ['數字 email',{...admin,email:7}],
 ] as const;
 test('isSession 檢查帳號 ID 與可顯示的名稱、email',() => {
   for (const [,body] of badDisplay) expect(isSession(body)).toBe(false);
   expect(isSession(admin)).toBe(true);
   expect(isSession({...admin,displayName:undefined})).toBe(true);
-  expect(isSession({userId:id,email:null,displayName:null})).toBe(true);
-  expect(isSession({userId:id})).toBe(true);
+  expect(isSession({userId:id,email,displayName:null})).toBe(true);
+  expect(isSession({userId:id,email})).toBe(true);
+  expect(isSession({userId:id,email:''})).toBe(true);
+  expect(isSession({userId:id,email:null,displayName:null})).toBe(false);
+  expect(isSession({userId:id})).toBe(false);
   expect(isSession({...admin,email:7})).toBe(false);
   for (const body of [null,undefined,{},{userId:''},{userId:42}]) expect(isSession(body)).toBe(false);
 });
@@ -2242,4 +2257,29 @@ test('缺少 displayName 的合法 session 照常進入後台',async () => {
   auth('/admin');
   await screen.findByText('每日趨勢');
   expect(document.querySelector('.admin-side-who')).toHaveTextContent(email);
+});
+
+// Round 31: the route, not the answer's keys, picks the renderer. A validated listing may carry extra fields, so one
+// that also carries `series` still renders as a listing (and an out-of-range empty one still returns to the last page).
+const withSeries = (path:string) => {
+  const answer = handle(path);
+  return path.startsWith('/api/admin/overview') ? answer : answer.json().then(body => json({...body,series:[]}));
+};
+test.each(['users','households','audit-logs'])('%s 清單回應多帶 series 時仍顯示清單',async view => {
+  get = withSeries;
+  start('/admin/'+view);
+  await screen.findByText('1 / 2');
+  expect(screen.queryByText('每日趨勢')).toBeNull();
+});
+test.each(['users','households','audit-logs'])('%s 超出最後一頁且多帶 series 的空清單仍回到最後一頁',async view => {
+  get = withSeries;
+  const router = start('/admin/'+view+'?page=99');
+  await screen.findByText('2 / 2');
+  expect(router.state.location.search).toBe('?page=2');
+  expect(screen.queryByText('每日趨勢')).toBeNull();
+});
+test('總覽照常顯示 Dashboard',async () => {
+  get = withSeries;
+  start('/admin');
+  await screen.findByText('每日趨勢');
 });
