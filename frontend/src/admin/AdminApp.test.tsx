@@ -934,3 +934,19 @@ test('缺漏或不合契約的成功回應不宣稱已執行',async () => {
     expect((await api.request('/api/admin/users','page'))?.status).toBe(0);
   }
 });
+
+test.each([true,false])('離線開啟抽屜與重試均不要求詳情，重連後自動載入（已收到離線事件 %s）',async notified => {
+  start();
+  const [row] = await screen.findAllByText('小文');
+  if (notified) connection(false);
+  else vi.spyOn(navigator,'onLine','get').mockReturnValue(false);
+  const requests = () => fetcher.mock.calls.filter(([path]) => path === '/api/admin/users/'+id);
+  fireEvent.click(row);
+  expect(requests()).toHaveLength(0);
+  fireEvent.click(drawer().getByRole('button',{name:'重新整理'}));
+  expect(requests()).toHaveLength(0);
+  connection(true);
+  await drawer().findByText('基本資料');
+  expect(drawer().getByRole('heading',{name:'小文'})).toBeVisible();
+  expect(requests()).toHaveLength(1);
+});

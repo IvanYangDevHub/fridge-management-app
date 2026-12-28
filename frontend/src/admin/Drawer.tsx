@@ -62,7 +62,8 @@ export function Drawer({api,view,id,online,busy,close,refresh,announce}: Props) 
   }
 
   useLayoutEffect(() => {
-    void load(true);
+    if (navigator.onLine) void load(true);
+    else setSync('failed');
     const offline = () => {
       locked.current = true;
       if (currentConfirm.current) {
@@ -134,7 +135,7 @@ export function Drawer({api,view,id,online,busy,close,refresh,announce}: Props) 
     : !online ? '目前離線：恢復連線後才能執行。' : sync === 'failed' ? failedCheck
     : sync === 'loading' ? '正在確認最新狀態，完成後才能執行。'
     : checkFailed ? '無法確認目前操作身分，操作尚未送出，請稍後再試。' : '';
-  const retry = <button className="admin-btn admin-btn-secondary" disabled={!online || sync === 'loading'} onClick={() => void load(false)}>
+  const retry = <button className="admin-btn admin-btn-secondary" disabled={!online || sync === 'loading'} onClick={() => { if (navigator.onLine) void load(false); }}>
     {feedback?.unsure ? '重新整理狀態' : '重新整理'}</button>;
   return <>
     <Modal id="drawer" close={dismiss} restore={'[data-id="'+id+'"]'}>
