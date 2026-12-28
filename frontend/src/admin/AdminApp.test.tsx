@@ -946,6 +946,50 @@ test('已有 hint 離線啟動重讀 session',async () => {
   click('重試');
   await screen.findByText('1 / 2');
 });
+const offlineHint = () => localStorage.setItem('fresh-days-offline-hint',JSON.stringify({v:1,userId:id,householdId:id,householdName:'假日',savedAt:Date.now()}));
+test.each(['config','session'])('帶 hint 離線開啟後台，重連時 %s 回 500 改顯示可重試的錯誤 Gate，再斷線回離線 Gate',async source => {
+  offlineHint();
+  connection(false);
+  get=()=>{throw new TypeError();};
+  auth('/admin');
+  await screen.findByText('系統管理需要網路連線');
+  get=path=>path.endsWith('/'+source) ? json({},500) : handle(path);
+  connection(true);
+  await screen.findByText('無法確認管理員身分');
+  expect(screen.queryByText('系統管理需要網路連線')).toBeNull();
+  expect(readOfflineHint()?.userId).toBe(id);
+  connection(false);
+  await screen.findByText('系統管理需要網路連線');
+  get=handle;
+  connection(true);
+  await screen.findByText('每日趨勢');
+});
+test('帶 hint 線上啟動失敗的離線 Gate，手動重試失敗顯示錯誤 Gate，再重試進入後台',async () => {
+  offlineHint();
+  get=()=>{throw new TypeError();};
+  auth('/admin');
+  await screen.findByText('系統管理需要網路連線');
+  get=()=>json({},500);
+  click('重試');
+  await screen.findByText('無法確認管理員身分');
+  get=handle;
+  click('重試');
+  await screen.findByText('每日趨勢');
+});
+test('帶 hint 離線開啟後台，重連時已登出則維持登入要求，不改為錯誤 Gate',async () => {
+  offlineHint();
+  connection(false);
+  get=()=>{throw new TypeError();};
+  auth('/admin');
+  await screen.findByText('系統管理需要網路連線');
+  session=null;
+  get=handle;
+  connection(true);
+  await screen.findByText('需要管理員登入');
+  await act(async () => { await new Promise(resolve => setTimeout(resolve,20)); });
+  expect(screen.queryByText('無法確認管理員身分')).toBeNull();
+  expect(readOfflineHint()).toBeNull();
+});
 test('已登入的前台離線點入口，首次不下載後台資料',async () => {
   auth('/household');
   const link=await screen.findByRole('link',{name:'系統管理'});

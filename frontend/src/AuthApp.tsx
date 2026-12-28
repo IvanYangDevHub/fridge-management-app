@@ -180,7 +180,11 @@ function Startup() {
   if (isAdminPath(pathname) && startup.mode !== 'phase-two') {
     if (startup.mode === 'loading') return <Gate kind="boot" />;
     if (startup.mode === 'phase-one') return <Gate kind="phase-one" />;
-    if (startup.mode === 'offline') return <Gate kind="offline" retry={() => recheck(startup.session.userId)} />;
+    // A failed check (5xx, network error) leaves the hint's offline mode: online it is the retryable error Gate, offline
+    // still the offline Gate. A check that already replaced the start-up (401, another account) is kept as it is.
+    if (startup.mode === 'offline') return <Gate kind="offline" retry={() => void recheck(startup.session.userId).then((same) => {
+      if (!same) setStartup((current) => current.mode === 'offline' ? { mode: 'error' } : current);
+    })} />;
     // Online, a failed start-up offers its retry; offline, the offline Gate retries by itself on `online` (§4.5).
     return <Gate kind={online ? 'error' : 'offline'} retry={() => {
       setStartup({ mode: 'loading' });
