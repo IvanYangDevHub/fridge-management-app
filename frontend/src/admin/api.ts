@@ -78,7 +78,10 @@ const is = (type: string): Check => v => typeof v === type;
 const [str, num, bool] = ['string', 'number', 'boolean'].map(is);
 /** `dt()` throws on an unparseable instant, `dayLabel()` on anything but YYYY-MM-DD. */
 const time: Check = v => str(v) && !Number.isNaN(Date.parse(v as string));
-const ymd: Check = v => str(v) && /^\d{4}-\d{2}-\d{2}$/.test(v as string);
+/** Only the overview `series[].date` uses this. `dayLabel()`/`dayOffset()` go through `Date.UTC`, which silently rolls over a
+ *  non-existent day (2026-02-31 → 03-03) while `md()` shows the raw month/day, so the date must round-trip to itself. */
+const ymd: Check = v => str(v) && /^\d{4}-\d{2}-\d{2}$/.test(v as string) && (([y, m, d]) =>
+  new Date(Date.UTC(y, m - 1, d)).toISOString().slice(0, 10) === v)((v as string).split('-').map(Number));
 const opt = (check: Check): Check => v => v === null || check(v);
 const obj = (shape: Record<string, Check>): Check => v => isObject(v) && Object.entries(shape).every(([key, ok]) => ok(v[key]));
 const arr = (item: Check, min = 0): Check => v => Array.isArray(v) && v.length >= min && v.every(item);

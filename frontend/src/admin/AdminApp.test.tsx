@@ -45,6 +45,10 @@ function overview(days: 14|30, active = days as number) {
       activeHouseholds7d:0,activeHouseholds30d:active,activeInventoryCount:active,expiringSoonInventoryCount:0,expiredInventoryCount:0,
       pendingShoppingCount:0,lineBoundHouseholdsCount:0,mcpEnabledHouseholdsCount:0,mcpActiveHouseholds7d:active}};
 }
+/** Round 33: the same overview with its series dated back from `end`, so the last point (today) can be any calendar day. */
+const dated = (days: 14|30, end: string) => ({...overview(days),series:overview(days).series.map((point,i) => ({...point,
+  date:new Date(Date.parse(end)-(days-1-i)*864e5).toISOString().slice(0,10)}))});
+const misdated = (date: string) => ({...overview(14),series:overview(14).series.map((point,i) => i === 13 ? {...point,date} : point)});
 const json = (data: unknown,status=200) => new Response(JSON.stringify(data),{status});
 let get: (url:string) => Response|Promise<Response>;
 let post: () => Response|Promise<Response>;
@@ -179,6 +183,15 @@ test('總覽 14/30 日、鍵盤與觸控讀值、稽核分頁',async () => {
   fireEvent.click(button('上一頁'));
   await screen.findByText('1 / 2');
   expect(screen.getAllByText('帳號已刪除')).toHaveLength(1);
+});
+test('閏日 2028-02-29 為今天的總覽照常顯示星期與統計區間',async () => {
+  get = url => url.startsWith('/api/admin/overview') ? json(dated(14,'2028-02-29')) : handle(url);
+  start('/admin');
+  expect(await screen.findByText(/近 14 天（2\/16–2\/29，含今天）/)).toBeInTheDocument();
+  click('表格檢視');
+  const rows = document.querySelectorAll('.admin-table-trend tbody th');
+  expect([rows[0].textContent,rows[13].textContent]).toEqual(['2/29（二）','2/16（三）']);
+  expect(screen.queryByRole('alert')).toBeNull();
 });
 test('零值與單筆稀少趨勢',() => {
   const dashboard = (days:number,active:number) => <MemoryRouter><Dashboard online busy={false} change={vi.fn()}
@@ -1366,6 +1379,12 @@ test('validRead 依讀取種類檢查必要欄位',() => {
   expect(validRead('/api/admin/overview?days=14',{...overview(14),days:30})).toBe(false);
   expect(validRead('/api/admin/overview?days=14',{...overview(14),series:overview(14).series.slice(1)})).toBe(false);
   expect(validRead('/api/admin/overview?days=30',{...overview(30),series:overview(14).series})).toBe(false);
+  // Round 33: every series date must be a real calendar day (Date.UTC would roll 2026-02-31 over to 03-03).
+  for (const date of ['2026-02-31','2026-13-01','2026-02-29','2026-00-10','2026-04-31','2026-12-00','2100-02-29'])
+    expect([date,validRead('/api/admin/overview?days=14',misdated(date))]).toEqual([date,false]);
+  for (const end of ['2028-02-29','2000-02-29','2026-03-01','2026-12-31','2027-01-01'])
+    expect([end,validRead('/api/admin/overview?days=14',dated(14,end)),validRead('/api/admin/overview?days=30',dated(30,end))])
+      .toEqual([end,true,true]);
   expect(validRead('/api/admin/users?page=1',{...list,total:'0'})).toBe(false);
   expect(validRead('/api/admin/users/'+id,{...user,sessions:[]})).toBe(false);
   expect(validRead('/api/admin/households/'+id,user)).toBe(false);
@@ -1562,6 +1581,9 @@ test.each([
   ['/admin','數據總覽','每日趨勢',{...overview(14),days:1000000000}],
   ['/admin','數據總覽','每日趨勢',{...overview(14),series:overview(14).series.slice(1)}],
   ['/admin','數據總覽','每日趨勢',overview(30)],
+  ['/admin','數據總覽','每日趨勢',misdated('2026-02-31')],
+  ['/admin','數據總覽','每日趨勢',misdated('2026-13-01')],
+  ['/admin','數據總覽','每日趨勢',misdated('2026-02-29')],
   ['/admin','數據總覽','每日趨勢',{...overview(14),recentAuditLogs:[{...audit[0],targetId:undefined}]}],
   ['/admin/audit-logs','稽核紀錄','測試摘要',{page:1,pageSize:20,total:1,items:[{...audit[0],targetId:undefined}]}],
   ['/admin/users','使用者管理','小文',{items:[rows.users],total:1,pageSize:20}],
