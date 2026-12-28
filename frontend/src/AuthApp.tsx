@@ -290,6 +290,15 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck, onSe
     setSession((current) => current && owns(current) ? change(current) : current);
   }
 
+  const onMismatch = useCallback(() => {
+    dropStep();
+    generation.current++;
+    adminRead.current++;
+    profileRequest.current++;
+    setCheck('mismatch');
+    setProfileStatus('failed');
+  }, []);
+
   // A profile save supersedes the profile fields, but not the permission check on the same GET.
   const readProfile = useCallback(async (userId: string, profile = true) => {
     const id = ++adminRead.current;
@@ -303,10 +312,7 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck, onSe
       const read = await checked(response).json() as Session;
       if (!current()) return;
       if (read.userId !== userId) {
-        dropStep();
-        generation.current++;
-        setCheck('mismatch');
-        setProfileStatus('failed');
+        onMismatch();
         return;
       }
       if (id === adminRead.current) {
@@ -322,7 +328,7 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck, onSe
       if (id === adminRead.current) setCheck('failed');
       if (ownsProfile()) setProfileStatus('failed');
     }
-  }, []);
+  }, [onMismatch]);
 
   const signIn = useCallback(async (credential: string) => {
     setBusy(true);
@@ -665,7 +671,7 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck, onSe
     }
     if (!session && check === 'failed') return <Gate kind="error" retry={retry} />;
     return <AdminEntry key={started} session={session} expired={message === SESSION_EXPIRED}
-      check={check} retry={retry} isCurrent={current} onForbidden={() => {
+      check={check} retry={retry} isCurrent={current} onMismatch={onMismatch} onForbidden={() => {
         adminRead.current++;
         updateSession(current, c => ({ ...c, isAdmin: false }));
       }} />;

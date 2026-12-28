@@ -68,7 +68,7 @@ function handle(path:string) {
 const mounted = vi.fn();
 function start(path='/admin/users') {
   const router = createMemoryRouter([{path:'*',element:
-    <AdminApp session={admin} mounted={mounted} isCurrent={() => true} onForbidden={vi.fn()}/>}],{initialEntries:[path]});
+    <AdminApp session={admin} mounted={mounted} isCurrent={() => true} onMismatch={vi.fn()} onForbidden={vi.fn()}/>}],{initialEntries:[path]});
   render(<RouterProvider router={router}/>);
   return router;
 }
@@ -262,6 +262,9 @@ test('400 重設、500 重試、網路中斷與空資料',async () => {
   pageStatus = 400;
   start('/admin/users?q=abc');
   await screen.findByText('查詢條件無法使用');
+  connection(false);
+  connection(true);
+  expect(fetcher).toHaveBeenCalledTimes(1);
   pageStatus=500;
   click('重設搜尋與分頁');
   await screen.findByText('無法載入使用者管理');
@@ -495,7 +498,7 @@ test('撤銷狀態分類、重新驗證指紋與不明結果',() => {
   expect(reconcile(oauth,{...user,oauthGrants:[{...user.oauthGrants[0],clientName:'不同'}]},true)?.title).toContain('狀態已變更');
 });
 test('舊 GET、失效世代及網路例外不覆蓋新資料',async () => {
-  const api = transport(()=>true,vi.fn());
+  const api = transport(admin.userId,()=>true,vi.fn(),vi.fn());
   const event = vi.fn();
   window.addEventListener('fresh-days:unauthorized',event);
   const deferred=defer();
@@ -555,6 +558,33 @@ test('前台入口、已掛載離線、動作中權限移除清除 modal',async 
   await waitFor(() => expect(location.pathname).not.toMatch(/^\/admin/));
   expect(screen.queryByRole('link',{name:'系統管理'})).toBeNull();
 });
+test.each([
+  [{...admin,userId:'other-admin'}, '登入帳號已變更'],
+  [{...admin,isAdmin:false}, '沒有系統管理權限'],
+  [null, '登入已過期'],
+] as const)('確認撤銷時重新檢查 session %j，顯示 %s 並阻止異動',async (next,title) => {
+  auth();
+  await open();
+  ask(1);
+  session = next;
+  send();
+  await screen.findByText(title);
+  expect(fetcher).toHaveBeenLastCalledWith('/api/auth/session',expect.objectContaining({
+    method:'GET',cache:'no-store',credentials:'same-origin',
+  }));
+  expect(posts()).toHaveLength(0);
+});
+
+test.each([0,500])('撤銷前 session 查詢失敗 %s 不送出 POST',async status => {
+  const api = transport(admin.userId,()=>true,vi.fn(),vi.fn());
+  get = () => {
+    if (!status) throw new TypeError();
+    return json({},status);
+  };
+  expect(await api.request('/test')).toEqual({status,body:null});
+  expect(posts()).toHaveLength(0);
+});
+
 test.each(['POST','GET'])('%s 401 統一中性提示',async stage => {
   auth();
   await open();
@@ -701,7 +731,7 @@ test('離線競態阻擋開窗，pending 期間重連與底層關閉皆不重送
   send();
   connection(false);connection(true);
   fireEvent.click(document.getElementById('drawer')!);
-  expect(posts()).toHaveLength(1);
+  await waitFor(() => expect(posts()).toHaveLength(1));
   await act(async()=>deferred.resolve(json({revokedCount:2})));
   await ready();
 });
@@ -822,7 +852,7 @@ test('缺漏或不合契約的成功回應不宣稱已執行',async () => {
       expect(outcomeOf(target,{status:200,body:body as never}).unsure).toBe(target);
     }
   }
-  const api=transport(()=>true,vi.fn());
+  const api=transport(admin.userId,()=>true,vi.fn(),vi.fn());
   for (const value of [null,'bad']) {
     get=()=>json(value);
     expect((await api.request('/api/admin/users','page'))?.status).toBe(0);

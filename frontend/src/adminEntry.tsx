@@ -78,7 +78,7 @@ export class AdminChunkBoundary extends Component<{children: ReactNode}> {
 }
 
 type EntryProps = {session: Session | null; expired: boolean; check: Check; retry: () => void;
-  isCurrent: () => boolean; onForbidden: () => void};
+  isCurrent: () => boolean; onMismatch: () => void; onForbidden: () => void};
 
 export function entryKind(online: boolean, mounted: boolean, {session, expired, check}: Pick<EntryProps, 'session'|'expired'|'check'>) {
   if (session && check === 'mismatch') return 'account';
@@ -98,6 +98,6 @@ export function AdminEntry(props: EntryProps) {
   }, [kind, props]);
   if (kind !== 'app') return <Gate kind={kind} retry={props.retry} email={props.session?.email}/>;
   return <AdminChunkBoundary><Suspense fallback={<Gate kind="boot"/>}>
-    <AdminApp session={props.session!} isCurrent={props.isCurrent} onForbidden={props.onForbidden} mounted={setMounted}/>
+    <AdminApp session={props.session!} isCurrent={props.isCurrent} onMismatch={props.onMismatch} onForbidden={props.onForbidden} mounted={setMounted}/>
   </Suspense></AdminChunkBoundary>;
 }

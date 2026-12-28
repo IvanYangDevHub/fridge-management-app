@@ -72,7 +72,7 @@ export function listUrl(path: '/api/admin/users' | '/api/admin/households' | '/a
 export type Detail = UserDetail | HouseholdDetail;
 export type Answer<T> = {status: number; body: T | null};
 
-export function transport(isCurrent: () => boolean, forbidden: () => void) {
+export function transport(userId: string, isCurrent: () => boolean, onMismatch: () => void, forbidden: () => void) {
   const slots = new Map<string, AbortController>();
   let alive = true;
   function stop() {
@@ -88,6 +88,16 @@ export function transport(isCurrent: () => boolean, forbidden: () => void) {
     }
     const current = () => alive && isCurrent() && !controller.signal.aborted;
     try {
+      if (!slot) {
+        const check = await currentFetch(current, '/api/auth/session', {
+          method: 'GET', cache: 'no-store', credentials: 'same-origin',
+        });
+        const actor = check.status === 200 ? await check.json() : null;
+        if (!current()) return;
+        if (check.status !== 200) return {status: check.status, body: null};
+        if (actor.userId !== userId) { stop(); onMismatch(); return; }
+        if (actor.isAdmin !== true) { stop(); forbidden(); return; }
+      }
       const response = await currentFetch(current,url,{
         method: slot ? 'GET' : 'POST', signal: slot ? controller.signal : undefined,
         cache: 'no-store', credentials: 'same-origin', headers: {Accept:'application/json'},

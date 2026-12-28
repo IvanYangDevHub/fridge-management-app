@@ -18,7 +18,7 @@ const views = [
   ['audit-logs','稽核紀錄','稽核','log','/admin/audit-logs','所有管理員支援操作，依時間新到舊（台北時間），每頁 20 筆'],
 ] as const;
 type View = typeof views[number];
-type Props = {session: Session; isCurrent: () => boolean; onForbidden: () => void; mounted: (yes: boolean) => void};
+type Props = {session: Session; isCurrent: () => boolean; onMismatch: () => void; onForbidden: () => void; mounted: (yes: boolean) => void};
 
 export function params(q: string,page: number) {
   const result = new URLSearchParams();
@@ -32,9 +32,9 @@ export function normalizeSearch(view: Query['view'], search: URLSearchParams) {
   return {view,q,page};
 }
 
-export default function AdminApp({session,isCurrent,onForbidden,mounted}: Props) {
+export default function AdminApp({session,isCurrent,onMismatch,onForbidden,mounted}: Props) {
   const {pathname,search} = useLocation();
-  const [api] = useState(() => transport(isCurrent,onForbidden));
+  const [api] = useState(() => transport(session.userId,isCurrent,onMismatch,onForbidden));
   const [menu,setMenu] = useState(false);
   const [online,setOnline] = useState(navigator.onLine);
   const [notice,announce] = useState('');
@@ -141,11 +141,11 @@ function Page({api,route,query,change,online,announce}: PageProps) {
   },[url]);
   useLayoutEffect(() => {
     const connected = async () => {
-      if (!selected) announce(await refresh() ? '已恢復連線，資料已重新整理' : '已恢復連線，但資料未能重新整理');
+      if (!selected && error !== 400) announce(await refresh() ? '已恢復連線，資料已重新整理' : '已恢復連線，但資料未能重新整理');
     };
     window.addEventListener('online',connected);
     return () => window.removeEventListener('online',connected);
-  },[url,selected]);
+  },[url,selected,error]);
 
   function reset() {
     if (days !== 14) setDays(14);

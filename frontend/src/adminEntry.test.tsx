@@ -17,7 +17,7 @@ afterEach(() => {
 });
 
 test('訪客與非管理員不下載模組，管理員下載失敗才顯示重新載入', async () => {
-  const props = {check: 'idle' as const, expired:false, retry:vi.fn(), isCurrent:() => true, onForbidden:vi.fn()};
+  const props = {check: 'idle' as const, expired:false, retry:vi.fn(), isCurrent:() => true, onMismatch:vi.fn(), onForbidden:vi.fn()};
   const session = {userId:'7fb8cb16-9682-43fd-ab48-e4c0f2dbbcad', email:'ops@example.org',canClaimLegacy:false};
   const view = render(<MemoryRouter><AdminEntry {...props} session={null}/></MemoryRouter>);
   expect(screen.getByText('需要管理員登入')).toBeVisible();
