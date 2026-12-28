@@ -33,3 +33,24 @@ test.runIf(existsSync('dist/.vite/manifest.json'))('production worker excludes l
   for (const file of [manifest[entry].file,...manifest[entry].css]) expect(main.has(file)).toBe(false);
   for (const file of assets(entry)) if (!main.has(file)) expect(sw).not.toContain(file);
 });
+
+test('tablet navigation close button uses a dark hover background with white icon', () => {
+  const css = readFileSync('src/admin/admin.css','utf8');
+  expect(css).toMatch(/@media \(hover: hover\)\s*\{[^{}]*\.admin-navsheet-close \.admin-iconbtn:hover\s*\{\s*background: var\(--a-nav-hover\); color: #fff;/);
+  const token = readFileSync('src/adminEntry.css','utf8').match(/--a-nav-hover: #([\da-f]{6})/i)[1];
+  const [r,g,b] = token.match(/../g).map(hex => {
+    const c = parseInt(hex,16)/255;
+    return c <= 0.04045 ? c/12.92 : ((c+0.055)/1.055)**2.4;
+  });
+  expect(1.05/(0.2126*r+0.7152*g+0.0722*b+0.05)).toBeGreaterThanOrEqual(3);
+});
+
+test('drawer padding respects both horizontal safe areas at all breakpoints', () => {
+  const css = readFileSync('src/admin/admin.css','utf8');
+  const rules = [...css.matchAll(/\.admin-drawer-(?:head|body)[^{}]*\{([^}]+)\}/g)];
+  expect(rules).toHaveLength(3);
+  for (const [,rule] of rules) {
+    expect(rule).toMatch(/max\(var\(--a-sp-\d\), var\(--a-sal\)\)/);
+    expect(rule).toMatch(/max\(var\(--a-sp-\d\), var\(--a-sar\)\)/);
+  }
+});

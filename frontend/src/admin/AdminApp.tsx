@@ -38,7 +38,7 @@ export default function AdminApp({session,isCurrent,onMismatch,onForbidden,mount
   const [menu,setMenu] = useState(false);
   const [online,setOnline] = useState(navigator.onLine);
   const [notice,announce] = useState('');
-  const route = views.find(v => v[4] === pathname || '/admin/'+v[0] === pathname || (pathname === '/admin/audit' && v[0] === 'audit-logs'));
+  const route = views.find(v => v[4] === pathname);
   const [query,setQuery] = useSearchParams();
   useLayoutEffect(() => {
     api.start();
@@ -103,13 +103,16 @@ function Page({api,route,query,change,online,announce}: PageProps) {
   const [,title,,,,subtitle] = route;
   const restoringRange = useRef(false);
   const [days,setDays] = useState(14);
-  const [loaded,setLoaded] = useState<{url: string; data: Overview|Listing; updated: string}>();
+  const [resetId,setResetId] = useState(0);
+  const [loaded,setLoaded] = useState<{url: string; q: string; data: Overview|Listing; updated: string}>();
   const loadedRef = useRef(loaded);
   const [error,setError] = useState(0);
   const rejectedUrl = useRef<string | null>(null);
   const [busy,setBusy] = useState(false);
   const url = view === 'overview' ? '/api/admin/overview?days='+days : listUrl(`/api/admin/${view}`,{q,page});
-  const current = view === 'overview' || loaded?.url === url ? loaded : undefined;
+  // Page is keyed by view. Keep the last successful query together with its rows.
+  const unavailable = view !== 'overview' && (!online || error === 400) && loaded?.url !== url;
+  const current = unavailable ? undefined : loaded;
   const data = current?.data;
   async function refresh() {
     if (rejectedUrl.current === url) return false;
@@ -133,7 +136,7 @@ function Page({api,route,query,change,online,announce}: PageProps) {
       change(q,Math.max(1,Math.ceil(result.total/result.pageSize)),true);
       return false;
     }
-    loadedRef.current = {url,data:result,updated:fmtTime.format(new Date())};
+    loadedRef.current = {url,q,data:result,updated:fmtTime.format(new Date())};
     setLoaded(loadedRef.current);
     return true;
   }
@@ -163,6 +166,7 @@ function Page({api,route,query,change,online,announce}: PageProps) {
   },[url,selected,error]);
 
   function reset() {
+    setResetId(id => id+1);
     rejectedUrl.current = null;
     if (days !== 14) setDays(14);
     else if (q || page !== 1) change('',1,true);
@@ -175,8 +179,8 @@ function Page({api,route,query,change,online,announce}: PageProps) {
   }
   let body: ReactNode;
   if (data && 'series' in data) body = <Dashboard data={data} online={online} change={changeDays} busy={busy}/>;
-  else if (view !== 'overview' && data) body = <section className="admin-card admin-tablecard" aria-busy={busy}>
-    <List view={view} data={data} q={q} change={change} selected={selected} open={select}/></section>;
+  else if (view !== 'overview' && current && 'items' in current.data) body = <section className="admin-card admin-tablecard" aria-busy={busy}>
+    <List view={view} data={current.data} q={current.q} change={change} selected={selected} open={select}/></section>;
   return <>
     {!online && <div className="admin-banner admin-banner-warn" role="status">{icon('offline')}<div className="admin-banner-text">
       <strong>目前離線</strong>
@@ -186,11 +190,11 @@ function Page({api,route,query,change,online,announce}: PageProps) {
       <div className="admin-pagehead-tools">{current && <span className="admin-updated">更新於 {current.updated}</span>}
         <button className="admin-btn admin-btn-secondary" disabled={!online || busy || error === 400} onClick={() => void refresh()}>
           {busy ? <span className="admin-spinner"/> : icon('refresh')}重新整理</button></div></div>
-    {(view === 'users' || view === 'households') && <Search query={query} change={change} drawerOpen={!!selected}/>}
+    {(view === 'users' || view === 'households') && <Search resetId={resetId} query={query} change={change} drawerOpen={!!selected}/>}
     {!!error && <div className="admin-banner admin-banner-error" role="alert">{icon('alert')}{error === 400 ? <>
       <div className="admin-banner-text"><strong>查詢條件無法使用</strong>搜尋字詞或頁碼不符合伺服器接受的格式。請重設搜尋與分頁後再查詢，系統不會自動重送相同條件。</div>
       <button className="admin-btn admin-btn-secondary" onClick={reset}>重設搜尋與分頁</button></> : <>
-      <div className="admin-banner-text"><strong>無法載入{title}</strong>伺服器暫時沒有回應，請稍後再試。已載入的資料不會被清除。</div>
+      <div className="admin-banner-text"><strong>無法載入{title}</strong>伺服器暫時沒有回應，請稍後再試。已載入的資料尚未更新。</div>
       <button className="admin-btn admin-btn-secondary" disabled={!online} onClick={() => void refresh()}>重試</button></>}</div>}
     {!data && busy ? <Skeleton count={8} overview={view === 'overview'}/> : body}
     {selected && <Drawer key={selected} view={view} id={selected} close={() => select('')} api={api}

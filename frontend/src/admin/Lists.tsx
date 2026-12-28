@@ -28,18 +28,20 @@ export type Listing = Page<UserRow | HouseholdRow | AuditLog>;
 export type Query = {q: string; page: number; view: ListView|'overview'};
 export type Change = (q: string, page: number, replace: boolean) => void;
 
-export function Search({query: {view, q, page}, change, drawerOpen}: {query: Query; change: Change; drawerOpen: boolean}) {
+export function Search({query: {view, q, page}, change, drawerOpen, resetId}: {resetId: number; query: Query; change: Change; drawerOpen: boolean}) {
   const [value, set] = useState(q);
   const timer = useRef<number>(0);
   const composing = useRef(false);
   const cancel = () => clearTimeout(timer.current);
   useLayoutEffect(() => {
+    composing.current = false;
     set(q);
     return cancel;
-  }, [page, q, drawerOpen]);
+  }, [page, q, drawerOpen, resetId]);
   function commit(raw: string) {
     cancel();
     const normalized = normQ(raw);
+    set(normalized);
     if (normalized !== q) change(normalized,1,true);
   }
   function edit(raw: string) {
@@ -61,7 +63,7 @@ export function Search({query: {view, q, page}, change, drawerOpen}: {query: Que
       }}
       onChange={e => edit(e.target.value)}/>
     {value && <button type="button" className="admin-iconbtn" aria-label="清除搜尋" onClick={() => {
-      set(''); commit(''); document.getElementById('admin-q')!.focus();
+      commit(''); document.getElementById('admin-q')!.focus();
     }}>{icon('x')}</button>}
   </form></div>;
 }

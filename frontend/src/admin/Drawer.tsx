@@ -82,9 +82,17 @@ export function Drawer({api,view,id,online,busy,close,refresh,announce}: Props) 
       window.removeEventListener('online',connected);
     };
   }, []);
+  const feedbackVisible = !!feedback && !confirm;
   useLayoutEffect(() => {
-    if (feedback && !confirm) document.getElementById('feedback')!.focus();
-  }, [feedback, sync, confirm]);
+    if (feedbackVisible) document.getElementById('feedback')!.focus();
+  }, [feedbackVisible]);
+  useLayoutEffect(() => {
+    if (confirm) return;
+    const active = document.activeElement!;
+    if (!document.getElementById('drawer')!.contains(active) || active.matches(':disabled')) {
+      (document.getElementById('feedback') ?? document.getElementById('drawer-title')!).focus();
+    }
+  }, [sync, confirm, busy, online]);
 
   async function send(a: Action) {
     if (!navigator.onLine) {

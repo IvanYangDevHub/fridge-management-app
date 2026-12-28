@@ -548,7 +548,7 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
   // §1.5: the household page and a list page without any copy to show explain being offline themselves.
   const pageList = onPage(pathname, '/shopping') ? lists.shopping : lists.inventory;
   const offlineBar = !onPage(pathname, '/household') && !pageList.unreachable;
-  // These classes make room for notices around the "+" and inventory tools.
+  // Classes rather than :has(), which the stylesheet does not use: the "+" and the inventory tools make room for these.
   const shellState = (lists.toast ? ' toast-visible' : '') + (offlineBar && connection.status !== 'online' ? ' offline-visible' : '')
     + (updateAvailable ? ' update-visible' : '');
 

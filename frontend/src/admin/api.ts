@@ -109,7 +109,8 @@ export function transport(userId: string, isCurrent: () => boolean, onMismatch: 
         if (preflight.signal.aborted || !navigator.onLine) status = 0;
         if (status !== 200 || !actor) return {status, body: null, submitted: false};
         if (actor.userId !== userId) { stop(); onMismatch(); return; }
-        if (actor.isAdmin !== true) { stop(); forbidden(); return; }
+        if (actor.isAdmin === false) { stop(); forbidden(); return; }
+        if (actor.isAdmin !== true) return {status, body: null, submitted: false};
       }
       const response = await currentFetch(current,url,{
         method: slot ? 'GET' : 'POST', signal: slot ? controller.signal : undefined,

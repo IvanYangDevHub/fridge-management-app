@@ -35,7 +35,9 @@ export function yScale(max: number) {
 
 function Plot({data, range}: {data: SeriesPoint[]; range: string}) {
   const last = data.length - 1;
-  const [idx, select] = useState(last);
+  const [selected, select] = useState(last);
+  const idx = Math.min(selected,last);
+  useLayoutEffect(() => select(last), [last]);
   const [width, setWidth] = useState(640);
   const chart = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -101,7 +103,7 @@ export function Dashboard({data, change, busy, online}: {data: Overview; online:
             <thead><tr><th>日期</th>{SER.map(([k,label]) => <th key={k} className="is-num">{label}</th>)}</tr></thead>
             <tbody>{series.slice().reverse().map(d => <tr key={d.date}><th scope="row">{dayLabel(d.date)}</th>
               {SER.map(([k]) => <td className="is-num" key={k}>{d[k]}</td>)}</tr>)}</tbody></table>
-          : <Plot key={series.length} data={series} range={range}/>}</div>
+          : <Plot data={series} range={range}/>}</div>
       </section>
       <section className="admin-card" aria-labelledby="recent-title"><div className="admin-card-head">
         <h2 id="recent-title">近期稽核紀錄</h2><Link className="admin-card-link" to="/admin/audit-logs">檢視全部稽核紀錄{icon('chev')}</Link></div>

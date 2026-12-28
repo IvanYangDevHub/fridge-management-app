@@ -145,7 +145,7 @@ test('URL 清洗與 API 參數',() => {
   }
 });
 test('總覽 14/30 日、鍵盤與觸控讀值、稽核分頁',async () => {
-  start('/admin/unknown');
+  start('/admin');
   await screen.findByText('每日趨勢');
   expect(document.querySelectorAll('.admin-kpi')).toHaveLength(8);
   const readout = document.querySelector('#chart-readout')!;
@@ -237,30 +237,35 @@ test.each(['users','households'])('%s 搜尋、清除、IME、超界與分頁',a
   fireEvent.click(button('下一頁'));
   await screen.findByText('2 / 2');
 });
-test('換頁載入與失敗時隱藏舊列，重試載入目標頁',async () => {
+test('換頁載入與失敗時保留舊列，重試載入目標頁',async () => {
   start();
   await screen.findByText('1 / 2');
   const pending = defer();
   get = () => pending.promise;
   fireEvent.click(button('下一頁'));
-  await screen.findByText('正在載入…');
-  expect(screen.queryAllByText('小文')).toHaveLength(0);
+  const list = document.querySelector('.admin-tablecard')!;
+  expect(list).toHaveAttribute('aria-busy','true');
+  expect(list).toHaveTextContent('小文');
+  expect(list).toHaveTextContent('1 / 2');
+  expect(screen.queryByText('正在載入…')).toBeNull();
   await act(async () => pending.resolve(json({},500)));
   expect(screen.getByRole('alert')).toHaveTextContent('無法載入使用者管理');
-  expect(screen.queryByText('1 / 2')).toBeNull();
-  expect(screen.queryAllByText('小文')).toHaveLength(0);
+  expect(list).toHaveAttribute('aria-busy','false');
+  expect(list).toHaveTextContent('1 / 2');
+  expect(list).toHaveTextContent('小文');
+  expect(screen.queryByText('正在載入…')).toBeNull();
   get = handle;
   click('重試');
   await screen.findByText('2 / 2');
 });
 
-test('搜尋失敗不沿用空結果，離線換詞後重連只顯示目前查詢',async () => {
+test('搜尋失敗保留原查詢空結果，離線換詞後重連只顯示目前查詢',async () => {
   const router = start('/admin/users?q=none');
   await screen.findByText(/找不到符合/);
   pageStatus = 500;
   await act(async () => {await router.navigate('?q=new');});
   await screen.findByRole('alert');
-  expect(screen.queryByText(/找不到符合/)).toBeNull();
+  expect(screen.getByText(/找不到符合「none」/)).toBeVisible();
   pageStatus = 200;
   click('重試');
   await screen.findByText('1 / 2');
@@ -464,7 +469,9 @@ test.each([[500,200],[500,500],[200,200],[200,500]])('POST %s 刷新途中關閉
   expect(drawer().getByText('強制登出全部 Session')).toBeDisabled();
   const deferred = defer();
   get = path => path.endsWith(id) ? deferred.promise : handle(path);
+  retry.focus();
   fireEvent.click(retry);
+  expect(document.getElementById('feedback')).toHaveFocus();
   fireEvent.click(button('關閉提示'));
   expect(document.getElementById('drawer-title')).toHaveFocus();
   const close = drawer().getByText('基本資料').closest('dialog')!.querySelector('button')!;
@@ -477,7 +484,10 @@ test.each([[500,200],[500,500],[200,200],[200,500]])('POST %s 刷新途中關閉
     expect(document.getElementById('sync-banner')).toHaveTextContent('尚未取得最新資料，為避免依舊資料操作，支援動作仍暫停。請重新整理後再試。');
     detailStatus=200;
     get=handle;
-    fireEvent.click(drawer().getByText('重新整理'));
+    const refresh = drawer().getByText('重新整理');
+    refresh.focus();
+    fireEvent.click(refresh);
+    expect(document.getElementById('drawer-title')).toHaveFocus();
   } else expect(screen.getByText('新名稱')).toBeVisible();
   await ready();
 });
@@ -744,7 +754,7 @@ test('原生 CloseWatcher 重開並還原堆疊',async () => {
 
 test('無網路進入後台，重連後載入、失敗重試與稽核空狀態',async () => {
   connection(false);
-  start('/admin/audit?q=bad');
+  start('/admin/audit-logs?q=bad');
   await screen.findByText('目前離線');
   pageStatus=500;
   connection(true);
@@ -756,7 +766,7 @@ test('無網路進入後台，重連後載入、失敗重試與稽核空狀態',
 });
 test('總覽重設參數',async () => {
   pageStatus=400;
-  start('/admin/overview');
+  start('/admin');
   await screen.findByText('重設搜尋與分頁');
   pageStatus=200;
   click('重設搜尋與分頁');
@@ -1044,4 +1054,99 @@ test('總覽離線時無法切換天數，恢復連線後仍重整 14 天',async
   await screen.findByText('已恢復連線，資料已重新整理');
   expect(fetcher.mock.calls.map(([url]) => url)).toEqual(['/api/admin/overview?days=14']);
   expect(button('30 天')).toBeEnabled();
+});
+
+test.each(['overview','audit','unknown'])('未定義路由 /admin/%s 取代為總覽',async path => {
+  const router = start('/admin/'+path);
+  await screen.findByText('每日趨勢');
+  expect(router.state.location.pathname).toBe('/admin');
+  expect(router.state.historyAction).toBe('REPLACE');
+});
+
+test('切換期間保留讀值節點並選取最後一天',async () => {
+  start('/admin');
+  await screen.findByText('每日趨勢');
+  const readout = document.getElementById('chart-readout');
+  fireEvent.keyDown(document.querySelector('.admin-chart')!,{key:'Home'});
+  for (const days of [30,14]) {
+    click(days+' 天');
+    await waitFor(() => expect(readout).toHaveTextContent('12/'+days+'（'));
+    expect(document.getElementById('chart-readout')).toBe(readout);
+    expect(readout).toHaveTextContent('今天');
+  }
+});
+
+test('搜尋期間保留清單，晚到的舊查詢不能覆蓋新結果，跨視圖不沿用',async () => {
+  const router = start();
+  await screen.findByText('1 / 2');
+  const first = defer(), second = defer();
+  get = path => path.includes('q=first') ? first.promise : second.promise;
+  for (const q of ['first','none']) {
+    await act(async () => {await router.navigate('?q='+q);});
+    const list = document.querySelector('.admin-tablecard')!;
+    expect(list).toHaveAttribute('aria-busy','true');
+    expect(list).toHaveTextContent('小文');
+    expect(list).toHaveTextContent('1 / 2');
+    expect(screen.queryByText('正在載入…')).toBeNull();
+  }
+  await act(async () => second.resolve(json({items:[],page:1,pageSize:20,total:0})));
+  await act(async () => first.resolve(handle('/api/admin/users?q=first&page=1')));
+  expect(screen.getByText(/找不到符合「none」/)).toBeVisible();
+  const next = defer();
+  get = () => next.promise;
+  await act(async () => {await router.navigate('/admin/households');});
+  expect(screen.queryByText(/找不到符合/)).toBeNull();
+  expect(screen.getByText('正在載入…')).toBeInTheDocument();
+});
+
+test('預設查詢 400 重設取消草稿計時器，只重新載入一次',async () => {
+  pageStatus = 400;
+  const router = start();
+  await screen.findByText('查詢條件無法使用');
+  vi.useFakeTimers();
+  pageStatus = 200;
+  fetcher.mockClear();
+  const input = screen.getByRole('searchbox');
+  fireEvent.change(input,{target:{value:'abc'}});
+  click('重設搜尋與分頁');
+  expect(input).toHaveFocus();
+  expect(input).toHaveValue('');
+  await act(() => vi.advanceTimersByTimeAsync(300));
+  fireEvent.change(input,{target:{value:'   '}});
+  await act(() => vi.advanceTimersByTimeAsync(300));
+  expect(input).toHaveValue('');
+  expect(router.state.location.search).toBe('');
+  expect(fetcher.mock.calls.map(([url]) => url)).toEqual(['/api/admin/users?page=1&pageSize=20']);
+});
+
+test.each([undefined,null,'true'])('撤銷前權限 %j 無法確認，保留前台管理入口',async isAdmin => {
+  auth();
+  await open();
+  ask();
+  get = path => path.endsWith('/session') ? json({...admin,isAdmin}) : handle(path);
+  send();
+  await screen.findByText('無法確認目前操作身分，操作尚未送出，請稍後再試。');
+  expect(posts()).toHaveLength(0);
+  expect(screen.queryByText('沒有系統管理權限')).toBeNull();
+  click('取消');
+  fireEvent.click(button('關閉詳情'));
+  history.pushState({},'', '/household');
+  fireEvent(window,new PopStateEvent('popstate'));
+  expect(await screen.findByRole('link',{name:'系統管理'})).toBeInTheDocument();
+});
+
+test.each([200,500])('操作回饋仍在時刷新 %s 不搶走關閉詳情焦點',async status => {
+  start();
+  await open();
+  ask();
+  const pending = defer();
+  get = path => path.endsWith(id) ? pending.promise : handle(path);
+  send();
+  await screen.findByText('正在重新整理畫面…');
+  expect(document.getElementById('feedback')).toHaveFocus();
+  const close = button('關閉詳情');
+  close.focus();
+  await act(async () => pending.resolve(json(user,status)));
+  expect(screen.queryByText('正在重新整理畫面…')).toBeNull();
+  expect(close).toHaveFocus();
 });
