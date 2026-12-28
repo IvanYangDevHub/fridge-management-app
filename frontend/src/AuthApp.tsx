@@ -672,7 +672,6 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck, onSe
         if (live()) setCheck('failed');
       }
     }
-    if (!session && check === 'failed') return <Gate kind="error" retry={retry} />;
     return <AdminEntry key={started} session={session} expired={message === SESSION_EXPIRED}
       check={check} retry={retry} isCurrent={current} onMismatch={onMismatch} onForbidden={() => {
         adminRead.current++;

@@ -760,6 +760,29 @@ test('載入失敗 boundary 與授權優先序',() => {
       }
     }
   }
+  for(const check of ['mismatch','pending','idle','failed'] as const) for(const expired of [true,false]) {
+    for(const online of [true,false]) for(const mounted of [true,false]) {
+      expect(entryKind(online,mounted,{session:null,check,expired})).toBe(!online&&!mounted?'offline':
+        check==='failed'?'error':expired?'expired':'401');
+    }
+  }
+});
+test('未登入重試失敗後離線改顯示離線 Gate，重連自動重新檢查',async () => {
+  session=null;
+  auth('/admin');
+  await screen.findByText('需要管理員登入');
+  get=()=>{throw new TypeError();};
+  click('重新檢查登入狀態');
+  await screen.findByText('無法確認管理員身分');
+  connection(false);
+  await screen.findByText('系統管理需要網路連線');
+  expect(screen.queryByText('無法確認管理員身分')).toBeNull();
+  get=handle;
+  session=admin;
+  fetcher.mockClear();
+  connection(true);
+  await screen.findByText('每日趨勢');
+  expect(fetcher.mock.calls.some(([path]) => path==='/api/auth/session')).toBe(true);
 });
 test('離線 Gate 可重試',() => {
   const retry=vi.fn();

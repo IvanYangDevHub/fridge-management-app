@@ -96,7 +96,8 @@ type EntryProps = {session: Session | null; expired: boolean; check: Check; retr
 export function entryKind(online: boolean, mounted: boolean, {session, expired, check}: Pick<EntryProps, 'session'|'expired'|'check'>) {
   if (session && check === 'mismatch') return 'account';
   if (!online && !mounted) return 'offline';
-  if (!session) return expired ? 'expired' : '401';
+  // A signed-out session check that failed stays connectivity-aware: offline shows (and rechecks from) the offline gate.
+  if (!session) return check === 'failed' ? 'error' : expired ? 'expired' : '401';
   if (session.isAdmin === true) return 'app';
   if (session.isAdmin === false) return '403';
   return check === 'failed' ? 'error' : 'boot';
