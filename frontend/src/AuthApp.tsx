@@ -16,6 +16,17 @@ import { icons } from './ui';
 /** #64: the name and portrait are global to the account; an older answer may lack them, so they are optional here. */
 export type Session = { userId: string; email: string; canClaimLegacy: boolean; displayName?: string; avatarId?: string; isAdmin?: boolean };
 type ProfileStatus = AccountProfile['status'];
+/** A display field React can render as it is: a string, or none (an older answer may lack the name). */
+const isDisplayField = (value: unknown) => value == null || typeof value === 'string';
+/**
+ * A session answer the app may hold: a real account ID, and a name and email /admin can render as they are. Anything
+ * else is a failed read: it neither clears another account's data, switches the account nor opens the app.
+ */
+export const isSession = (value: unknown): value is Session => {
+  const session = value as Partial<Session> | null;
+  return typeof session?.userId === 'string' && session.userId !== ''
+    && isDisplayField(session.displayName) && isDisplayField(session.email);
+};
 const completeProfile = (session: Session) => isDisplayName(session.displayName) && isAvatarId(session.avatarId);
 /** Takes only the profile fields a session read confirms; a field it lacks keeps what is already known. */
 const mergeProfile = (session: Session, read: Session): Session => ({
@@ -85,10 +96,10 @@ async function readStartup(latest: () => boolean, signal?: AbortSignal): Promise
     clearOfflineData();
     return { ...product, session: null };
   }
-  const session = await checked(current).json() as Session | null;
+  const session: unknown = await checked(current).json();
   if (!latest()) throw replaced();
-  // A 200 without a usable account ID is a failed read: it neither clears another account's data nor opens the app.
-  if (typeof session?.userId !== 'string' || !session.userId) throw new Error('Invalid session');
+  // A 200 without a usable session is a failed read: it neither clears another account's data nor opens the app.
+  if (!isSession(session)) throw new Error('Invalid session');
   clearOtherAccountData(session.userId);
   return { ...product, session: { ...session, isAdmin: adminFlag(session) } };
 }
@@ -346,9 +357,9 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck, onSe
     if (profile) setProfileStatus('pending');
     try {
       const response = await currentFetch(current, '/api/auth/session', { cache: 'no-store' });
-      const read = await checked(response).json() as Session;
-      // Without a usable account ID the read establishes no account: a failed check, never an account switch.
-      if (typeof read?.userId !== 'string' || !read.userId) throw new Error('Invalid session');
+      const read: unknown = await checked(response).json();
+      // Without a usable session the read establishes no account: a failed check, never an account switch.
+      if (!isSession(read)) throw new Error('Invalid session');
       if (!current()) return;
       if (read.userId !== userId) {
         onMismatch(read.userId);
@@ -378,9 +389,9 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck, onSe
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ credential }),
       });
-      const signedIn = await checked(response).json() as Session;
-      // Like the start-up and admin checks, only a real account ID is a sign-in: anything else clears nothing.
-      if (typeof signedIn?.userId !== 'string' || !signedIn.userId) throw new Error('Invalid session');
+      const signedIn: unknown = await checked(response).json();
+      // Like the start-up and admin checks, only a usable session is a sign-in: anything else clears nothing.
+      if (!isSession(signedIn)) throw new Error('Invalid session');
       // A new sign-in, the same account's too: everything begun before belongs to the sign-in it replaced.
       onSessionChanged();
       clearOtherAccountData(signedIn.userId);
@@ -706,11 +717,10 @@ function GoogleSignIn({ clientId, initialSession, offline = false, recheck, onSe
           resetCheck();
           return;
         }
-        const data = await checked(result).json() as Partial<Session> | null;
+        const read: unknown = await checked(result).json();
         if (!live()) return;
-        // Like readProfile, only a real account ID is a session: a malformed answer clears nothing and is retryable.
-        if (typeof data?.userId !== 'string' || !data.userId) throw new Error('invalid session');
-        const read = data as Session;
+        // Like readProfile, only a usable session is a session: a malformed answer clears nothing and is retryable.
+        if (!isSession(read)) throw new Error('invalid session');
         clearOtherAccountData(read.userId);
         generation.current++;
         resetCheck();

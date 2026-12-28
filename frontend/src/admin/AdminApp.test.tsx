@@ -4,7 +4,7 @@ import {act,cleanup,fireEvent,render,screen,waitFor,within} from '@testing-libra
 import { MemoryRouter, createMemoryRouter, RouterProvider } from 'react-router';
 import {afterEach,beforeEach,expect,test,vi} from 'vitest';
 import {readCachedList,readOfflineHint,writeCachedList,writeOfflineHint} from '../offlineData';
-import AuthApp from '../AuthApp';
+import AuthApp, {isSession} from '../AuthApp';
 import AdminApp, {normalizeSearch} from './AdminApp';
 import {adminFlag,entryKind,AdminChunkBoundary,Gate} from '../adminEntry';
 import {clampPageSize,listUrl,normQ,parsePage,transport,validRead,type UserDetail,type HouseholdDetail} from './api';
@@ -2154,4 +2154,92 @@ test.each([['{}',{}],['空 userId',{userId:''}],['null',null],['非字串 userId
   session=admin;
   click('重試');
   await screen.findByText('每日趨勢');
+});
+
+// Round 30: /admin renders displayName and email as React children (the workbench sidebar, the 403 Gate), so a session
+// whose name or email is an object or array is a failed read on every path that admits a session.
+const badDisplay = [
+  ['物件 displayName',{...admin,displayName:{text:'管理員'}}],
+  ['陣列 displayName',{...admin,displayName:['管理員']}],
+  ['物件 email',{...admin,email:{address:email}}],
+  ['陣列 email',{...admin,email:[email]}],
+  ['非管理員的物件 email',{...admin,isAdmin:false,email:{address:email}}],
+] as const;
+test('isSession 檢查帳號 ID 與可顯示的名稱、email',() => {
+  for (const [,body] of badDisplay) expect(isSession(body)).toBe(false);
+  expect(isSession(admin)).toBe(true);
+  expect(isSession({...admin,displayName:undefined})).toBe(true);
+  expect(isSession({userId:id,email:null,displayName:null})).toBe(true);
+  expect(isSession({userId:id})).toBe(true);
+  expect(isSession({...admin,email:7})).toBe(false);
+  for (const body of [null,undefined,{},{userId:''},{userId:42}]) expect(isSession(body)).toBe(false);
+});
+test.each(badDisplay)('啟動時 session 回 200 但%s：顯示可重試錯誤 Gate、不清除離線資料，重試成功進入後台',async (_,body) => {
+  seedOfflineData();
+  get = path => path.endsWith('/session') ? json(body) : handle(path);
+  auth('/admin');
+  await screen.findByText('無法確認管理員身分');
+  expect(document.querySelector('.admin-shell')).toBeNull();
+  expect(fetcher.mock.calls.some(([path]) => String(path).startsWith('/api/admin/'))).toBe(false);
+  expect(readOfflineHint()?.userId).toBe(id);
+  for (const list of ['inventory','shopping'] as const) expect(readCachedList(cacheOwner,list)).not.toBeNull();
+  get = handle;
+  click('重試');
+  await screen.findByText('每日趨勢');
+  expect(screen.getByText('管理員')).toBeVisible();
+});
+test.each(badDisplay)('Google 登入回 200 但%s：顯示登入失敗，不清除離線資料、不安裝 session',async (_,body) => {
+  google();
+  await screen.findByText('登入測試');
+  seedOfflineData();
+  post=()=>json(body);
+  click('登入測試');
+  await screen.findByText('Google 登入失敗，請再試一次。');
+  expect(screen.queryByText('登出')).toBeNull();
+  expect(readOfflineHint()?.userId).toBe(id);
+  for (const list of ['inventory','shopping'] as const) expect(readCachedList(cacheOwner,list)).not.toBeNull();
+  post=()=>json(admin);
+  click('登入測試');
+  await screen.findByText('登出');
+});
+test.each(badDisplay)('未登入後台重試時 session 回 200 但%s：顯示可重試錯誤，不清除離線資料、不安裝 session',async (_,body) => {
+  session=null;
+  auth('/admin');
+  await screen.findByText('需要管理員登入');
+  seedOfflineData();
+  get=path=>path.endsWith('/session') ? json(body) : handle(path);
+  click('重新檢查登入狀態');
+  await screen.findByText('無法確認管理員身分');
+  expect(readOfflineHint()?.userId).toBe(id);
+  for (const list of ['inventory','shopping'] as const) expect(readCachedList(cacheOwner,list)).not.toBeNull();
+  expect(fetcher.mock.calls.some(([path]) => path.startsWith('/api/admin/'))).toBe(false);
+  get=handle;
+  session=admin;
+  click('重試');
+  await screen.findByText('每日趨勢');
+});
+test.each(badDisplay)('readProfile 回 200 但%s：走失敗處理，不觸發 mismatch、不清除離線資料',async (_,body) => {
+  get = path => path.endsWith('/session') ? json({...admin,isAdmin:'true'}) : handle(path);
+  auth('/admin');
+  await screen.findByText('無法確認管理員身分');
+  seedOfflineData();
+  const checks = () => fetcher.mock.calls.filter(([path]) => path === '/api/auth/session').length;
+  const before = checks();
+  get = path => path.endsWith('/session') ? json(body) : handle(path);
+  click('重試');
+  await waitFor(() => expect(checks()).toBe(before+1));
+  await screen.findByText('無法確認管理員身分');
+  expect(document.querySelector('.admin-shell')).toBeNull();
+  expect(screen.queryByText('登入帳號已變更')).toBeNull();
+  expect(readOfflineHint()?.userId).toBe(id);
+  expect(readCachedList(cacheOwner,'inventory')).not.toBeNull();
+  get = handle;
+  click('重試');
+  await screen.findByText('每日趨勢');
+});
+test('缺少 displayName 的合法 session 照常進入後台',async () => {
+  session = {...admin,displayName:undefined} as unknown as typeof admin;
+  auth('/admin');
+  await screen.findByText('每日趨勢');
+  expect(document.querySelector('.admin-side-who')).toHaveTextContent(email);
 });
