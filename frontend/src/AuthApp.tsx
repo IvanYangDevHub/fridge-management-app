@@ -12,22 +12,10 @@ import { isAvatarId, isDisplayName, isHouseholdName } from './profile';
 import { clearOfflineData, clearOtherAccountData, readOfflineHint, type OfflineHint } from './offlineData';
 import { UpdateContext, useServiceWorkerUpdate } from './UpdatePrompt';
 import { icons } from './ui';
+import { isSession, type Session } from './session';
 
-/** #64: the name and portrait are global to the account; an older answer may lack them, so they are optional here. */
-export type Session = { userId: string; email: string; canClaimLegacy: boolean; displayName?: string; avatarId?: string; isAdmin?: boolean };
+export { isSession, type Session } from './session';
 type ProfileStatus = AccountProfile['status'];
-/** A display name React can render as it is: a string, or none (an older answer may lack the name). */
-const isDisplayField = (value: unknown) => value == null || typeof value === 'string';
-/**
- * A session answer the app may hold: a real account ID, an email string (`users.email` is never null, and the household
- * account card falls back to it for the name) and a name /admin can render as it is. Anything else is a failed read: it
- * neither clears another account's data, switches the account nor opens the app.
- */
-export const isSession = (value: unknown): value is Session => {
-  const session = value as Partial<Session> | null;
-  return typeof session?.userId === 'string' && session.userId !== ''
-    && isDisplayField(session.displayName) && typeof session.email === 'string';
-};
 const completeProfile = (session: Session) => isDisplayName(session.displayName) && isAvatarId(session.avatarId);
 /** Takes only the profile fields a session read confirms; a field it lacks keeps what is already known. */
 const mergeProfile = (session: Session, read: Session): Session => ({

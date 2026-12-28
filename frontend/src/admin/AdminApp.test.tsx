@@ -756,6 +756,63 @@ test.each([{},{userId:''},{userId:7},[]])('撤銷前 session 回 200 但帳號 I
   expect(readCachedList(cacheOwner,'inventory')).not.toBeNull();
 });
 
+// Round 36: the revocation preflight applies AuthApp.isSession's rule before comparing accounts or sending the POST, so a
+// malformed session (same or another account ID) submits nothing, raises no mismatch and clears nothing.
+const malformedActors = (userId: string) => [
+  ['缺少 email',{userId,displayName:'管理員',isAdmin:true,canClaimLegacy:false}],
+  ['null email',{...admin,userId,email:null}],
+  ['數字 email',{...admin,userId,email:7}],
+  ['物件 email',{...admin,userId,email:{address:email}}],
+  ['物件 displayName',{...admin,userId,displayName:{text:'管理員'}}],
+  ['陣列 displayName',{...admin,userId,displayName:['管理員']}],
+  ['數字 displayName',{...admin,userId,displayName:7}],
+] as const;
+const malformedPreflights = [id,'other-admin'].flatMap(userId =>
+  malformedActors(userId).map(([label,actor]) => [userId === id ? '同帳號' : '其他帳號',label,actor] as const));
+test.each(malformedPreflights)('撤銷前 session 回 200 但%s %s：不送 POST、不觸發 mismatch、不清除離線資料',async (_,__,actor) => {
+  seedOfflineData();
+  const onMismatch = vi.fn();
+  const forbidden = vi.fn();
+  const api = transport(admin.userId,()=>true,onMismatch,forbidden);
+  get = () => json(actor);
+  expect(await api.request('/test')).toEqual({status:200,body:null,submitted:false});
+  expect(onMismatch).not.toHaveBeenCalled();
+  expect(forbidden).not.toHaveBeenCalled();
+  expect(posts()).toHaveLength(0);
+  expect(readOfflineHint()?.userId).toBe(id);
+  expect(readCachedList(cacheOwner,'inventory')).not.toBeNull();
+});
+test.each([
+  ['完整 session',admin],
+  ['無 displayName',{userId:id,email,isAdmin:true}],
+  ['null displayName',{userId:id,email,displayName:null,isAdmin:true}],
+  ['空字串 email',{userId:id,email:'',isAdmin:true}],
+] as const)('撤銷前 session 合法（%s）照常送出 POST',async (_,actor) => {
+  const onMismatch = vi.fn();
+  const api = transport(admin.userId,()=>true,onMismatch,vi.fn());
+  get = () => json(actor);
+  expect(await api.request('/test')).toEqual({status:200,body:{revokedCount:1}});
+  expect(onMismatch).not.toHaveBeenCalled();
+  expect(posts()).toHaveLength(1);
+});
+test.each(malformedPreflights)('確認撤銷時 session 回 200 但%s %s：顯示可重試的身分檢查失敗，重試成功送出',async (_,__,actor) => {
+  auth();
+  await open();
+  ask(1);
+  seedOfflineData();
+  session = actor as unknown as typeof admin;
+  send();
+  await screen.findByText('無法確認目前操作身分，操作尚未送出，請稍後再試。');
+  expect(screen.queryByText('登入帳號已變更')).toBeNull();
+  expect(posts()).toHaveLength(0);
+  expect(readOfflineHint()?.userId).toBe(id);
+  expect(readCachedList(cacheOwner,'inventory')).not.toBeNull();
+  expect(document.querySelector('.admin-btn-danger')).toBeEnabled();
+  session = admin;
+  send();
+  await waitFor(() => expect(posts()).toHaveLength(1));
+});
+
 test('確認撤銷時 session 回 200 {}：顯示身分檢查失敗，不送 POST、不清除離線資料',async () => {
   auth();
   await open();

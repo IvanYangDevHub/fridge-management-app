@@ -1,4 +1,5 @@
 import { currentFetch } from "../network";
+import { isSession } from "../session";
 export type ISO = string;                      // UTC ISO 8601（DateTimeOffset）
 export type Guid = string;
 // GET /api/admin/overview?days=14|30
@@ -184,8 +185,9 @@ export function transport(userId: string, isCurrent: () => boolean, onMismatch: 
         if (!current()) return;
         if (preflight.signal.aborted || !navigator.onLine) status = 0;
         if (status !== 200 || !actor) return {status, body: null, submitted: false};
-        // A 200 without a usable account ID establishes no other account: nothing may be cleared on its account.
-        if (typeof actor.userId !== 'string' || !actor.userId) return {status, body: null, submitted: false};
+        // A 200 that AuthApp would not accept as a session (no real account ID, a non-string email or a name React cannot
+        // render) establishes no account at all: nothing is submitted and nothing may be cleared on its account.
+        if (!isSession(actor)) return {status, body: null, submitted: false};
         if (actor.userId !== userId) { stop(); onMismatch(actor.userId); return; }
         if (actor.isAdmin === false) { stop(); forbidden(); return; }
         if (actor.isAdmin !== true) return {status, body: null, submitted: false};
