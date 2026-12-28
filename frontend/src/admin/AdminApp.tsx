@@ -105,6 +105,11 @@ function Page({api,route,query,change,online,announce}: PageProps) {
   const {pathname,search} = useLocation();
   const [selected,select] = useState('');
   useLayoutEffect(() => { select(''); },[pathname,search]);
+  // A refresh that finds the page out of range while a drawer is open (another admin removed its last rows mid-revocation)
+  // keeps the drawer and its feedback: moving the URL would unmount it, so the replace to the last page waits for it to close.
+  const drawerOpen = useRef(selected);
+  drawerOpen.current = selected;
+  const [lastPage,setLastPage] = useState<{url: string; page: number}>();
   const [,title,,,,subtitle] = route;
   // The requested range: a failed switch keeps it (so 重試 repeats that request) while the last chart stays visible.
   const [days,setDays] = useState(14);
@@ -140,10 +145,12 @@ function Page({api,route,query,change,online,announce}: PageProps) {
     const result = answer.body!;
     // The route says whether this is a listing: a validated listing may carry extra fields such as `series`.
     const last = view === 'overview' ? page : Math.max(1,Math.ceil((result as Listing).total/(result as Listing).pageSize));
-    if (page > last && !(result as Listing).items.length) {
+    const beyond = page > last && !(result as Listing).items.length;
+    if (beyond && !drawerOpen.current) {
       change(q,last,true);
       return false;
     }
+    setLastPage(beyond ? {url,page:last} : undefined);
     setLoaded({url,q,data:result,updated:fmtTime.format(new Date())});
     return true;
   }
@@ -155,6 +162,7 @@ function Page({api,route,query,change,online,announce}: PageProps) {
   useLayoutEffect(() => {
     api.start();
     rejectedUrl.current = null;
+    setLastPage(undefined);
     if (navigator.onLine) void refresh();
     else {
       setBusy(false);
@@ -162,6 +170,9 @@ function Page({api,route,query,change,online,announce}: PageProps) {
     }
     return () => api.cancel('page');
   },[url]);
+  useLayoutEffect(() => {
+    if (!selected && lastPage?.url === url) change(q,lastPage.page,true);
+  },[selected,lastPage]);
   useLayoutEffect(() => {
     // A list read still in flight when the connection drops is abandoned, so a late answer can neither replace the
     // held rows nor lift their stale lock while offline; reconnecting re-reads the current URL. POSTs use no slot.

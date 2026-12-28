@@ -2626,3 +2626,62 @@ test.each([['households',true],['users',false]] as const)('%s 目錄依請求的
     expect(card).toHaveTextContent('家庭 1 · Session 1 · MCP 1 · OAuth 1');
   }
 });
+
+// Round 38: a refresh that finds the page out of range while a drawer is open (another admin removed the last row on
+// page 2 mid-revocation) keeps the drawer and its feedback; the replace to the last page waits until the drawer closes.
+const shrunk = (path:string) => {
+  if (!path.startsWith('/api/admin/users?')) return handle(path);
+  const page = Number(new URL(path,location.origin).searchParams.get('page') ?? 1);
+  return json({page,pageSize:20,total:20,items:page > 1 ? [] : [rows.users]});
+};
+test.each(['pending','result','unsure'] as const)('撤銷%s時清單頁碼超界不卸載抽屜，關閉後才修正到最後一頁',async state => {
+  const router = start('/admin/users?page=2');
+  await screen.findByText('2 / 2');
+  await open();
+  await ready();
+  const deferred = defer();
+  post = () => state === 'pending' ? deferred.promise : state === 'unsure' ? json({},500) : json({revokedCount:1});
+  ask();
+  send();
+  get = shrunk;
+  if (state === 'pending') {
+    // A list refresh that lands mid-POST (the page's 重新整理 sits behind the modal) must not drop the confirmation.
+    fireEvent.click(document.querySelector('.admin-pagehead-tools button')!);
+    await waitFor(() => expect(fetcher.mock.calls.at(-1)![0]).toBe('/api/admin/users?page=2&pageSize=20'));
+    await act(async () => {});
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('登出中');
+    await act(async () => deferred.resolve(json({revokedCount:1})));
+  }
+  if (state === 'unsure') {
+    await screen.findByText('伺服器發生錯誤，無法確認撤銷結果');
+    click('重新整理狀態');
+  }
+  const outcome = state === 'unsure' ? '狀態已重新整理：此帳號目前仍有活躍 Session' : '已強制登出 1 個 Session';
+  expect(await screen.findByText(outcome)).toBeVisible();
+  await ready();
+  expect(router.state.location.search).toBe('?page=2');
+  expect(document.getElementById('drawer')).not.toBeNull();
+  expect(document.getElementById('feedback')).toHaveTextContent(outcome);
+  fireEvent.click(button('關閉詳情'));
+  await screen.findByText('1 / 1');
+  expect(router.state.location.search).toBe('');
+  expect(document.getElementById('drawer')).toBeNull();
+});
+test.each(['換頁','搜尋'])('頁碼超界待修正時手動%s仍關閉抽屜，且不被改寫回最後一頁',async kind => {
+  const router = start('/admin/users?page=2');
+  await screen.findByText('2 / 2');
+  await open();
+  await ready();
+  get = shrunk;
+  post = () => json({revokedCount:1});
+  ask();
+  send();
+  await screen.findByText('已強制登出 1 個 Session');
+  await ready();
+  const target = kind === '換頁' ? '/admin/users' : '/admin/users?q=bob';
+  await act(async () => {await router.navigate(target);});
+  expect(document.getElementById('drawer')).toBeNull();
+  expect(router.state.location.search).toBe(kind === '換頁' ? '' : '?q=bob');
+  if (kind === '搜尋') await screen.findByText('1 / 1');
+  expect(router.state.location.search).toBe(kind === '換頁' ? '' : '?q=bob');
+});
