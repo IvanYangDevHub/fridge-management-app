@@ -1,7 +1,8 @@
-import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
+import { Component, lazy, Suspense, useContext, useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import type { Session } from './AuthApp';
 import { icon } from './adminIcons';
+import { UpdateContext } from './UpdatePrompt';
 import './adminEntry.css';
 
 export const isAdminPath = (p: string) => p === '/admin' || p.startsWith('/admin/');
@@ -37,6 +38,7 @@ function useOnline() {
 
 type GateKind = keyof typeof gates | 'boot';
 export function Gate({kind, retry, email}: {kind: GateKind; retry?: () => void; email?: string}) {
+  const sw = useContext(UpdateContext);
   const online = useOnline();
   useEffect(() => {
     document.getElementById('gate-title')?.focus();
@@ -49,6 +51,17 @@ export function Gate({kind, retry, email}: {kind: GateKind; retry?: () => void; 
   const [mark, title, description, code] = gates[kind];
   const primary = 'admin-btn admin-btn-primary', secondary = 'admin-btn admin-btn-secondary';
   const login = code === '401', reload = kind === 'account' || kind === 'chunk';
+  async function reloadPage() {
+    if (kind === 'chunk' && sw.available) {
+      try {
+        await sw.apply();
+        return; // The new service worker reloads the page when it takes over.
+      } catch {
+        // Fall back to a regular reload.
+      }
+    }
+    location.reload();
+  }
   return <main className="admin-root admin-gate"><section className="admin-gate-card">
     <span className="admin-badge-sys">{icon('shield')}鮮日子 · 系統管理</span>
     <div className="admin-gate-mark">{icon(mark)}</div>
@@ -58,7 +71,7 @@ export function Gate({kind, retry, email}: {kind: GateKind; retry?: () => void; 
     <div className="admin-gate-actions">
       {login ? <><Link className={primary} to="/">{kind === '401' ? '前往登入' : '重新登入'}</Link>
         <button className={secondary} onClick={retry}>重新檢查登入狀態</button></> : <>
-        {reload && <button className={primary} disabled={!online} onClick={() => location.reload()}>重新載入</button>}
+        {reload && <button className={primary} disabled={!online} onClick={reloadPage}>重新載入</button>}
         {(kind === 'offline' || kind === 'error') && <button className={primary} onClick={retry}>重試</button>}
         <Link className={kind === '403' || kind === 'phase-one' ? primary : secondary} to="/today">返回鮮日子</Link>
       </>}
