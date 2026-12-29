@@ -93,9 +93,7 @@ internal sealed class CredentialCleanup(NpgsqlDataSource source, TimeProvider cl
         foreach (var batch in Batches(personal.Ids))
         {
             await PauseBefore(batches++, cancellationToken);
-            personalTokens += await Execute("""
-                DELETE FROM mcp_api_tokens WHERE id = ANY(@ids) AND revoked_at <= @cutoff;
-                """, batch, cutoff, cancellationToken);
+            personalTokens += await DeletePersonalTokens(batch, cutoff, cancellationToken);
         }
         limitReached |= personal.Full;
 
@@ -210,9 +208,11 @@ internal sealed class CredentialCleanup(NpgsqlDataSource source, TimeProvider cl
         return ids.Count > options.MaxPerRun ? (ids[..options.MaxPerRun].ToArray(), true) : (ids.ToArray(), false);
     }
 
-    private async Task<long> Execute(string sql, Guid[] ids, DateTimeOffset cutoff, CancellationToken cancellationToken)
+    /// <summary>Deletes the batch's personal tokens that are still revoked for the retention period, in one statement.</summary>
+    private async Task<long> DeletePersonalTokens(Guid[] ids, DateTimeOffset cutoff, CancellationToken cancellationToken)
     {
-        await using var command = source.CreateCommand(sql);
+        await using var command = source.CreateCommand(
+            "DELETE FROM mcp_api_tokens WHERE id = ANY(@ids) AND revoked_at <= @cutoff;");
         command.Parameters.AddWithValue("ids", ids);
         command.Parameters.AddWithValue("cutoff", cutoff);
         return await command.ExecuteNonQueryAsync(cancellationToken);

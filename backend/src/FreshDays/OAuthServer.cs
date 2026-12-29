@@ -168,7 +168,8 @@ internal sealed class OAuthServer(NpgsqlDataSource source, TimeProvider clock)
         await using var target = Command(transaction, """
             SELECT EXISTS (
                 SELECT 1 FROM oauth_authorization_codes
-                WHERE code_hash = @hash AND used_at IS NULL AND expires_at > @now AND resource <> @resource
+                WHERE code_hash = @hash AND used_at IS NULL AND expires_at > @now
+                    AND resource IS NOT NULL AND resource <> @resource
             );
             """, hash, now);
         target.Parameters.AddWithValue("resource", resource);
@@ -440,9 +441,12 @@ internal sealed class OAuthServer(NpgsqlDataSource source, TimeProvider clock)
     /// previous holder committed.
     /// <para>
     /// Lock order, the same in every transaction: household (FOR KEY SHARE, consent and grant management only), then
-    /// membership (FOR KEY SHARE or FOR SHARE), then this grant lock, then the code and token rows. Membership removal
-    /// takes the membership row before its cascade reaches the credentials and never takes a grant lock, so it cannot
-    /// close a cycle with these transactions.
+    /// membership (FOR KEY SHARE or FOR SHARE), then this grant lock, then the client row (FOR KEY SHARE, when a code
+    /// or token is inserted), then the code and token rows. Membership removal takes the membership row before its
+    /// cascade reaches the credentials and never takes a grant lock, so it cannot close a cycle with these
+    /// transactions. <see cref="CredentialCleanup"/> only ever tries grant locks (<c>pg_try_advisory_xact_lock</c>) and
+    /// client rows (<c>SKIP LOCKED</c>) and deletes only families and clients nobody else can still write to, so it
+    /// never waits on a lock while holding one that these transactions need.
     /// </para>
     /// </summary>
     private static async Task LockGrant(NpgsqlTransaction transaction, Guid grantId, CancellationToken cancellationToken)

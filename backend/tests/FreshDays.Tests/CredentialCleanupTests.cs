@@ -50,9 +50,9 @@ public class CredentialCleanupTests
 
         harness.Clock.Now = McpTestHarness.Start.AddHours(1) + Retention;
         Assert.Equal(new CredentialCleanupResult(1, 1, 2, 2, 0, 0, 1, false), await Clean(harness));
-        Assert.Equal(0L, await FamilyRows(harness, revokedGrant));
-        Assert.Equal(3L, await FamilyRows(harness, expiringGrant));
-        Assert.Equal(3L, await FamilyRows(harness, laterGrant));
+        Assert.Equal(0L, await FamilyRowCount(harness, revokedGrant));
+        Assert.Equal(3L, await FamilyRowCount(harness, expiringGrant));
+        Assert.Equal(3L, await FamilyRowCount(harness, laterGrant));
 
         // Deleted credentials are unknown to every revocation path, exactly as tokens that never existed.
         (alice, _) = await Member(harness, "alice", household);
@@ -68,8 +68,8 @@ public class CredentialCleanupTests
         Assert.Equal(new CredentialCleanupResult(0, 0, 0, 0, 0, 0, 0, false), await Clean(harness));
         harness.Clock.Now = McpTestHarness.Start.AddDays(2).AddMinutes(5) + Retention;
         Assert.Equal(new CredentialCleanupResult(1, 1, 1, 1, 0, 0, 1, false), await Clean(harness));
-        Assert.Equal(0L, await FamilyRows(harness, laterGrant));
-        Assert.Equal(3L, await FamilyRows(harness, expiringGrant));
+        Assert.Equal(0L, await FamilyRowCount(harness, laterGrant));
+        Assert.Equal(3L, await FamilyRowCount(harness, expiringGrant));
 
         harness.Clock.Now = McpTestHarness.Start + Retention + Retention;
         Assert.Equal(new CredentialCleanupResult(1, 1, 1, 1, 0, 1, 2, false), await Clean(harness));
@@ -131,14 +131,14 @@ public class CredentialCleanupTests
             await alice.GetStringAsync(McpTestHarness.Tokens(home)), await bob.GetStringAsync(McpTestHarness.Tokens(office)),
         ];
         var before = await Snapshot();
-        var activeRows = await FamilyRows(harness, activeGrant);
+        var activeRows = await FamilyRowCount(harness, activeGrant);
         Assert.Equal(9L, activeRows);
 
         Assert.Equal(new CredentialCleanupResult(1, 1, 1, 1, 1, 1, 3, false), await Clean(harness));
 
         Assert.Equal(before, await Snapshot());
-        Assert.Equal(activeRows, await FamilyRows(harness, activeGrant));
-        Assert.Equal(0L, await FamilyRows(harness, endedGrant));
+        Assert.Equal(activeRows, await FamilyRowCount(harness, activeGrant));
+        Assert.Equal(0L, await FamilyRowCount(harness, endedGrant));
         Assert.Equal(2L, await harness.Scalar<long>("SELECT count(*) FROM admin_audit_logs"));
         Assert.Equal(1L, await harness.Scalar<long>("SELECT count(*) FROM mcp_api_tokens"));
         var grant = Assert.Single((await alice.GetFromJsonAsync<JsonElement>(OAuthTestKit.Grants(home))).EnumerateArray());
@@ -260,12 +260,15 @@ public class CredentialCleanupTests
         {
             // The lock every issuance and revocation of this grant takes first.
             await holder.Execute("SELECT pg_advisory_xact_lock(hashtextextended(@grant::text, 4901))", ("grant", busyGrant));
-            Assert.Equal(new CredentialCleanupResult(1, 1, 1, 1, 0, 0, 1, false), await Clean(harness).WaitAsync(Timeout));
-            Assert.Equal(3L, await FamilyRows(harness, busyGrant));
+            // One family per batch, so the busy family's batch has nothing left to delete once its lock is refused.
+            var oneByOne = Fast with { BatchSize = 1 };
+            Assert.Equal(new CredentialCleanupResult(1, 1, 1, 1, 0, 0, 2, false),
+                await Clean(harness, oneByOne).WaitAsync(Timeout));
+            Assert.Equal(3L, await FamilyRowCount(harness, busyGrant));
         }
 
         Assert.Equal(new CredentialCleanupResult(1, 1, 1, 1, 0, 1, 2, false), await Clean(harness));
-        Assert.Equal(0L, await FamilyRows(harness, busyGrant));
+        Assert.Equal(0L, await FamilyRowCount(harness, busyGrant));
     }
 
     [Fact]
@@ -346,7 +349,7 @@ public class CredentialCleanupTests
     private static Task<long> Rows(McpTestHarness harness, Guid grant, string table) =>
         harness.Scalar<long>($"SELECT count(*) FROM {table} WHERE grant_id = @grant", ("grant", grant));
 
-    private static async Task<long> FamilyRows(McpTestHarness harness, Guid grant) =>
+    private static async Task<long> FamilyRowCount(McpTestHarness harness, Guid grant) =>
         await Rows(harness, grant, "oauth_authorization_codes") + await Rows(harness, grant, "oauth_access_tokens") +
         await Rows(harness, grant, "oauth_refresh_tokens");
 
