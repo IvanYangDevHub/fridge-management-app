@@ -227,18 +227,23 @@ public class CredentialCleanupTests
         for (var i = 0; i < 3; i++)
             await OAuthTestKit.RegisterClient(harness);
         harness.Clock.Now = McpTestHarness.Start.AddMinutes(5) + Retention;
-        var options = new CredentialCleanupOptions { BatchSize = 2, MaxPerRun = 3, BatchPause = TimeSpan.FromMilliseconds(100) };
+        // Clients have their own, smaller batch size and run limit.
+        var options = new CredentialCleanupOptions
+        {
+            BatchSize = 2, MaxPerRun = 3, ClientBatchSize = 1, ClientMaxPerRun = 2, BatchPause = TimeSpan.FromMilliseconds(100),
+        };
 
         var stopwatch = Stopwatch.StartNew();
-        Assert.Equal(new CredentialCleanupResult(3, 3, 3, 3, 3, 3, 6, true), await Clean(harness, options));
+        Assert.Equal(new CredentialCleanupResult(3, 3, 3, 3, 3, 2, 6, true), await Clean(harness, options));
         Assert.True(stopwatch.Elapsed >= TimeSpan.FromMilliseconds(500), $"Only {stopwatch.Elapsed} between six batches.");
-        Assert.Equal(5L, await harness.Scalar<long>("""
+        Assert.Equal(6L, await harness.Scalar<long>("""
             SELECT (SELECT count(*) FROM oauth_authorization_codes) + (SELECT count(*) FROM oauth_access_tokens)
                 + (SELECT count(*) FROM oauth_refresh_tokens) + (SELECT count(*) FROM mcp_api_tokens)
                 + (SELECT count(*) FROM oauth_clients)
             """));
 
-        Assert.Equal(new CredentialCleanupResult(1, 1, 1, 1, 1, 1, 3, false), await Clean(harness, options));
+        // The client left over and the one the last family emptied.
+        Assert.Equal(new CredentialCleanupResult(1, 1, 1, 1, 1, 2, 4, false), await Clean(harness, options));
         Assert.Equal(new CredentialCleanupResult(0, 0, 0, 0, 0, 0, 0, false), await Clean(harness, options));
     }
 

@@ -4,8 +4,12 @@ namespace FreshDays;
 
 /// <summary>
 /// Sizes and timing of <see cref="CredentialCleanup"/>, chosen for a 1 vCPU / 1 GB host: short transactions of at most
-/// <see cref="BatchSize"/> families, tokens or clients, a pause between them, and at most <see cref="MaxPerRun"/> of each
-/// kind per run; whatever is left waits for the next run.
+/// <see cref="BatchSize"/> families or personal tokens, a pause between them, and at most <see cref="MaxPerRun"/> of each
+/// of those kinds per run; whatever is left waits for the next run.
+/// Clients have their own, smaller sizes: the codes and tokens referencing a client have no index on client_id, so
+/// deleting each client makes PostgreSQL's ON DELETE CASCADE scan all three tables once more. With 200,000 access and
+/// 200,000 refresh tokens that measured about 40 ms per client on one core, so <see cref="ClientBatchSize"/> keeps one
+/// batch near a quarter of a second at that size.
 /// </summary>
 internal sealed record CredentialCleanupOptions
 {
@@ -16,7 +20,9 @@ internal sealed record CredentialCleanupOptions
 
     public int BatchSize { get; init; } = 50;
     public int MaxPerRun { get; init; } = 1_000;
-    public TimeSpan BatchPause { get; init; } = TimeSpan.FromMilliseconds(500);
+    public int ClientBatchSize { get; init; } = 5;
+    public int ClientMaxPerRun { get; init; } = 200;
+    public TimeSpan BatchPause { get; init; } = TimeSpan.FromSeconds(1);
     public TimeSpan StartupDelay { get; init; } = TimeSpan.FromMinutes(5);
     public TimeSpan Interval { get; init; } = TimeSpan.FromDays(1);
 }
@@ -75,9 +81,9 @@ internal sealed class CredentialCleanup(NpgsqlDataSource source, TimeProvider cl
             SELECT credential.grant_id FROM ({FamilyRows()}) AS credential
             GROUP BY credential.grant_id HAVING {EndedFamily}
             ORDER BY max(credential.ended), credential.grant_id LIMIT @limit;
-            """, now, cutoff, cancellationToken);
+            """, options.MaxPerRun, now, cutoff, cancellationToken);
         long grantFamilies = 0, codes = 0, accessTokens = 0, refreshTokens = 0;
-        foreach (var batch in Batches(families.Ids))
+        foreach (var batch in families.Ids.Chunk(options.BatchSize))
         {
             await PauseBefore(batches++, cancellationToken);
             var (deleted, code, access, refresh) = await DeleteFamilies(batch, now, cutoff, cancellationToken);
@@ -88,9 +94,9 @@ internal sealed class CredentialCleanup(NpgsqlDataSource source, TimeProvider cl
 
         var personal = await Candidates<Guid>("""
             SELECT id FROM mcp_api_tokens WHERE revoked_at <= @cutoff ORDER BY revoked_at, id LIMIT @limit;
-            """, now, cutoff, cancellationToken);
+            """, options.MaxPerRun, now, cutoff, cancellationToken);
         long personalTokens = 0;
-        foreach (var batch in Batches(personal.Ids))
+        foreach (var batch in personal.Ids.Chunk(options.BatchSize))
         {
             await PauseBefore(batches++, cancellationToken);
             personalTokens += await DeletePersonalTokens(batch, cutoff, cancellationToken);
@@ -100,9 +106,9 @@ internal sealed class CredentialCleanup(NpgsqlDataSource source, TimeProvider cl
         var idle = await Candidates<string>($"""
             SELECT client_id FROM oauth_clients AS client WHERE created_at <= @cutoff AND {Unreferenced}
             ORDER BY created_at, client_id LIMIT @limit;
-            """, now, cutoff, cancellationToken);
+            """, options.ClientMaxPerRun, now, cutoff, cancellationToken);
         long clients = 0;
-        foreach (var batch in Batches(idle.Ids))
+        foreach (var batch in idle.Ids.Chunk(options.ClientBatchSize))
         {
             await PauseBefore(batches++, cancellationToken);
             clients += await DeleteClients(batch, cutoff, cancellationToken);
@@ -193,19 +199,19 @@ internal sealed class CredentialCleanup(NpgsqlDataSource source, TimeProvider cl
         return deleted;
     }
 
-    /// <summary>Up to <see cref="CredentialCleanupOptions.MaxPerRun"/> ids, and whether the limit cut the list short.</summary>
-    private async Task<(T[] Ids, bool Full)> Candidates<T>(string sql, DateTimeOffset now, DateTimeOffset cutoff,
+    /// <summary>Up to <paramref name="limit"/> ids, and whether the limit cut the list short.</summary>
+    private async Task<(T[] Ids, bool Full)> Candidates<T>(string sql, int limit, DateTimeOffset now, DateTimeOffset cutoff,
         CancellationToken cancellationToken)
     {
         await using var command = source.CreateCommand(sql);
         command.Parameters.AddWithValue("now", now);
         command.Parameters.AddWithValue("cutoff", cutoff);
-        command.Parameters.AddWithValue("limit", options.MaxPerRun + 1);
+        command.Parameters.AddWithValue("limit", limit + 1);
         var ids = new List<T>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
             ids.Add(reader.GetFieldValue<T>(0));
-        return ids.Count > options.MaxPerRun ? (ids[..options.MaxPerRun].ToArray(), true) : (ids.ToArray(), false);
+        return ids.Count > limit ? (ids[..limit].ToArray(), true) : (ids.ToArray(), false);
     }
 
     /// <summary>Deletes the batch's personal tokens that are still revoked for the retention period, in one statement.</summary>
@@ -217,8 +223,6 @@ internal sealed class CredentialCleanup(NpgsqlDataSource source, TimeProvider cl
         command.Parameters.AddWithValue("cutoff", cutoff);
         return await command.ExecuteNonQueryAsync(cancellationToken);
     }
-
-    private IEnumerable<T[]> Batches<T>(T[] ids) => ids.Chunk(options.BatchSize);
 
     /// <summary>Yields the CPU and database between batches: before every batch but the first of the run.</summary>
     private Task PauseBefore(int earlierBatches, CancellationToken cancellationToken) => earlierBatches == 0
