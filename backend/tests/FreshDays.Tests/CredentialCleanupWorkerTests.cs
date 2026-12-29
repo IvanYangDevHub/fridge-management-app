@@ -63,8 +63,13 @@ public class CredentialCleanupWorkerTests
 
         await using var running = phaseOne.WithWebHostBuilder(builder => builder
             .ConfigureAppConfiguration((_, settings) => settings.AddInMemoryCollection(
-                new Dictionary<string, string?> { [CredentialCleanupOptions.EnabledSetting] = "true" }))
-            .ConfigureLogging(logging => logging.AddProvider(logs))
+                new Dictionary<string, string?>
+                {
+                    // Pinned so a Product__PhaseTwo environment variable (as in CI) cannot turn this host into phase two.
+                    ["Product:PhaseTwo"] = "false",
+                    [CredentialCleanupOptions.EnabledSetting] = "true",
+                }))
+            .ConfigureLogging(logs.Register)
             .ConfigureTestServices(services => services.AddSingleton(Options(TimeSpan.FromMilliseconds(50)))));
         using var client = running.CreateClient();
 
@@ -112,7 +117,7 @@ public class CredentialCleanupWorkerTests
         var factory = harness.Factory.WithWebHostBuilder(builder => builder
             .ConfigureAppConfiguration((_, settings) => settings.AddInMemoryCollection(
                 new Dictionary<string, string?> { [CredentialCleanupOptions.EnabledSetting] = enabled }))
-            .ConfigureLogging(logging => logging.AddProvider(logs))
+            .ConfigureLogging(logs.Register)
             .ConfigureTestServices(services => services.AddSingleton(Options(interval))));
         _ = factory.Services;
         return factory;
@@ -127,6 +132,13 @@ public class CredentialCleanupWorkerTests
         private readonly ConcurrentQueue<string> messages = new();
 
         public IReadOnlyCollection<string> Messages => messages;
+
+        /// <summary>
+        /// Adds this provider and lets the worker's Information logs reach it whatever the configured
+        /// levels are (CI sets Logging__LogLevel__Default=Error).
+        /// </summary>
+        public void Register(ILoggingBuilder logging) => logging.AddProvider(this)
+            .AddFilter<CapturedLogs>(typeof(CredentialCleanupWorker).FullName, LogLevel.Information);
 
         public ILogger CreateLogger(string categoryName) =>
             categoryName == typeof(CredentialCleanupWorker).FullName ? new Logger(messages) : Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
