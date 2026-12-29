@@ -307,6 +307,53 @@ public class OAuthAuthorizeTests
     }
 
     [Fact]
+    public async Task LoopbackPortZeroIsRejectedEvenWhenANonCanonicalRegisteredUriMatchesExactly()
+    {
+        await using var harness = await McpTestHarness.Create();
+        using var browser = await harness.Browser("alice");
+        var household = await McpTestHarness.CreateHousehold(browser, "Home");
+        using var anonymous = harness.Anonymous();
+        // Registration parses with Uri, which normalizes scheme and host, so these all register as loopback URIs.
+        string[] portZero = ["HTTP://LOCALHOST:0/cb", "http://LocalHost:0/cb", "Http://127.0.0.1:0/cb",
+            "HTTP://[::1]:0/cb", "http://[0:0:0:0:0:0:0:1]:0/cb", "http://127.1:0/cb"];
+        string[] validPort = ["HTTP://LOCALHOST:8080/cb", "HTTP://[::1]/cb", "https://LOCALHOST:0/cb"];
+        var registered = await OAuthTestKit.Register(anonymous, new { redirect_uris = portZero.Concat(validPort) });
+        var clientId = registered.GetProperty("client_id").GetString()!;
+        var (_, challenge) = OAuthTestKit.Pkce();
+
+        foreach (var redirect in validPort)
+        {
+            var query = OAuthTestKit.AuthorizeQuery(clientId, challenge, redirect);
+            var context = await browser.GetFromJsonAsync<JsonElement>(OAuthTestKit.ContextPath(query));
+            Assert.Equal(redirect, context.GetProperty("redirectUri").GetString());
+        }
+
+        foreach (var redirect in portZero)
+        {
+            var query = OAuthTestKit.AuthorizeQuery(clientId, challenge, redirect);
+            var body = await ContextError(browser, query);
+            Assert.Equal("invalid_redirect_uri", body.GetProperty("error").GetString());
+            Assert.Equal(JsonValueKind.Null, body.GetProperty("redirectTo").ValueKind);
+
+            using var decision = await OAuthTestKit.Decide(browser, query, true, household);
+            Assert.Equal(HttpStatusCode.BadRequest, decision.StatusCode);
+            var rejected = await decision.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal("invalid_redirect_uri", rejected.GetProperty("error").GetString());
+            Assert.Equal(JsonValueKind.Null, rejected.GetProperty("redirectTo").ValueKind);
+        }
+        Assert.Equal(0L, await harness.Scalar<long>("SELECT count(*) FROM oauth_authorization_codes"));
+
+        // Ports above 65535 cannot reach an exact match: Uri refuses them, so registration rejects them first.
+        foreach (var redirect in new[] { "HTTP://LOCALHOST:123456/cb", "http://LocalHost:65536/cb", "HTTP://[::1]:99999/cb" })
+        {
+            using var response = await OAuthTestKit.RegisterRaw(anonymous, new { redirect_uris = new[] { redirect } });
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            Assert.Equal("invalid_redirect_uri",
+                (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+        }
+    }
+
+    [Fact]
     public async Task ApprovingIssuesAHashedSingleUseCodeForTheChosenHousehold()
     {
         await using var harness = await McpTestHarness.Create();

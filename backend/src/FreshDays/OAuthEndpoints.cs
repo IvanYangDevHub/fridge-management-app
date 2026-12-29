@@ -348,12 +348,13 @@ internal static partial class OAuthEndpoints
 
     /// <summary>
     /// Redirect URIs match exactly, except that a registered loopback http URI accepts any port (RFC 8252 §7.3),
-    /// because native clients listen on an ephemeral port. A requested loopback port must be 1 to 65535.
+    /// because native clients listen on an ephemeral port. A requested loopback port must be 1 to 65535, checked
+    /// before the exact match too.
     /// </summary>
     private static bool RedirectMatches(string registered, string requested)
     {
         var actual = LoopbackRedirect().Match(requested);
-        if (actual.Success && !ValidPort(actual.Groups["port"]))
+        if (actual.Success && !ValidPort(actual.Groups["port"]) || HasLoopbackPortZero(requested))
             return false;
         if (registered == requested)
             return true;
@@ -364,6 +365,15 @@ internal static partial class OAuthEndpoints
 
     /// <summary>An omitted port (the scheme default) or a decimal port from 1 to 65535.</summary>
     private static bool ValidPort(Group port) => !port.Success || int.Parse(port.Value) is >= 1 and <= 65535;
+
+    /// <summary>
+    /// Registration parses with Uri, which normalizes the scheme and host (HTTP://LOCALHOST, [0:0:0:0:0:0:0:1],
+    /// 127.1), so a loopback URI the case-sensitive regex misses can be registered and then requested verbatim.
+    /// Uri refuses ports above 65535, which leaves port 0 as the only out-of-range port such a URI can carry.
+    /// </summary>
+    private static bool HasLoopbackPortZero(string redirectUri) =>
+        Uri.TryCreate(redirectUri, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttp &&
+        LoopbackHosts.Contains(uri.Host) && uri.Port == 0;
 
     /// <summary>Printable ASCII without fragments; https anywhere or http on a loopback host; no userinfo.</summary>
     private static bool SafeRedirectUri(string? value) =>
