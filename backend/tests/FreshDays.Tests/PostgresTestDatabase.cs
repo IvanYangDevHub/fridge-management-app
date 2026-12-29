@@ -39,6 +39,8 @@ internal sealed class PostgresTestDatabase : IAsyncDisposable
                     ["Line:ChannelSecret"] = "secret",
                     ["Line:AccessToken"] = "token",
                     ["DisableWorker"] = "true",
+                    // Tests that exercise credential cleanup turn it on themselves; it must not delete other tests' data.
+                    ["CredentialCleanup:Enabled"] = "false",
                 }))
                 .ConfigureTestServices(services =>
                 {

@@ -29,6 +29,9 @@ builder.Services.AddSingleton(sp => {
 builder.Services.AddSingleton<LineService>();
 builder.Services.AddSingleton<LineHouseholdStore>();
 builder.Services.AddHostedService<ExpiryWorker>();
+builder.Services.AddSingleton(new CredentialCleanupOptions());
+builder.Services.AddSingleton<CredentialCleanup>();
+builder.Services.AddHostedService<CredentialCleanupWorker>();
 var app = builder.Build();
 var phaseTwo = app.Configuration.GetValue<bool>("Product:PhaseTwo");
 await PostgresMigrations.Apply(app.Services.GetRequiredService<NpgsqlDataSource>());

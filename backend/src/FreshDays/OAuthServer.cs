@@ -55,7 +55,7 @@ internal sealed class OAuthServer(NpgsqlDataSource source, TimeProvider clock)
     private static readonly Dictionary<string, string> ExecutionScopes = new() { [McpScope] = McpExecutionContext.HouseholdScope };
 
     /// <summary>Seed for the per-grant advisory lock; distinct from the registration lock's seed.</summary>
-    private const long GrantLockSeed = 4_901;
+    internal const long GrantLockSeed = 4_901;
 
     /// <summary>A refresh token that can still be exchanged.</summary>
     private const string ActiveRefresh = "revoked_at IS NULL AND rotated_at IS NULL AND expires_at > @now";
@@ -110,11 +110,19 @@ internal sealed class OAuthServer(NpgsqlDataSource source, TimeProvider clock)
 
     /// <summary>
     /// Issues a single-use authorization code. The caller holds the membership lock. The code starts a new grant whose
-    /// id nobody else knows until this transaction commits, so it needs no grant lock.
+    /// id nobody else knows until this transaction commits, so it needs no grant lock. The client row is locked first
+    /// so that <see cref="CredentialCleanup"/> cannot delete the client (and with it, by cascade, this code) before the
+    /// code commits; a client it deleted meanwhile is reported as unknown.
     /// </summary>
     public static async Task<string> CreateCode(NpgsqlTransaction transaction, OAuthGrant grant, string redirectUri,
         string codeChallenge, DateTimeOffset now, CancellationToken cancellationToken)
     {
+        await using var client = Command(transaction, "SELECT 1 FROM oauth_clients WHERE client_id = @client FOR KEY SHARE;",
+            null, null);
+        client.Parameters.AddWithValue("client", grant.ClientId);
+        if (await client.ExecuteScalarAsync(cancellationToken) is null)
+            throw new OAuthException("invalid_client", "Unknown client_id.");
+
         var code = CodePrefix + Random();
         await using var insert = Command(transaction, """
             INSERT INTO oauth_authorization_codes (code_hash, grant_id, client_id, household_id, user_id, redirect_uri,
