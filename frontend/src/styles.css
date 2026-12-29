@@ -95,6 +95,11 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; a
    stay on one line; buttons keep their natural size and still wrap when genuinely out of room. */
 .invite-link-actions { display: flex; flex-wrap: wrap; gap: var(--s2); margin-inline-end: -1px; }
 .invite-link-actions > button { flex: none; white-space: nowrap; }
+/* #57 待處理邀請列：Email＋到期時間至少 11rem；放不下時「撤銷邀請」換到下一行靠右，按鈕文字不折行 */
+.invite-row { flex-wrap: wrap; }
+.invite-row-body { flex: 1 1 11rem; min-width: 0; }
+.invite-row-body > p { word-break: keep-all; overflow-wrap: anywhere; }
+.invite-row > .secondary { flex: none; margin-left: auto; white-space: nowrap; }
 .share-btn svg { width: 16px; height: 16px; }
 
 /* Shell */

@@ -275,6 +275,14 @@ export default function HouseholdMcpTokens({ householdId, householdName, revisio
       if (reason === 'removed') {
         const focusedId = document.activeElement!.closest<HTMLElement>('.mcp-token')?.dataset.tokenId;
         if (focusedId && !rows.some((row) => row.id === focusedId)) focus.current = 'mcp-list-title';
+        // The refresh may natively disable the focused form control (the list reaches the limit, or an empty name
+        // disables 產生 Token once nothing is busy), which would drop focus to <body>. Read the name from the DOM: this
+        // runs in a callback started by revoke(), so the closure's name may be stale.
+        const active = document.activeElement!.id;
+        const full = rows.length >= MCP_TOKEN_LIMIT;
+        if ((active === 'mcp-name' && full) || (active === 'mcp-submit' && (full || !nameField.current!.value.trim()))) {
+          focus.current = 'mcp-list-title';
+        }
       }
       updateList(rows);
       // A refresh after another token's 404 may also reveal a revocation in another tab.
