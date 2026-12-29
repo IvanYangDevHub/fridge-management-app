@@ -13,7 +13,7 @@ internal sealed record McpTokenSummary(Guid Id, string Name, string TokenPrefix,
 /// Personal MCP API tokens. Each token is bound to one member of one household. Only the SHA-256 hash is stored;
 /// the plaintext exists solely in the creation response.
 /// </summary>
-internal sealed class PersonalApiTokens(NpgsqlDataSource source, TimeProvider clock) : IMcpAccessTokenResolver
+internal sealed class PersonalApiTokens(NpgsqlDataSource source, TimeProvider clock)
 {
     public const string TokenPrefix = "fd_mcp_";
     public const int MaxActivePerMember = 10;

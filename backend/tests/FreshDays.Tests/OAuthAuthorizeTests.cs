@@ -263,6 +263,50 @@ public class OAuthAuthorizeTests
     }
 
     [Fact]
+    public async Task LoopbackPortsOutsideOneTo65535AreInvalidRedirectsThatNeverRedirect()
+    {
+        await using var harness = await McpTestHarness.Create();
+        using var browser = await harness.Browser("alice");
+        var household = await McpTestHarness.CreateHousehold(browser, "Home");
+        using var anonymous = harness.Anonymous();
+        var registered = await OAuthTestKit.Register(anonymous, new
+        {
+            redirect_uris = new[] { "http://127.0.0.1/callback", "http://localhost:8080/cb", "http://[::1]/cb" },
+        });
+        var clientId = registered.GetProperty("client_id").GetString()!;
+        var (_, challenge) = OAuthTestKit.Pkce();
+
+        foreach (var redirect in new[] { "http://127.0.0.1:65535/callback", "http://127.0.0.1:1/callback",
+                     "http://localhost:65535/cb", "http://[::1]:65535/cb", "http://127.0.0.1:08080/callback" })
+        {
+            var query = OAuthTestKit.AuthorizeQuery(clientId, challenge, redirect);
+            var context = await browser.GetFromJsonAsync<JsonElement>(OAuthTestKit.ContextPath(query));
+            Assert.Equal(redirect, context.GetProperty("redirectUri").GetString());
+        }
+
+        foreach (var redirect in new[] { "http://127.0.0.1:65536/callback", "http://127.0.0.1:99999/callback",
+                     "http://localhost:65536/cb", "http://[::1]:99999/cb", "http://127.0.0.1:0/callback",
+                     "http://127.0.0.1:00000/callback", "http://127.0.0.1:-1/callback", "http://127.0.0.1:/callback",
+                     "http://127.0.0.1:abc/callback", "http://127.0.0.1:123456/callback", "http://127.0.0.1:+80/callback" })
+        {
+            var query = OAuthTestKit.AuthorizeQuery(clientId, challenge, redirect);
+            foreach (var client in new[] { anonymous, browser })
+            {
+                var body = await ContextError(client, query);
+                Assert.Equal("invalid_redirect_uri", body.GetProperty("error").GetString());
+                Assert.Equal(JsonValueKind.Null, body.GetProperty("redirectTo").ValueKind);
+            }
+
+            using var decision = await OAuthTestKit.Decide(browser, query, true, household);
+            Assert.Equal(HttpStatusCode.BadRequest, decision.StatusCode);
+            var rejected = await decision.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal("invalid_redirect_uri", rejected.GetProperty("error").GetString());
+            Assert.Equal(JsonValueKind.Null, rejected.GetProperty("redirectTo").ValueKind);
+        }
+        Assert.Equal(0L, await harness.Scalar<long>("SELECT count(*) FROM oauth_authorization_codes"));
+    }
+
+    [Fact]
     public async Task ApprovingIssuesAHashedSingleUseCodeForTheChosenHousehold()
     {
         await using var harness = await McpTestHarness.Create();

@@ -200,10 +200,11 @@ internal static partial class OAuthEndpoints
         if (!ValidResource(Param(form, "resource"), context.Request))
             throw new OAuthException("invalid_target", "resource must be this server's MCP endpoint.");
 
+        var resource = PublicOrigin.McpResource(context.Request);
         var tokens = grantType == "authorization_code"
             ? await server.ExchangeCode(client, Required(form, "code"), Verifier(Required(form, "code_verifier")),
-                Required(form, "redirect_uri"), context.RequestAborted)
-            : await server.Refresh(client, Required(form, "refresh_token"), context.RequestAborted);
+                Required(form, "redirect_uri"), resource, context.RequestAborted)
+            : await server.Refresh(client, Required(form, "refresh_token"), resource, context.RequestAborted);
         return Results.Json(new
         {
             access_token = tokens.AccessToken,
@@ -347,17 +348,22 @@ internal static partial class OAuthEndpoints
 
     /// <summary>
     /// Redirect URIs match exactly, except that a registered loopback http URI accepts any port (RFC 8252 §7.3),
-    /// because native clients listen on an ephemeral port.
+    /// because native clients listen on an ephemeral port. A requested loopback port must be 1 to 65535.
     /// </summary>
     private static bool RedirectMatches(string registered, string requested)
     {
+        var actual = LoopbackRedirect().Match(requested);
+        if (actual.Success && !ValidPort(actual.Groups["port"]))
+            return false;
         if (registered == requested)
             return true;
         var expected = LoopbackRedirect().Match(registered);
-        var actual = LoopbackRedirect().Match(requested);
         return expected.Success && actual.Success && expected.Groups["host"].Value == actual.Groups["host"].Value &&
             expected.Groups["rest"].Value == actual.Groups["rest"].Value;
     }
+
+    /// <summary>An omitted port (the scheme default) or a decimal port from 1 to 65535.</summary>
+    private static bool ValidPort(Group port) => !port.Success || int.Parse(port.Value) is >= 1 and <= 65535;
 
     /// <summary>Printable ASCII without fragments; https anywhere or http on a loopback host; no userinfo.</summary>
     private static bool SafeRedirectUri(string? value) =>
@@ -423,7 +429,7 @@ internal static partial class OAuthEndpoints
     [GeneratedRegex("^[\\x21\\x22\\x24-\\x7E]{1,2000}$")]
     private static partial Regex RedirectUriText();
 
-    [GeneratedRegex("^http://(?<host>127\\.0\\.0\\.1|localhost|\\[::1\\])(?::[0-9]{1,5})?(?<rest>[/?].*)?$")]
+    [GeneratedRegex("^http://(?<host>127\\.0\\.0\\.1|localhost|\\[::1\\])(?::(?<port>[0-9]{1,5}))?(?<rest>[/?].*)?$")]
     private static partial Regex LoopbackRedirect();
 
     private sealed record ClientMetadata(string?[]? RedirectUris, string? ClientName, string? TokenEndpointAuthMethod,
