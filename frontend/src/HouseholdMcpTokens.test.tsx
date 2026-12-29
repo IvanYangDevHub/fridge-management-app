@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import styles from './styles.css?raw';
 import HouseholdMcpTokens from './HouseholdMcpTokens';
 import { HouseholdScopeContext, type Draft, type HouseholdScope } from './householdScope';
@@ -599,4 +599,88 @@ test.each(['POST', 'GET', 'DELETE'])('403 during %s clears the hidden name inste
   expect(screen.queryByRole('textbox')).toBeNull();
   expect(screen.getByText('無法管理這個家庭的 Token')).toBeVisible();
   expect(draft().dirty()).toBe(false);
+});
+
+// #57 item 4: after a revoke gets 404, the 'removed' refresh may natively disable the focused form control (the list
+// reaches the limit, or the empty name disables 產生 Token once nothing is busy). Focus must move to the list title.
+describe('#57 focus after a 404 refresh disables the focused form control', () => {
+  const nine = Array.from({ length: 9 }, (_, i) => token(i + 3));
+  const eight = nine.slice(1);
+  const refilled = [...eight, token(20), token(21)];
+
+  async function revokeGone(initial = nine, draft = '') {
+    rows(...initial);
+    await mount();
+    if (draft) change(draft);
+    await click(revoke(Number(initial[0].id)));
+    reply(404);
+    const refresh = delay();
+    await click('確認撤銷');
+    return refresh;
+  }
+
+  test('name field focused, refresh reaches the limit: title takes focus', async () => {
+    const refresh = await revokeGone();
+    input().focus();
+    await refresh(200, refilled);
+    expect(input()).toBeDisabled();
+    expect(title()).toHaveFocus();
+  });
+
+  test('產生 Token focused with a name, refresh reaches the limit: title takes focus', async () => {
+    const refresh = await revokeGone(nine, 'Draft');
+    button('產生 Token').focus();
+    expect(button('產生 Token')).toHaveFocus();
+    await refresh(200, refilled);
+    expect(button('產生 Token')).toBeDisabled();
+    expect(title()).toHaveFocus();
+  });
+
+  test('產生 Token focused with an empty name, refresh stays below the limit: title takes focus', async () => {
+    const refresh = await revokeGone();
+    button('產生 Token').focus();
+    expect(button('產生 Token')).toHaveFocus();
+    await refresh(200, eight);
+    expect(button('產生 Token')).toBeDisabled();
+    expect(input()).toBeEnabled();
+    expect(title()).toHaveFocus();
+  });
+
+  test('the only token is gone, focus falls to the name field, refresh returns ten: title takes focus', async () => {
+    const refresh = await revokeGone([token(3)]);
+    expect(input()).toHaveFocus();
+    await refresh(200, ten);
+    expect(input()).toBeDisabled();
+    expect(title()).toHaveFocus();
+  });
+
+  test('control: name field focused, refresh stays below the limit: focus stays', async () => {
+    const refresh = await revokeGone();
+    input().focus();
+    await refresh(200, eight);
+    expect(input()).toBeEnabled();
+    expect(input()).toHaveFocus();
+  });
+
+  test('control: 產生 Token focused with a name, refresh stays below the limit: focus stays', async () => {
+    const refresh = await revokeGone(nine, 'Draft');
+    button('產生 Token').focus();
+    await refresh(200, eight);
+    expect(button('產生 Token')).toBeEnabled();
+    expect(button('產生 Token')).toHaveFocus();
+  });
+
+  test('control: a surviving revoke button keeps focus when the refresh reaches the limit', async () => {
+    const refresh = await revokeGone();
+    expect(button(revoke(4))).toHaveFocus();
+    await refresh(200, refilled);
+    expect(button(revoke(4))).toHaveFocus();
+  });
+
+  test('regression: name field focused, refresh fails: title takes focus as before', async () => {
+    const refresh = await revokeGone();
+    input().focus();
+    await refresh(503);
+    expect(title()).toHaveFocus();
+  });
 });

@@ -153,6 +153,40 @@ describe('the invitation link layout', () => {
   });
 });
 
+describe('the pending invitation rows (#57)', () => {
+  const rule = (selector: string) => {
+    const match = styles.match(new RegExp(`(?:^|\\n)${selector.replace(/[.>]/g, '\\$&')} \\{([^}]*)\\}`));
+    expect(match, selector).not.toBeNull();
+    return match![1].trim();
+  };
+
+  test('each row gets its own classes and the email may break before "@" without changing its text', async () => {
+    const email = 'christopher.alexanderm.wellington@gmail.com';
+    existing = [{ id: 'long', email, expiresAt }];
+    const user = userEvent.setup();
+    render(<HouseholdInvitations householdId="home" householdName={householdName} />);
+    await user.click(await screen.findByRole('button', { name: '管理家庭邀請' }));
+    const button = await screen.findByRole('button', { name: '撤銷邀請' });
+    const row = button.closest('li')!;
+    expect(row).toHaveClass('item', 'invite-row');
+    expect(row.firstElementChild).toHaveClass('invite-row-body');
+    const strong = within(row).getByText(email);
+    expect(strong.tagName).toBe('STRONG');
+    expect(strong.textContent).toBe(email);
+    expect(strong.querySelectorAll('wbr')).toHaveLength(1);
+    expect(strong.innerHTML).toBe('christopher.alexanderm.wellington<wbr>@gmail.com');
+  });
+
+  test('the revoke button stays on one line and wraps below the email and expiry, without touching the shared .item', () => {
+    expect(rule('.invite-row')).toBe('flex-wrap: wrap;');
+    expect(rule('.invite-row-body')).toBe('flex: 1 1 11rem; min-width: 0;');
+    expect(rule('.invite-row-body > p')).toBe('word-break: keep-all; overflow-wrap: anywhere;');
+    expect(rule('.invite-row > .secondary')).toBe('flex: none; margin-left: auto; white-space: nowrap;');
+    expect(styles).toContain('\n.item { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); '
+      + 'padding: var(--s3) 0; border-bottom: 1px solid var(--border); }\n');
+  });
+});
+
 describe('copying the invitation link', () => {
   test('copies the whole link, says "已複製" for 3 seconds, and restarts the 3 seconds on another click', async () => {
     const writeText = vi.fn(async () => {});

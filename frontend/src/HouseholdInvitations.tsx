@@ -260,13 +260,17 @@ export default function HouseholdInvitations({ householdId, householdName }: {
       </div>}
       {pending.length === 0 ? <p>目前沒有待處理的邀請。</p> :
         <ul>
-          {pending.map((invitation) => <li className="item" key={invitation.id}>
-            <div>
-              <strong>{invitation.email}</strong>
-              <p>到期 <time dateTime={invitation.expiresAt}>{new Date(invitation.expiresAt).toLocaleString('zh-TW')}</time></p>
-            </div>
-            <button className="secondary" disabled={held} onClick={() => void revoke(invitation.id)}>撤銷邀請</button>
-          </li>)}
+          {pending.map((invitation) => {
+            const at = invitation.email.lastIndexOf('@');
+            return <li className="item invite-row" key={invitation.id}>
+              <div className="invite-row-body">
+                {/* Prefer breaking before "@"; only an overlong local part falls back to overflow-wrap anywhere. */}
+                <strong>{invitation.email.slice(0, at)}<wbr />{invitation.email.slice(at)}</strong>
+                <p>到期 <time dateTime={invitation.expiresAt}>{new Date(invitation.expiresAt).toLocaleString('zh-TW')}</time></p>
+              </div>
+              <button className="secondary" disabled={held} onClick={() => void revoke(invitation.id)}>撤銷邀請</button>
+            </li>;
+          })}
         </ul>}
     </>}
   </div>;
