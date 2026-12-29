@@ -41,6 +41,14 @@ internal sealed record CredentialCleanupResult(long GrantFamilies, long Codes, l
 /// <item>An OAuth client goes once it was registered before the retention period and no code or token refers to it.</item>
 /// </list>
 /// Nothing else is touched, admin audit logs included.
+/// <para>
+/// Each batch first locks the memberships its rows belong to (<c>FOR KEY SHARE SKIP LOCKED</c>, the mode token requests
+/// use) and only deletes rows of memberships it locked. Removing a member, leaving, deleting a household or deleting an
+/// account deletes the membership first and only then cascades into these rows, one membership after another, while a
+/// batch deletes table by table across memberships; without the membership lock the two could each hold rows the
+/// other needs next. A membership being deleted right now is skipped (the cascade removes its rows anyway), and one
+/// deleted later waits for the batch to commit.
+/// </para>
 /// </summary>
 internal sealed class CredentialCleanup(NpgsqlDataSource source, TimeProvider clock, CredentialCleanupOptions options)
 {
@@ -120,22 +128,29 @@ internal sealed class CredentialCleanup(NpgsqlDataSource source, TimeProvider cl
     }
 
     /// <summary>
-    /// Deletes the families of one batch in one transaction. Each family's grant lock is tried first, the same lock
-    /// every issuance and revocation holds, so a family in use right now is skipped until the next run instead of
-    /// waited for. The locks are taken in their own statement so that the re-check sees whatever their previous
-    /// holders committed; the re-check and the deletes share one statement and thus one snapshot, so a family goes
-    /// whole or not at all.
+    /// Deletes the families of one batch in one transaction. Their memberships are locked first and then each family's
+    /// grant lock is tried, the same membership-then-grant order every issuance and revocation follows; a family whose
+    /// membership is being deleted or whose grant is in use right now is skipped until the next run instead of waited
+    /// for. The locks are taken in their own statements so that the re-check sees whatever their previous holders
+    /// committed; the re-check and the deletes share one statement and thus one snapshot, so a family goes whole or not
+    /// at all. Every row it deletes then belongs to a locked membership and a held grant, so no other transaction can be
+    /// writing to it, whatever order the deletes run in.
     /// </summary>
     private async Task<(long Families, long Codes, long Access, long Refresh)> DeleteFamilies(Guid[] grants,
         DateTimeOffset now, DateTimeOffset cutoff, CancellationToken cancellationToken)
     {
         await using var connection = await source.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        var members = await OfLockedMemberships(transaction, """
+            SELECT grant_id, household_id, user_id FROM oauth_authorization_codes WHERE grant_id = ANY(@ids)
+            UNION SELECT grant_id, household_id, user_id FROM oauth_access_tokens WHERE grant_id = ANY(@ids)
+            UNION SELECT grant_id, household_id, user_id FROM oauth_refresh_tokens WHERE grant_id = ANY(@ids)
+            """, grants, cancellationToken);
         await using var lockGrants = new NpgsqlCommand("""
             SELECT array_agg(candidate.grant_id) FROM unnest(@ids) AS candidate(grant_id)
             WHERE pg_try_advisory_xact_lock(hashtextextended(candidate.grant_id::text, @seed));
             """, connection, transaction);
-        lockGrants.Parameters.AddWithValue("ids", grants);
+        lockGrants.Parameters.AddWithValue("ids", members);
         lockGrants.Parameters.AddWithValue("seed", OAuthServer.GrantLockSeed);
         var locked = await lockGrants.ExecuteScalarAsync(cancellationToken) as Guid[] ?? [];
 
@@ -214,14 +229,47 @@ internal sealed class CredentialCleanup(NpgsqlDataSource source, TimeProvider cl
         return ids.Count > limit ? (ids[..limit].ToArray(), true) : (ids.ToArray(), false);
     }
 
-    /// <summary>Deletes the batch's personal tokens that are still revoked for the retention period, in one statement.</summary>
+    /// <summary>
+    /// Deletes the batch's personal tokens that are still revoked for the retention period, in one transaction that
+    /// first locks their memberships the way <see cref="DeleteFamilies"/> does and skips tokens of memberships being
+    /// deleted.
+    /// </summary>
     private async Task<long> DeletePersonalTokens(Guid[] ids, DateTimeOffset cutoff, CancellationToken cancellationToken)
     {
-        await using var command = source.CreateCommand(
-            "DELETE FROM mcp_api_tokens WHERE id = ANY(@ids) AND revoked_at <= @cutoff;");
-        command.Parameters.AddWithValue("ids", ids);
+        await using var connection = await source.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        var locked = await OfLockedMemberships(transaction,
+            "SELECT id, household_id, user_id FROM mcp_api_tokens WHERE id = ANY(@ids)", ids, cancellationToken);
+        await using var command = new NpgsqlCommand(
+            "DELETE FROM mcp_api_tokens WHERE id = ANY(@ids) AND revoked_at <= @cutoff;", connection, transaction);
+        command.Parameters.AddWithValue("ids", locked);
         command.Parameters.AddWithValue("cutoff", cutoff);
-        return await command.ExecuteNonQueryAsync(cancellationToken);
+        var deleted = await command.ExecuteNonQueryAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return deleted;
+    }
+
+    /// <summary>
+    /// Locks the memberships of the <paramref name="candidates"/> (id, household_id, user_id rows selected by
+    /// <c>@ids</c>) with <c>FOR KEY SHARE SKIP LOCKED</c> and returns the ids whose membership it locked. Deleting a
+    /// membership locks its row <c>FOR UPDATE</c> before cascading, so a membership being deleted (or otherwise changed
+    /// under <c>FOR UPDATE</c>) is skipped until the next run, and one deleted later waits for this short transaction.
+    /// Token requests and household access hold <c>FOR KEY SHARE</c> or <c>FOR SHARE</c>, which never make cleanup skip.
+    /// </summary>
+    private static async Task<Guid[]> OfLockedMemberships(NpgsqlTransaction transaction, string candidates, Guid[] ids,
+        CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand($"""
+            WITH candidate (id, household_id, user_id) AS ({candidates}),
+            member AS MATERIALIZED (
+                SELECT household_id, user_id FROM household_members
+                WHERE (household_id, user_id) IN (SELECT household_id, user_id FROM candidate)
+                FOR KEY SHARE SKIP LOCKED
+            )
+            SELECT array_agg(DISTINCT candidate.id) FROM candidate JOIN member USING (household_id, user_id);
+            """, transaction.Connection, transaction);
+        command.Parameters.AddWithValue("ids", ids);
+        return await command.ExecuteScalarAsync(cancellationToken) as Guid[] ?? [];
     }
 
     /// <summary>Yields the CPU and database between batches: before every batch but the first of the run.</summary>

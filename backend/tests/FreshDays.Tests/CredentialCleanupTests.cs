@@ -331,7 +331,127 @@ public class CredentialCleanupTests
         Assert.Equal(0L, await harness.Scalar<long>("SELECT count(*) FROM oauth_authorization_codes"));
     }
 
+    [Fact]
+    public async Task DeletingAHouseholdWhileCleanupDeletesItsEndedFamiliesNeitherDeadlocksNorFails()
+    {
+        await using var harness = await McpTestHarness.Create();
+        // The owner, Alice, is whichever user sorts first, so the household's deletion cascades into her membership
+        // before Bob's whether it scans memberships in key or in storage order.
+        var ((aliceName, alice), (bobName, bob)) = await Ordered(harness, "alice", "bob");
+        var household = await McpTestHarness.CreateHousehold(alice, "home");
+        await McpTestHarness.Join(alice, bob, household, $"{bobName}@gmail.com");
+        var clientId = await OAuthTestKit.RegisterClient(harness);
+        using var client = harness.Anonymous();
+        // Bob's ended family is stored before Alice's and gets a grant id that comes before hers in sort order and in
+        // PostgreSQL's hash order, so cleanup reaches Bob's code first whichever way it scans the codes.
+        foreach (var (member, grant) in new[] { (bob, "00000001"), (alice, "00000005") })
+        {
+            var ended = await OAuthTestKit.Authorize(harness, member, household, clientId);
+            Assert.Equal(HttpStatusCode.OK, await Revoke(client, ended.AccessToken, clientId));
+            await harness.Scalar<object>("""
+                UPDATE oauth_authorization_codes SET grant_id = @ordered WHERE grant_id = @grant;
+                UPDATE oauth_access_tokens SET grant_id = @ordered WHERE grant_id = @grant;
+                UPDATE oauth_refresh_tokens SET grant_id = @ordered WHERE grant_id = @grant;
+                """, ("grant", await GrantOf(harness, ended.AccessToken)),
+                ("ordered", new Guid($"{grant}-0000-0000-0000-000000000000")));
+        }
+        harness.Clock.Now = McpTestHarness.Start.AddMinutes(5) + Retention;
+        alice = await harness.Browser(aliceName);
+        var live = await OAuthTestKit.Authorize(harness, alice, household, clientId);
+
+        await using (var holder = await Holder.Begin(harness))
+        {
+            // A request holding Alice's live refresh token pauses the cascade between her credentials and Bob's.
+            await holder.Execute("""
+                SELECT 1 FROM oauth_refresh_tokens WHERE token_hash = sha256(convert_to(@token, 'UTF8')) FOR UPDATE;
+                """, ("token", live.RefreshToken));
+            var deleting = alice.DeleteAsync($"/api/households/{household}?confirm=true");
+            await holder.WaitUntilBlocking();
+            var cleaning = Clean(harness);
+            await FinishedOrWaiting(harness, cleaning);
+            await holder.Commit();
+
+            using var deleted = await deleting.WaitAsync(Timeout);
+            Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+            // Both memberships were being deleted, so their families were left to the cascade.
+            Assert.Equal(new CredentialCleanupResult(0, 0, 0, 0, 0, 0, 1, false), await cleaning.WaitAsync(Timeout));
+        }
+
+        Assert.Equal(0L, await harness.Scalar<long>("""
+            SELECT (SELECT count(*) FROM oauth_authorization_codes) + (SELECT count(*) FROM oauth_access_tokens)
+                + (SELECT count(*) FROM oauth_refresh_tokens)
+            """));
+        Assert.Equal(new CredentialCleanupResult(0, 0, 0, 0, 0, 1, 1, false), await Clean(harness));
+    }
+
+    [Fact]
+    public async Task DeletingAnAccountWhileCleanupDeletesItsRevokedPersonalTokensNeitherDeadlocksNorFails()
+    {
+        await using var harness = await McpTestHarness.Create();
+        var (alice, first) = await Member(harness, "alice");
+        var (carol, second) = await Member(harness, "carol");
+        var bob = await harness.Browser("bob");
+        // Bob joins the household that sorts first first, so the account's deletion cascades into that membership
+        // ("home") before the other one ("office") whether it scans memberships in key or in storage order.
+        var ((homeOwner, home), (officeOwner, office)) = string.CompareOrdinal(first.ToString(), second.ToString()) < 0
+            ? ((alice, first), (carol, second)) : ((carol, second), (alice, first));
+        await McpTestHarness.Join(homeOwner, bob, home, "bob@gmail.com");
+        await McpTestHarness.Join(officeOwner, bob, office, "bob@gmail.com");
+        var bobId = await McpTestHarness.UserId(bob);
+        // Bob's revoked office token is stored first and has the lower id, so cleanup reaches it before his home token.
+        foreach (var (id, household) in new[] { (new Guid("00000000-0000-0000-0000-000000000001"), office),
+                     (new Guid("ffffffff-ffff-ffff-ffff-ffffffffffff"), home) })
+            await harness.Scalar<object>("""
+                INSERT INTO mcp_api_tokens (id, token_hash, token_prefix, name, household_id, user_id, created_at, revoked_at)
+                VALUES (@id, sha256(convert_to(@id::text, 'UTF8')), 'fd_mcp_', 'Old', @household, @user, @start, @start);
+                """, ("id", id), ("household", household), ("user", bobId), ("start", McpTestHarness.Start));
+        harness.Clock.Now = McpTestHarness.Start + Retention;
+        bob = await harness.Browser("bob");
+        await OAuthTestKit.Authorize(harness, bob, home);
+
+        await using (var holder = await Holder.Begin(harness))
+        {
+            // A request holding Bob's home authorization code pauses the cascade between his two memberships.
+            await holder.Execute("SELECT 1 FROM oauth_authorization_codes WHERE household_id = @home FOR UPDATE;",
+                ("home", home));
+            var deleting = bob.DeleteAsync("/api/auth/account?confirm=true");
+            await holder.WaitUntilBlocking();
+            var cleaning = Clean(harness);
+            await FinishedOrWaiting(harness, cleaning);
+            await holder.Commit();
+
+            using var deleted = await deleting.WaitAsync(Timeout);
+            Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+            Assert.Equal(new CredentialCleanupResult(0, 0, 0, 0, 0, 0, 1, false), await cleaning.WaitAsync(Timeout));
+        }
+
+        Assert.Equal(0L, await harness.Scalar<long>("SELECT count(*) FROM mcp_api_tokens"));
+        Assert.Equal(new CredentialCleanupResult(0, 0, 0, 0, 0, 0, 0, false), await Clean(harness));
+    }
+
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(15);
+
+    /// <summary>Signs in two users and returns them in the order PostgreSQL sorts their ids.</summary>
+    private static async Task<((string Subject, HttpClient Browser) First, (string Subject, HttpClient Browser) Second)>
+        Ordered(McpTestHarness harness, string one, string other)
+    {
+        (string, HttpClient) a = (one, await harness.Browser(one)), b = (other, await harness.Browser(other));
+        var ordered = string.CompareOrdinal((await McpTestHarness.UserId(a.Item2)).ToString(),
+            (await McpTestHarness.UserId(b.Item2)).ToString()) < 0;
+        return ordered ? (a, b) : (b, a);
+    }
+
+    /// <summary>Waits until the cleanup run has finished or is itself waiting for a lock.</summary>
+    private static async Task FinishedOrWaiting(McpTestHarness harness, Task cleaning)
+    {
+        var deadline = DateTime.UtcNow + Timeout;
+        while (!cleaning.IsCompleted && await harness.Scalar<long>(
+                   "SELECT count(*) FROM pg_stat_activity WHERE cardinality(pg_blocking_pids(pid)) > 0") < 2)
+        {
+            Assert.True(DateTime.UtcNow < deadline, "Cleanup neither finished nor waited.");
+            await Task.Delay(20);
+        }
+    }
 
     private static async Task<CredentialCleanupResult> Clean(McpTestHarness harness, CredentialCleanupOptions? options = null)
     {
