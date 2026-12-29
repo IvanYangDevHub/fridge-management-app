@@ -13,6 +13,7 @@ services:
       Auth__GoogleClientId: ${Auth__GoogleClientId:-}
       Auth__LegacyOwnerEmail: ${Auth__LegacyOwnerEmail:-}
       ADMIN_EMAILS: ${ADMIN_EMAILS:-}
+      CredentialCleanup__Enabled: ${CredentialCleanup__Enabled:-true}
     volumes:
       - ./certs:/etc/freshdays/certs:ro
 

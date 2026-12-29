@@ -32,21 +32,25 @@ internal sealed record McpExecutionContext(Guid UserId, Guid HouseholdId, IReadO
         principal.FindAll(ScopeClaim).Select(claim => claim.Value).ToHashSet());
 }
 
-/// <summary>Turns a Bearer access token into an execution context, or null when it must be rejected.</summary>
+/// <summary>
+/// Turns a Bearer access token presented to the MCP endpoint <paramref name="resource"/> (as seen by this request) into
+/// an execution context, or null when it must be rejected.
+/// </summary>
 internal interface IMcpAccessTokenResolver
 {
-    Task<McpExecutionContext?> Resolve(string token, CancellationToken cancellationToken);
+    Task<McpExecutionContext?> Resolve(string token, string resource, CancellationToken cancellationToken);
 }
 
 /// <summary>
 /// Dispatches a Bearer credential by its prefix: personal API tokens and OAuth access tokens resolve to the same
-/// execution context; anything else is rejected without a database lookup.
+/// execution context; anything else is rejected without a database lookup. Only OAuth access tokens are bound to a
+/// resource; personal API tokens work wherever the MCP endpoint is reached.
 /// </summary>
 internal sealed class McpCredentials(PersonalApiTokens personal, OAuthServer oauth) : IMcpAccessTokenResolver
 {
-    public Task<McpExecutionContext?> Resolve(string token, CancellationToken cancellationToken) =>
+    public Task<McpExecutionContext?> Resolve(string token, string resource, CancellationToken cancellationToken) =>
         token.StartsWith(PersonalApiTokens.TokenPrefix, StringComparison.Ordinal) ? personal.Resolve(token, cancellationToken)
-        : token.StartsWith(OAuthServer.AccessTokenPrefix, StringComparison.Ordinal) ? oauth.Resolve(token, cancellationToken)
+        : token.StartsWith(OAuthServer.AccessTokenPrefix, StringComparison.Ordinal) ? oauth.Resolve(token, resource, cancellationToken)
         : Task.FromResult<McpExecutionContext?>(null);
 }
 
@@ -67,7 +71,8 @@ internal sealed class McpBearerHandler(
             return AuthenticateResult.NoResult();
 
         // The failure message is logged; it must never include the token.
-        var context = await resolver.Resolve(header[BearerPrefix.Length..].Trim(), Context.RequestAborted);
+        var context = await resolver.Resolve(header[BearerPrefix.Length..].Trim(), PublicOrigin.McpResource(Request),
+            Context.RequestAborted);
         return context is null
             ? AuthenticateResult.Fail("Invalid, revoked or detached MCP access token.")
             : AuthenticateResult.Success(new AuthenticationTicket(context.ToPrincipal(Scheme.Name), Scheme.Name));

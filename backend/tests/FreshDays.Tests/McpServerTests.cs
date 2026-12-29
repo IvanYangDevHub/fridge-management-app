@@ -524,7 +524,7 @@ public class McpServerTests
     {
         public McpExecutionContext Context { get; set; } = context;
 
-        public Task<McpExecutionContext?> Resolve(string token, CancellationToken cancellationToken) =>
+        public Task<McpExecutionContext?> Resolve(string token, string resource, CancellationToken cancellationToken) =>
             Task.FromResult<McpExecutionContext?>(token == "oauth-access-token" ? Context : null);
     }
 

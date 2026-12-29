@@ -39,7 +39,7 @@ internal sealed class OAuthException(string error, string description, int statu
 /// Storage and grant logic of the embedded OAuth 2.0 authorization server. Only SHA-256 hashes of authorization codes,
 /// tokens and client secrets are stored; plaintext values exist solely in the response that issues them.
 /// </summary>
-internal sealed class OAuthServer(NpgsqlDataSource source, TimeProvider clock) : IMcpAccessTokenResolver
+internal sealed class OAuthServer(NpgsqlDataSource source, TimeProvider clock)
 {
     public const string McpScope = "mcp";
     public const string AccessTokenPrefix = "fd_oat_";
@@ -55,7 +55,7 @@ internal sealed class OAuthServer(NpgsqlDataSource source, TimeProvider clock) :
     private static readonly Dictionary<string, string> ExecutionScopes = new() { [McpScope] = McpExecutionContext.HouseholdScope };
 
     /// <summary>Seed for the per-grant advisory lock; distinct from the registration lock's seed.</summary>
-    private const long GrantLockSeed = 4_901;
+    internal const long GrantLockSeed = 4_901;
 
     /// <summary>A refresh token that can still be exchanged.</summary>
     private const string ActiveRefresh = "revoked_at IS NULL AND rotated_at IS NULL AND expires_at > @now";
@@ -110,11 +110,19 @@ internal sealed class OAuthServer(NpgsqlDataSource source, TimeProvider clock) :
 
     /// <summary>
     /// Issues a single-use authorization code. The caller holds the membership lock. The code starts a new grant whose
-    /// id nobody else knows until this transaction commits, so it needs no grant lock.
+    /// id nobody else knows until this transaction commits, so it needs no grant lock. The client row is locked first
+    /// so that <see cref="CredentialCleanup"/> cannot delete the client (and with it, by cascade, this code) before the
+    /// code commits; a client it deleted meanwhile is reported as unknown.
     /// </summary>
     public static async Task<string> CreateCode(NpgsqlTransaction transaction, OAuthGrant grant, string redirectUri,
         string codeChallenge, DateTimeOffset now, CancellationToken cancellationToken)
     {
+        await using var client = Command(transaction, "SELECT 1 FROM oauth_clients WHERE client_id = @client FOR KEY SHARE;",
+            null, null);
+        client.Parameters.AddWithValue("client", grant.ClientId);
+        if (await client.ExecuteScalarAsync(cancellationToken) is null)
+            throw new OAuthException("invalid_client", "Unknown client_id.");
+
         var code = CodePrefix + Random();
         await using var insert = Command(transaction, """
             INSERT INTO oauth_authorization_codes (code_hash, grant_id, client_id, household_id, user_id, redirect_uri,
@@ -133,25 +141,40 @@ internal sealed class OAuthServer(NpgsqlDataSource source, TimeProvider clock) :
     /// <summary>
     /// Redeems an authorization code exactly once. Any redemption attempt consumes the code, so a failed PKCE,
     /// client or redirect check cannot be retried; presenting a used code again revokes everything issued from it.
+    /// A live code bound to another MCP resource than <paramref name="resource"/> is refused before it is consumed.
     /// </summary>
     public Task<OAuthTokenPair> ExchangeCode(OAuthClient client, string code, string verifier, string redirectUri,
-        CancellationToken cancellationToken) => InTransaction((transaction, now) =>
-        ExchangeCode(transaction, now, client, code, verifier, redirectUri, cancellationToken), cancellationToken);
+        string resource, CancellationToken cancellationToken) => InTransaction((transaction, now) =>
+        ExchangeCode(transaction, now, client, code, verifier, redirectUri, resource, cancellationToken), cancellationToken);
 
     /// <summary>
     /// Rotates a refresh token. Presenting a token that was already rotated or revoked means it leaked, so the whole
-    /// grant family is revoked. Concurrent refreshes with one token are serialized by the row lock: one succeeds.
+    /// grant family is revoked, whatever resource the request reaches. Concurrent refreshes with one token are
+    /// serialized by the row lock: one succeeds. A token bound to another MCP resource is refused without rotating.
     /// </summary>
-    public Task<OAuthTokenPair> Refresh(OAuthClient client, string refreshToken, CancellationToken cancellationToken) =>
-        InTransaction((transaction, now) => Refresh(transaction, now, client, refreshToken, cancellationToken),
+    public Task<OAuthTokenPair> Refresh(OAuthClient client, string refreshToken, string resource,
+        CancellationToken cancellationToken) =>
+        InTransaction((transaction, now) => Refresh(transaction, now, client, refreshToken, resource, cancellationToken),
             cancellationToken);
 
     private static async Task<OAuthTokenPair> ExchangeCode(NpgsqlTransaction transaction, DateTimeOffset now,
-        OAuthClient client, string code, string verifier, string redirectUri, CancellationToken cancellationToken)
+        OAuthClient client, string code, string verifier, string redirectUri, string resource,
+        CancellationToken cancellationToken)
     {
         var hash = Hash(code);
         await LockMembership(transaction, "oauth_authorization_codes", "code_hash", hash, cancellationToken);
         await LockGrantOf(transaction, "oauth_authorization_codes", "code_hash", hash, cancellationToken);
+        // Only a code that could still be redeemed is refused here; a used code falls through to replay detection.
+        await using var target = Command(transaction, """
+            SELECT EXISTS (
+                SELECT 1 FROM oauth_authorization_codes
+                WHERE code_hash = @hash AND used_at IS NULL AND expires_at > @now
+                    AND resource IS NOT NULL AND resource <> @resource
+            );
+            """, hash, now);
+        target.Parameters.AddWithValue("resource", resource);
+        if ((bool)(await target.ExecuteScalarAsync(cancellationToken))!)
+            throw InvalidTarget();
         await using var consume = Command(transaction, """
             UPDATE oauth_authorization_codes SET used_at = @now
             WHERE code_hash = @hash AND used_at IS NULL AND expires_at > @now
@@ -185,7 +208,7 @@ internal sealed class OAuthServer(NpgsqlDataSource source, TimeProvider clock) :
     }
 
     private static async Task<OAuthTokenPair> Refresh(NpgsqlTransaction transaction, DateTimeOffset now,
-        OAuthClient client, string refreshToken, CancellationToken cancellationToken)
+        OAuthClient client, string refreshToken, string resource, CancellationToken cancellationToken)
     {
         var hash = Hash(refreshToken);
         await LockMembership(transaction, "oauth_refresh_tokens", "token_hash", hash, cancellationToken);
@@ -214,6 +237,8 @@ internal sealed class OAuthServer(NpgsqlDataSource source, TimeProvider clock) :
         }
         if (!live || grant.ClientId != client.ClientId)
             throw InvalidGrant("The refresh token is expired or was issued to another client.");
+        if (!BoundTo(grant.Resource, resource))
+            throw InvalidTarget();
 
         await using var rotate = Command(transaction, """
             UPDATE oauth_refresh_tokens SET rotated_at = @now, last_used_at = @now WHERE token_hash = @hash;
@@ -264,12 +289,16 @@ internal sealed class OAuthServer(NpgsqlDataSource source, TimeProvider clock) :
 
     private sealed record RevocableCredential(Guid GrantId, HouseholdActor Actor, string ClientId, bool Confidential);
 
-    /// <summary>Accepts unexpired, unrevoked access tokens whose user is still a member of the bound household.</summary>
-    public async Task<McpExecutionContext?> Resolve(string token, CancellationToken cancellationToken)
+    /// <summary>
+    /// Accepts unexpired, unrevoked access tokens for this MCP resource (or stored without one) whose user is still a
+    /// member of the bound household.
+    /// </summary>
+    public async Task<McpExecutionContext?> Resolve(string token, string resource, CancellationToken cancellationToken)
     {
         await using var command = source.CreateCommand("""
             UPDATE oauth_access_tokens AS token SET last_used_at = @now
-            WHERE token.token_hash = @hash AND token.revoked_at IS NULL AND token.expires_at > @now AND EXISTS (
+            WHERE token.token_hash = @hash AND token.revoked_at IS NULL AND token.expires_at > @now
+                AND (token.resource IS NULL OR token.resource = @resource) AND EXISTS (
                 SELECT 1 FROM household_members AS member
                 WHERE member.household_id = token.household_id AND member.user_id = token.user_id
             )
@@ -277,6 +306,7 @@ internal sealed class OAuthServer(NpgsqlDataSource source, TimeProvider clock) :
             """);
         command.Parameters.AddWithValue("hash", Hash(token));
         command.Parameters.AddWithValue("now", clock.GetUtcNow());
+        command.Parameters.AddWithValue("resource", resource);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         return await reader.ReadAsync(cancellationToken)
             ? new McpExecutionContext(reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2).Split(' ')
@@ -353,6 +383,12 @@ internal sealed class OAuthServer(NpgsqlDataSource source, TimeProvider clock) :
 
     private static OAuthException InvalidGrant(string description) => new("invalid_grant", description);
 
+    private static OAuthException InvalidTarget() =>
+        new("invalid_target", "The authorization was granted for another resource than this MCP endpoint.");
+
+    /// <summary>Credentials stored before resources were recorded, or issued without one, carry a null resource.</summary>
+    private static bool BoundTo(string? stored, string resource) => stored is null || stored == resource;
+
     public static byte[] Hash(string value) => SHA256.HashData(Encoding.UTF8.GetBytes(value));
 
     private static string Random() => WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
@@ -405,9 +441,13 @@ internal sealed class OAuthServer(NpgsqlDataSource source, TimeProvider clock) :
     /// previous holder committed.
     /// <para>
     /// Lock order, the same in every transaction: household (FOR KEY SHARE, consent and grant management only), then
-    /// membership (FOR KEY SHARE or FOR SHARE), then this grant lock, then the code and token rows. Membership removal
-    /// takes the membership row before its cascade reaches the credentials and never takes a grant lock, so it cannot
-    /// close a cycle with these transactions.
+    /// membership (FOR KEY SHARE or FOR SHARE), then this grant lock, then the client row (FOR KEY SHARE, when a code
+    /// or token is inserted), then the code and token rows. Membership removal takes the membership row before its
+    /// cascade reaches the credentials and never takes a grant lock, so it cannot close a cycle with these
+    /// transactions. <see cref="CredentialCleanup"/> only ever tries membership rows (<c>FOR KEY SHARE SKIP LOCKED</c>),
+    /// then grant locks (<c>pg_try_advisory_xact_lock</c>), and client rows (<c>SKIP LOCKED</c>), and deletes only
+    /// families, personal tokens and clients nobody else can still write to, so it never waits on a lock while holding
+    /// one that these transactions or a membership deletion need.
     /// </para>
     /// </summary>
     private static async Task LockGrant(NpgsqlTransaction transaction, Guid grantId, CancellationToken cancellationToken)

@@ -65,6 +65,7 @@ SPEC.md                          產品需求與實作狀態
 | `Auth__GoogleClientId` | 第二階段必填 | Google OAuth Web application 用戶端 ID。 |
 | `Auth__LegacyOwnerEmail` | 否 | 第二階段有權認領舊家庭的 Google Email。 |
 | `ADMIN_EMAILS` | 否 | 第二階段系統管理後台（`/api/admin/*`）的管理員 Google Email，以逗號分隔、不分大小寫並忽略空白；未設定或空值時沒有任何管理員。 |
+| `CredentialCleanup__Enabled` | 否 | 第二階段每天清理一次已結束滿 30 天的 MCP OAuth 授權、已撤銷滿 30 天的個人 MCP Token 與閒置的 OAuth client（啟動 5 分鐘後先跑一次）；預設啟用，設為 `false` 停用。以 Docker Compose 部署時，在 `.env` 設定 `CredentialCleanup__Enabled=false`，再執行 `docker compose up -d` 重建後端容器；`compose.yaml` 會把它轉給後端，未設定或空值時轉為 `true`。不受 LINE 提醒的 `DisableWorker` 影響。 |
 | `PORT` | 否 | 指定時後端監聽 `0.0.0.0` 的該埠；未指定時預設為 `http://localhost:3000`。 |
 | `ASPNETCORE_URLS` | 否 | 指定 ASP.NET Core 監聽網址；設定後優先於上述預設及 `PORT`。 |
 
