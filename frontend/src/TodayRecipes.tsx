@@ -84,7 +84,12 @@ export default function TodayRecipes({ app, active }: { app: ShellApp; active: F
     const id = focusAction.current;
     if (id === null) return;
     focusAction.current = null;
-    [...document.querySelectorAll<HTMLElement>('[data-recipe-action]')].find((element) => element.dataset.recipeAction === id)?.focus();
+    const action = [...document.querySelectorAll<HTMLElement>('[data-recipe-action]')].find((element) => element.dataset.recipeAction === id);
+    // Some added and the rest left unticked: the button waits for a tick, so focus goes to the first box still to tick.
+    const target = action instanceof HTMLButtonElement && action.disabled
+      ? document.getElementById(`d-${id}`)?.querySelector<HTMLElement>('input[type="checkbox"]:not(:checked):not(:disabled)')
+      : action;
+    target?.focus();
   });
 
   // A recipe gone from a newer answer closes; focus that went with it moves to the heading (§3.2). A refresh while

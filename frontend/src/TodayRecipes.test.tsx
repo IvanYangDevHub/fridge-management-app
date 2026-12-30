@@ -634,6 +634,62 @@ test('adding the ticked ingredients writes them, tells in a toast, reads again o
   expect(recipeReads(server)).toBe(2);
 });
 
+test('adding some of a recipe\'s ingredients moves focus from the button left waiting to the box still unticked', async () => {
+  const server = serve();
+  await renderToday();
+  open('番茄炒蛋');
+  const shown = detail('tomato-egg');
+  fireEvent.click(shown.getByRole('checkbox', { name: '青蔥' }));
+  const add = shown.getByRole('button', { name: '加入採買清單（1 項）' });
+  add.focus();
+  fireEvent.click(add);
+  await settle();
+  expect(server.shopping.home.map((item) => item.name)).toEqual(['雞蛋']);
+  expect(shown.getByRole('button', { name: '加入採買清單' })).toBeDisabled();
+  expect(shown.getByRole('checkbox', { name: '青蔥' })).toHaveFocus();
+});
+
+test('adding some of a recipe\'s ingredients brings focus lost with the disabled button back to the box still unticked', async () => {
+  const server = serve();
+  server.posts = ['hold'];
+  await renderToday();
+  open('番茄炒蛋');
+  const shown = detail('tomato-egg');
+  fireEvent.click(shown.getByRole('checkbox', { name: '青蔥' }));
+  const add = shown.getByRole('button', { name: '加入採買清單（1 項）' });
+  add.focus();
+  fireEvent.click(add);
+  await settle();
+  // A browser drops focus to the page when the focused button is disabled while it is written; jsdom keeps it there,
+  // so focus is lost here the way jsdom loses it, with the focused element removed.
+  const lost = document.body.appendChild(document.createElement('button'));
+  lost.focus();
+  lost.remove();
+  expect(document.body).toHaveFocus();
+  await act(async () => server.heldPosts[0]());
+  await settle();
+  expect(server.shopping.home.map((item) => item.name)).toEqual(['雞蛋']);
+  expect(shown.getByRole('checkbox', { name: '青蔥' })).toHaveFocus();
+});
+
+test('adding some of a recipe\'s ingredients leaves focus that moved on while it was written', async () => {
+  const server = serve();
+  server.posts = ['hold'];
+  await renderToday();
+  open('番茄炒蛋');
+  const shown = detail('tomato-egg');
+  fireEvent.click(shown.getByRole('checkbox', { name: '青蔥' }));
+  const add = shown.getByRole('button', { name: '加入採買清單（1 項）' });
+  add.focus();
+  fireEvent.click(add);
+  await settle();
+  toggle('青江菜炒肉絲').focus();
+  await act(async () => server.heldPosts[0]());
+  await settle();
+  expect(shown.getByRole('button', { name: '加入採買清單' })).toBeDisabled();
+  expect(toggle('青江菜炒肉絲')).toHaveFocus();
+});
+
 test('unticked ingredients are left out, and with none ticked the button waits', async () => {
   const server = serve();
   await renderToday();
