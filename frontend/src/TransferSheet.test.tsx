@@ -91,12 +91,31 @@ function open(path = '/shopping') {
 const dock = () => screen.findByRole('button', { name: /轉入庫存（|轉入前 50 件/ });
 const sheet = () => screen.getByRole('dialog', { name: '確認轉入庫存' });
 const submitButton = () => document.getElementById('transfer-submit') as HTMLButtonElement;
+/**
+ * Opens the panel and waits until its suggestions are in. It starts nearly every test while the page is still loading,
+ * so it waits on the entry's text rather than on `dock()`, whose role query would run (see `checkboxes`) after each of
+ * those renders.
+ */
 async function openTransfer() {
-  fireEvent.click(await dock());
+  fireEvent.click((await screen.findByText(/^(將已買項目轉入庫存（|轉入前 50 件)/)).closest('button')!);
   await waitFor(() => expect(document.getElementById('transfer-body')).toHaveAttribute('aria-busy', 'false'));
-  return sheet();
+  return document.getElementById('transfer-body')!.closest('dialog')!;
 }
-const card = (name: string) => screen.getByRole('checkbox', { name: `轉入 ${name}` }).closest('li')!;
+/**
+ * Every DOM change drops jsdom's computed styles, and a role query with a name needs them again for each candidate and
+ * everything inside it: 0.1–0.25 s per query once this panel holds four cards (33 buttons), several times that on a
+ * loaded CI machine. Cards, and controls a long scenario only presses or inspects, are therefore found by their label or text;
+ * what a test claims about roles is still asserted with role queries.
+ */
+const checkboxes = (name: string) => [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+  .filter((input) => input.getAttribute('aria-label') === `轉入 ${name}`);
+const checkbox = (name: string) => {
+  const found = checkboxes(name);
+  expect(found).toHaveLength(1);
+  return found[0];
+};
+const card = (name: string) => checkbox(name).closest('li')!;
+const button = (text: string, container: HTMLElement = document.body) => within(container).getByText(text, { selector: 'button' });
 const settle = () => act(async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); });
 
 afterEach(() => {
@@ -295,8 +314,8 @@ test('409 keeps every change; refreshing merges the newest list, and the batch i
   const { server } = serve([bought('milk', '鮮奶'), bought('eggs', '土雞蛋'), bought('tofu', '豆腐'), { id: 'new', name: '新的', completed: true }]);
   open();
   await openTransfer();
-  fireEvent.click(screen.getByRole('checkbox', { name: '轉入 新的' }));
-  fireEvent.click(within(card('鮮奶')).getByRole('button', { name: '+14天' }));
+  fireEvent.click(checkbox('新的'));
+  fireEvent.click(button('+14天', card('鮮奶')));
   // The family renames one item, deletes another and the server says both conflict.
   server.shopping = [{ ...bought('milk', '全脂鮮奶'), version: 2 }, bought('eggs', '土雞蛋'), { id: 'new', name: '新的', completed: true }, bought('late', '後來買的')];
   fireEvent.click(submitButton());
@@ -306,31 +325,31 @@ test('409 keeps every change; refreshing merges the newest list, and the batch i
   expect(within(notice).getByText('豆腐')).toBeInTheDocument();
   expect(notice).toHaveFocus();
   expect(within(card('鮮奶')).getByText('家人剛改過這筆')).toBeInTheDocument();
-  expect(within(card('鮮奶')).getByRole('button', { name: '+14天' })).toHaveAttribute('aria-pressed', 'true');
+  expect(button('+14天', card('鮮奶'))).toHaveAttribute('aria-pressed', 'true');
   expect(submitButton()).toBeDisabled();
   expect(screen.getByText('請先重新整理採買清單，或取消勾選標示的項目。')).toBeInTheDocument();
   expect(server.convertCalls).toHaveLength(1);
 
   // A failed refresh changes nothing.
   server.shoppingGet = () => new Response(null, { status: 500 });
-  fireEvent.click(screen.getByRole('button', { name: '重新整理採買清單' }));
+  fireEvent.click(button('重新整理採買清單'));
   expect(await screen.findByText('沒有更新成功，請檢查網路後再試一次。')).toBeInTheDocument();
   expect(screen.getByRole('alert')).toHaveTextContent('剛被家人改過');
 
   server.shoppingGet = null;
-  fireEvent.click(screen.getByRole('button', { name: '重新整理採買清單' }));
+  fireEvent.click(button('重新整理採買清單'));
   expect(await screen.findByText('採買清單已更新，你的修改都保留了')).toBeInTheDocument();
   expect(document.getElementById('transfer-notice')).toHaveFocus();
   expect(screen.getByText('「豆腐」已被家人移除或改回待買，這次不會轉入。')).toBeInTheDocument();
   expect(screen.getByLabelText('品名', { selector: `#${CSS.escape(card('全脂鮮奶').querySelector('input.field')!.id)}` })).toHaveValue('全脂鮮奶');
-  expect(within(card('全脂鮮奶')).getByRole('button', { name: '+14天' })).toHaveAttribute('aria-pressed', 'true');
+  expect(button('+14天', card('全脂鮮奶'))).toHaveAttribute('aria-pressed', 'true');
   expect(card('全脂鮮奶')).toHaveClass('is-flash');
-  expect(screen.queryByRole('checkbox', { name: '轉入 後來買的' })).not.toBeInTheDocument();
+  expect(checkboxes('後來買的')).toHaveLength(0);
   // The unchecked item without a version cannot be sent; it can be refreshed again.
   expect(screen.getByText('「新的」缺少版本資訊，暫時不能轉入，請取消勾選或稍後再重新整理。')).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: /略過這/ })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('checkbox', { name: '轉入 新的' }));
-  fireEvent.click(screen.getByRole('button', { name: '略過這 1 件，繼續確認' }));
+  expect(screen.queryByText(/略過這/, { selector: 'button' })).not.toBeInTheDocument();
+  fireEvent.click(checkbox('新的'));
+  fireEvent.click(button('略過這 1 件，繼續確認'));
   fireEvent.click(submitButton());
   await waitFor(() => expect(server.convertCalls).toHaveLength(2));
   expect(server.convertCalls[1].map((item) => [item.shoppingItemId, item.shoppingItemVersion, item.name])).toEqual([['milk', 2, '全脂鮮奶'], ['eggs', 1, '土雞蛋']]);
@@ -357,7 +376,7 @@ test('no answer means unknown: sending stays locked until both lists are read ag
   server.convert = () => new Response(null, { status: 502 });
   open();
   await openTransfer();
-  fireEvent.click(screen.getByRole('checkbox', { name: '轉入 豆腐' }));
+  fireEvent.click(checkbox('豆腐'));
   fireEvent.click(submitButton());
   const error = await screen.findByRole('alert');
   expect(error).toHaveTextContent('無法確認是否已入庫');
@@ -370,11 +389,11 @@ test('no answer means unknown: sending stays locked until both lists are read ag
 
   // Reading fails: still locked.
   server.shoppingGet = () => new Response(null, { status: 500 });
-  fireEvent.click(screen.getByRole('button', { name: '重新確認' }));
+  fireEvent.click(button('重新確認'));
   expect(await screen.findByText('沒有讀取成功，請檢查網路後再試一次。')).toBeInTheDocument();
   server.shoppingGet = null;
   // Everything is still there: maybe still being written.
-  fireEvent.click(screen.getByRole('button', { name: '重新確認' }));
+  fireEvent.click(button('重新確認'));
   expect(await screen.findByText('項目目前仍在採買清單')).toBeInTheDocument();
   expect(screen.getByText('上次入庫可能尚在處理，請先到「庫存」確認沒有新增，再按一次「確認入庫」。')).toBeInTheDocument();
   expect(submitButton()).not.toBeDisabled();
@@ -384,11 +403,11 @@ test('no answer means unknown: sending stays locked until both lists are read ag
   expect(await screen.findByRole('alert')).toHaveTextContent('無法確認是否已入庫');
   // Meanwhile the first batch was written after all: one item gone.
   server.shopping = server.shopping.filter((item) => item.id !== 'eggs');
-  fireEvent.click(screen.getByRole('button', { name: '重新確認' }));
+  fireEvent.click(button('重新確認'));
   expect(await screen.findByText('部分項目已不在已買清單')).toBeInTheDocument();
   expect(screen.getByText('「土雞蛋」已不在已買清單，這次不會轉入。')).toBeInTheDocument();
   expect(screen.getByText('已更新可轉入的項目，請確認後再試。')).toBeInTheDocument();
-  expect(screen.queryByRole('checkbox', { name: '轉入 土雞蛋' })).not.toBeInTheDocument();
+  expect(checkboxes('土雞蛋')).toHaveLength(0);
 
   // The last one is written later; sending again meets a 409 that may be our own batch.
   server.convert = null;
@@ -397,16 +416,16 @@ test('no answer means unknown: sending stays locked until both lists are read ag
   expect(await screen.findByText('有 1 件已有變動，這次沒有入庫')).toBeInTheDocument();
   expect(screen.getByText('可能是家人改過，或上次的入庫剛完成。重新整理後會說明，你的修改都還在。')).toBeInTheDocument();
   server.shopping = server.shopping.filter((item) => item.id !== 'milk');
-  fireEvent.click(screen.getByRole('button', { name: '重新整理採買清單' }));
+  fireEvent.click(button('重新整理採買清單'));
   expect(await screen.findByText('「鮮奶」可能已在上次轉入，請到「庫存」確認，避免重複加入。')).toBeInTheDocument();
   // "查看庫存" asks first: the unchecked item is a change that would be thrown away.
-  fireEvent.click(screen.getByRole('button', { name: '查看庫存' }));
+  fireEvent.click(button('查看庫存'));
   expect(screen.getByText('還有未入庫的修改。前往庫存後，這些修改會放棄。')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '留下' }));
+  fireEvent.click(button('留下'));
   // "確認入庫" is disabled with nothing checked, so focus goes to "全選".
-  expect(screen.getByRole('button', { name: '全選' })).toHaveFocus();
-  fireEvent.click(screen.getByRole('button', { name: '查看庫存' }));
-  fireEvent.click(screen.getByRole('button', { name: '放棄修改並查看庫存' }));
+  expect(button('全選')).toHaveFocus();
+  fireEvent.click(button('查看庫存'));
+  fireEvent.click(button('放棄修改並查看庫存'));
   await waitFor(() => expect(screen.getByRole('heading', { level: 1, name: '庫存' })).toHaveFocus());
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(commit).toBeTruthy();
