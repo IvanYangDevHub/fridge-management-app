@@ -21,8 +21,9 @@ internal sealed record IngredientMatch(MatchOutcome Outcome, string? Key = null,
 /// <item>a prepared-food marker, or an exclusion marked <c>anywhere</c>, anywhere in the name excludes it;</item>
 /// <item>with two or more segments, a segment whose last word is an exclusion excludes the name;</item>
 /// <item>a single-character alias matches when it is the whole core of the name and no segment names another food;</item>
-/// <item>otherwise the word that ends last wins, then the longest (<see cref="LastWord"/>); a generic alias (牛肉) moves
-/// to a cut when the unblanked name has one of its markers (<see cref="Cut"/>);</item>
+/// <item>otherwise the word that ends last wins, then the longest (<see cref="LastWord"/>); a generic alias (牛肉) gives
+/// way to another alias of the same animal in the name (<see cref="Specific"/>), and otherwise moves to a cut when the
+/// unblanked name has one of its markers (<see cref="Cut"/>);</item>
 /// <item>meat and seafood must not be a substitute nor name another animal elsewhere (<see cref="Guard"/>).</item>
 /// </list>
 /// </summary>
@@ -89,7 +90,7 @@ internal sealed class IngredientMatcher
             segmentWords.All(word => word is null || word.Ingredient == whole))
             return Guard(value, whole, core);
 
-        return LastWord(value) switch
+        return Specific(value, LastWord(value)) switch
         {
             { Ingredient: { } ingredient } word => Guard(value, Cut(normalized, ingredient, word.Term), word.Term),
             { Reason: { } reason } => IngredientMatch.Excluded(reason),
@@ -97,13 +98,25 @@ internal sealed class IngredientMatcher
         };
     }
 
+    /// <summary>
+    /// A generic alias gives way to any other alias of the same animal anywhere in the name, which then wins by the
+    /// usual order, so a cut written out beats a trailing 牛肉 such as an origin note: 牛五花（澳洲牛肉） is sliced beef.
+    /// </summary>
+    private Word? Specific(string value, Word? word) =>
+        word is { Ingredient.Species: { } own } && genericAliases.ContainsKey(word.Term) &&
+        LastWord(value, other => other.Ingredient?.Species == own && other.Term != word.Term) is { } specific
+            ? specific
+            : word;
+
     /// <summary>The candidate whose last occurrence ends furthest; see the tie-break order in the constructor.</summary>
-    private Word? LastWord(string value)
+    private Word? LastWord(string value, Func<Word, bool>? candidate = null)
     {
         Word? best = null;
         var bestEnd = -1;
         foreach (var word in words)
         {
+            if (candidate is not null && !candidate(word))
+                continue;
             var at = LastMatch(value, word.Term);
             if (at >= 0 && at + word.Term.Length > bestEnd)
             {
