@@ -9,4 +9,7 @@
     <ProjectReference Include="../../src/FreshDays/FreshDays.csproj" />
     <ProjectReference Include="../../src/FreshDays.Migration/FreshDays.Migration.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <None Include="RecipeData\*.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

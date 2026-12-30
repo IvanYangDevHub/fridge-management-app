@@ -9,4 +9,9 @@
   <ItemGroup>
     <InternalsVisibleTo Include="FreshDays.Tests" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Recipe and ingredient data live inside FreshDays.dll, so every build and publish carries them. -->
+    <Content Remove="Data\*.json" />
+    <EmbeddedResource Include="Data\*.json" LogicalName="FreshDays.Data.%(Filename)%(Extension)" />
+  </ItemGroup>
 </Project>
