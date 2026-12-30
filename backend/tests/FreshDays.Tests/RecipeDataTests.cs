@@ -162,6 +162,11 @@ public class RecipeDataTests
         Assert.Equal(("beef_stew", "牛腩"), (beef.Key, Matcher.ShoppingName(beef)));
         Assert.False(beef.Accepts(Matcher.Match("牛肉片")));
         Assert.False(beef.Accepts(Matcher.Match("牛五花肉")));
+        // 火鍋片 is a neutral phrase, but blanking it must not turn sliced beef into plain 牛肉 (a stewing cut).
+        Assert.All(new[] { "牛肉火鍋片", "冷凍牛肉火鍋片", "(火鍋)牛肉火鍋片" }, name => Assert.Equal("beef_slices", Matcher.Match(name).Key));
+        Assert.False(beef.Accepts(Matcher.Match("牛肉火鍋片")));
+        Assert.Equal("pork_shoulder", Matcher.Match("梅花豬火鍋片").Key);
+        Assert.Equal("pork", Matcher.Match("豬肉火鍋片").Key);
         // Stir-fried beef takes any beef cut, sliced or not, and still buys sliced beef.
         var stirFried = Data.Recipes.Single(recipe => recipe.Id == "scallion-beef").Ingredients.Single(slot => slot.Key == "beef_cuts");
         Assert.All(new[] { "牛肉片", "牛肉絲", "牛腩", "牛肉" }, name => Assert.True(stirFried.Accepts(Matcher.Match(name)), name));

@@ -113,7 +113,7 @@
     {"key": "chicken_breast", "name": "雞胸肉", "category": "chicken_cuts", "species": "雞", "aliases": ["雞胸肉", "雞胸", "清胸肉", "雞里肌", "雞里肌肉", "雞小里肌", "雞柳"]},
     {"key": "chicken_wing", "name": "雞翅", "category": "chicken_cuts", "species": "雞", "aliases": ["雞翅", "二節翅", "三節翅", "雞中翅", "翅小腿", "雞翅膀"]},
     {"key": "chicken", "name": "雞肉", "category": "chicken_cuts", "species": "雞", "aliases": ["雞肉", "雞肉塊", "雞丁", "雞肉丁", "雞肉絲", "土雞", "仿土雞", "全雞", "半雞"]},
-    {"key": "beef_slices", "name": "牛肉片", "category": "beef_cuts", "species": "牛", "aliases": ["牛肉片", "牛五花", "牛五花肉", "牛三層肉"]},
+    {"key": "beef_slices", "name": "牛肉片", "category": "beef_cuts", "species": "牛", "aliases": ["牛肉片", "牛五花", "牛五花肉", "牛三層肉", "牛肉火鍋片"]},
     {"key": "beef_steak", "name": "牛排", "category": "beef_cuts", "species": "牛", "aliases": ["牛排", "牛小排", "牛肋排", "牛排骨"]},
     {"key": "beef_stew", "name": "牛腩", "category": "beef_cuts", "species": "牛", "aliases": ["牛腩", "牛腱", "牛肋條", "牛肉塊", "牛肉"]},
     {"key": "beef_stir_fry", "name": "牛肉絲", "category": "beef_cuts", "species": "牛", "aliases": ["牛肉絲", "牛里肌", "牛里肌肉", "牛梅花", "牛梅花肉", "和牛"]},

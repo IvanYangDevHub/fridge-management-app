@@ -39,7 +39,7 @@ internal sealed class IngredientMatcher
 
     public IngredientMatcher(IngredientData data)
     {
-        text = new IngredientText(data.Normalization);
+        text = new IngredientText(data.Normalization, data.Ingredients.SelectMany(ingredient => ingredient.Aliases));
         Ingredients = data.Ingredients.ToDictionary(ingredient => ingredient.Key);
         Categories = data.Categories.ToDictionary(category => category.Key);
         preparedMarkers = [.. data.PreparedMarkers.Select(text.Normalize)];
