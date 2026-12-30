@@ -76,10 +76,14 @@ export function useAddGuard(lists: Lists): AddGuard {
   const waiting = (missing: RecipeMissing, basis: ShoppingBasis) => !listedAs(missing, listsNow.current.shopping.entries, basis)
     && unconfirmedNow.current.some((batch) => batch.names.includes(missing.name.trim()));
 
+  function toastSaved(count: number) {
+    listsNow.current.setToast({ message: `已把 ${count} 項加入採買清單`, link: createElement(Link, { to: '/shopping' }, '查看') });
+  }
+
   /** Successes are told in a toast; anything else goes to the recipe's details, or into a toast while they are not shown. */
   function report(recipeId: string, title: string, result: AddResult) {
     const { setToast } = listsNow.current;
-    if (result.kind === 'saved') setToast({ message: `已把 ${result.count} 項加入採買清單`, link: createElement(Link, { to: '/shopping' }, '查看') });
+    if (result.kind === 'saved') toastSaved(result.count);
     if (onResult.current?.(recipeId, result)) return;
     if (result.kind === 'partial') setToast({ message: `「${title}」只加入了 ${result.names.length} 項，回到「今天」可以加入其餘的` });
     else if (result.kind === 'failed') setToast({ message: `「${title}」的缺料沒有加入，回到「今天」可以再試一次` });
@@ -150,11 +154,21 @@ export function useAddGuard(lists: Lists): AddGuard {
       }
       keep([]);
       token.current = null;
-      if (!onResult.current && batches.length > 1) {
-        listsNow.current.setToast({ message: '已重新整理採買清單，請回到「今天」確認剛才的加入結果' });
+      if (batches.length < 2) {
+        for (const batch of batches) report(batch.recipeId, batch.title, resultOf(batch.wanted, batch.basis, null));
         return;
       }
-      for (const batch of batches) report(batch.recipeId, batch.title, resultOf(batch.wanted, batch.basis, null));
+      // Several batches share one toast, so a later result cannot replace an earlier one: anything the today page cannot
+      // show in a recipe's details (or with the page not shown at all) sends back there; otherwise successes are counted together.
+      let saved = 0;
+      let hidden = !onResult.current;
+      for (const batch of batches) {
+        const result = resultOf(batch.wanted, batch.basis, null);
+        if (result.kind === 'saved') saved += result.count;
+        if (!onResult.current?.(batch.recipeId, result) && result.kind !== 'saved') hidden = true;
+      }
+      if (hidden) listsNow.current.setToast({ message: '已重新整理採買清單，請回到「今天」確認剛才的加入結果' });
+      else if (saved) toastSaved(saved);
     } finally {
       if (started === epoch.current) end();
     }

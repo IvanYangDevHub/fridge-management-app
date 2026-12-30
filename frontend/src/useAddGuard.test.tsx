@@ -261,3 +261,48 @@ test('another household ends a refresh, whose late answer changes nothing', asyn
   expect(guard().unconfirmed).toEqual([]);
   expect(guard().busy).toBeNull();
 });
+
+test('several batches settled on the today page share one toast, so a later success cannot hide an earlier failure', async () => {
+  const { guard, shopping, setToast, set } = setup();
+  const other = { ...soup, id: 'scallion-pancake', title: '蔥油餅', missing: [scallion] };
+  const tofu = { key: 'tofu', name: '豆腐', shoppingIds: [] };
+  const third = { ...soup, id: 'tofu-soup', title: '豆腐湯', missing: [tofu] };
+  /** Settles three unconfirmed batches with the list holding `listed`, the page showing the recipes in `shown`. */
+  async function settle(listed: ShoppingItem[], shown: string[]) {
+    for (const each of [recipe, other, third]) {
+      shopping.update.mockResolvedValueOnce('failed');
+      shopping.syncLatest.mockResolvedValueOnce('failed');
+      await act(() => guard().add(each, [each.missing[0]], none));
+    }
+    expect(guard().unconfirmed).toHaveLength(3);
+    const heard: [string, AddResult][] = [];
+    guard().onResult.current = (id, result) => heard.push([id, result]) > 0 && shown.includes(id);
+    setToast.mockClear();
+    set(listed);
+    await act(() => guard().resync('tomato-egg'));
+    set([]);
+    guard().onResult.current = null;
+    return heard;
+  }
+
+  // The failed tomato-egg is collapsed, then two successes: one toast sends back to the page, none says only "added".
+  const scallionListed = { id: 's', name: '青蔥', completed: false };
+  const tofuListed = { id: 't', name: '豆腐', completed: false };
+  const heard = await settle([scallionListed, tofuListed], ['scallion-pancake']);
+  expect(heard).toEqual([
+    ['tomato-egg', { kind: 'failed', message: null }],
+    ['scallion-pancake', { kind: 'saved', count: 1 }],
+    ['tofu-soup', { kind: 'saved', count: 1 }],
+  ]);
+  expect(setToast).toHaveBeenCalledTimes(1);
+  expect(setToast).toHaveBeenCalledWith({ message: '已重新整理採買清單，請回到「今天」確認剛才的加入結果' });
+
+  // Failures shown in their recipes, successes hidden or not: the successes are told together.
+  await settle([scallionListed, tofuListed], ['tomato-egg']);
+  expect(setToast).toHaveBeenCalledTimes(1);
+  expect(setToast).toHaveBeenCalledWith(expect.objectContaining({ message: '已把 2 項加入採買清單' }));
+
+  // Every result shown in its recipe, none of them a success: nothing goes into a toast.
+  await settle([], ['tomato-egg', 'scallion-pancake', 'tofu-soup']);
+  expect(setToast).not.toHaveBeenCalled();
+});
