@@ -411,6 +411,8 @@ export function TransferSheet({ request, host }: { request: TransferRequest; hos
 
   function failed(error: unknown, items: ConvertItem[], s: typeof session.current) {
     const status = error instanceof ListRequestError ? error.status : 0;
+    // Refused by the household: its recommendations go too, even with the panel closed since (§3.2 of #78).
+    if (status === 403) lists.refuse(householdId);
     if (s.closed) {
       lists.setToast({ message: error instanceof ConvertConflict || status
         ? `「${householdName}」剛才的轉入沒有完成，回到該家庭後可以再試一次` : `無法確認「${householdName}」剛才的轉入是否完成，請回到該家庭查看庫存` });

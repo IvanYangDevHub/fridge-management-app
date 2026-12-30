@@ -8,7 +8,7 @@ import { ListConflict, ListRequestError, type ListScope } from './listRequest';
 import InventoryPage from './InventoryPage';
 import { appFetch, isNetworkError } from './network';
 import { lockProps, OfflineBar, OfflineContext, useAnnouncer, useConnection, useHeightVariable, useWriteLock, type WriteLock } from './offline';
-import type { CacheOwner } from './offlineData';
+import { clearCachedRecipes, type CacheOwner } from './offlineData';
 import { readShopping, saveShopping } from './shoppingApi';
 import ShoppingPage from './ShoppingPage';
 import TodayPage from './TodayPage';
@@ -58,6 +58,8 @@ export function useLists(scope: ListScope, options: ListsOptions = {}) {
   const refusals = useRef(0);
   const [refused, setRefused] = useState(0);
   const onRefused = () => setRefused(++refusals.current);
+  const scopeNow = useRef(scope);
+  scopeNow.current = scope;
   const inventory = useListSync(scope, readInventory, saveInventory, '庫存已儲存', report, { list: 'inventory', owner, onFetched, onRefused });
   const shopping = useListSync(scope, readShopping, saveShopping, '採買清單已儲存', report, { list: 'shopping', owner, onFetched, onRefused });
   const beforeSync = useRef(options.beforeSync);
@@ -95,6 +97,14 @@ export function useLists(scope: ListScope, options: ListsOptions = {}) {
     /** How many times a list was refused (403); `refusals()` already counts one not yet rendered. */
     refused,
     refusals: () => refusals.current,
+    /**
+     * A write outside the two lists (moving bought items, #59) refused (403) for `householdId`: its recommendations go
+     * as a refused list's do (§3.2), cached and, while it is still the one open, shown.
+     */
+    refuse(householdId: string) {
+      if (options.userId) clearCachedRecipes({ userId: options.userId, householdId });
+      if (householdId === scopeNow.current.householdId) onRefused();
+    },
     reload() {
       inventory.reload();
       shopping.reload();

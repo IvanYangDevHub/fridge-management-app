@@ -23,8 +23,11 @@ export type AddGuard = {
   add: (recipe: Recipe, wanted: RecipeMissing[], basis: ShoppingBasis) => Promise<void>;
   /** Reads the shopping list again and settles every unconfirmed batch with what it holds. */
   resync: (recipeId: string) => Promise<void>;
-  /** Set by the today page while it is shown: results go there, otherwise into a toast (§5.5). */
-  onResult: RefObject<((recipeId: string, result: AddResult) => void) | null>;
+  /**
+   * Set by the today page while it is shown: results go there, otherwise into a toast (§5.5). It answers whether the
+   * recipe's details are still shown; closed or gone from the recommendations meanwhile, the result goes into a toast too.
+   */
+  onResult: RefObject<((recipeId: string, result: AddResult) => boolean) | null>;
 };
 
 const CONFLICT_MESSAGE = '清單已被其他成員更新';
@@ -44,7 +47,7 @@ export function useAddGuard(lists: Lists): AddGuard {
   const epoch = useRef(0);
   const listsNow = useRef(lists);
   listsNow.current = lists;
-  const onResult = useRef<((recipeId: string, result: AddResult) => void) | null>(null);
+  const onResult = useRef<((recipeId: string, result: AddResult) => boolean) | null>(null);
   const household = useRef(lists.scope.householdId);
 
   function begin(recipeId: string, phase: AddBusy['phase']) {
@@ -72,12 +75,12 @@ export function useAddGuard(lists: Lists): AddGuard {
   const waiting = (missing: RecipeMissing, basis: ShoppingBasis) => !listedAs(missing, listsNow.current.shopping.entries, basis)
     && unconfirmedNow.current.some((batch) => batch.names.includes(missing.name.trim()));
 
-  /** Successes are told in a toast; anything else goes to the today page, or into a toast while it is not shown. */
+  /** Successes are told in a toast; anything else goes to the recipe's details, or into a toast while they are not shown. */
   function report(recipeId: string, title: string, result: AddResult) {
     const { setToast } = listsNow.current;
     if (result.kind === 'saved') setToast({ message: `已把 ${result.count} 項加入採買清單`, link: createElement(Link, { to: '/shopping' }, '查看') });
-    if (onResult.current) onResult.current(recipeId, result);
-    else if (result.kind === 'partial') setToast({ message: `「${title}」只加入了 ${result.names.length} 項，回到「今天」可以加入其餘的` });
+    if (onResult.current?.(recipeId, result)) return;
+    if (result.kind === 'partial') setToast({ message: `「${title}」只加入了 ${result.names.length} 項，回到「今天」可以加入其餘的` });
     else if (result.kind === 'failed') setToast({ message: `「${title}」的缺料沒有加入，回到「今天」可以再試一次` });
     else if (result.kind === 'unknown') setToast({ message: `無法確認「${title}」的缺料是否已加入，請回到「今天」重新整理採買清單` });
   }

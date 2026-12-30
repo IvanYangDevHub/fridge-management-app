@@ -53,6 +53,9 @@ export default function TodayRecipes({ app, active }: { app: ShellApp; active: F
    */
   const focused = useRef<string | null>(null);
   const { onResult } = app.addGuard;
+  // Read when an addition ends, which may be after the recipe was closed or left the recommendations.
+  const openNow = useRef(open);
+  openNow.current = open;
 
   useLayoutEffect(() => {
     onResult.current = (recipeId, result) => {
@@ -62,10 +65,13 @@ export default function TodayRecipes({ app, active }: { app: ShellApp; active: F
       if (active === document.body || active.closest<HTMLElement>('[data-recipe-action]')?.dataset.recipeAction === recipeId) {
         focusAction.current = recipeId;
       }
+      // Closed, or gone from the recommendations, meanwhile: the result goes into a toast and the recipe keeps nothing of it.
+      const shown = openNow.current.includes(recipeId) && shownIds.current.includes(recipeId);
       setFeedback((all) => {
         const { [recipeId]: _previous, ...others } = all;
-        return result.kind === 'saved' || result.kind === 'unknown' ? others : { ...others, [recipeId]: result };
+        return !shown || result.kind === 'saved' || result.kind === 'unknown' ? others : { ...others, [recipeId]: result };
       });
+      return shown;
     };
     return () => { onResult.current = null; };
   }, []);

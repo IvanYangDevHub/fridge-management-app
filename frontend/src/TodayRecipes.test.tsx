@@ -53,12 +53,24 @@ function serve() {
     heldPosts: [] as (() => void)[],
     /** The next shopping list reads that fail with 500. */
     shoppingReadsFailing: 0,
+    /** How moving bought items into the inventory (#59) answers; `hold` waits for `heldConverts`. */
+    convertStatus: 200 as number | 'hold',
+    heldConverts: [] as ((status: number) => void)[],
     calls: [] as string[],
   };
   vi.stubGlobal('fetch', vi.fn((path: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET';
     server.calls.push(`${method} ${path}`);
     if (server.offline) return Promise.reject(new TypeError('Failed to fetch'));
+    if (path.endsWith('/inventory/suggestions')) {
+      const { names } = JSON.parse(init!.body as string) as { names: string[] };
+      return Promise.resolve(json(names.map((name) => ({ name, location: 'fridge', category: 'other', shelfLifeDays: null, expiresAt: null, source: 'none' }))));
+    }
+    if (path.endsWith('/shopping/convert-to-inventory')) {
+      const status = server.convertStatus;
+      if (status === 'hold') return new Promise<Response>((resolve) => { server.heldConverts.push((code) => resolve(json({}, code))); });
+      return Promise.resolve(json({}, status));
+    }
     const [, household, list] = /^\/api\/households\/([^/]+)\/(inventory|shopping|recipes)/.exec(path)!;
     if (list === 'recipes') {
       const next = server.recipeAnswers.shift();
@@ -787,6 +799,46 @@ test('while the failed save is being confirmed, the button says so', async () =>
   expect(server.calls.filter((call) => call.endsWith('/shopping') && call.startsWith('GET')).length).toBeGreaterThan(1);
 });
 
+test.each([
+  ['partly', ['hold', 500], '「番茄炒蛋」只加入了 1 項，回到「今天」可以加入其餘的'],
+  ['not at all', [500, 500], '「番茄炒蛋」的缺料沒有加入，回到「今天」可以再試一次'],
+] as const)('an addition that fails %s after its recipe was closed is told in a toast', async (_case, answers, message) => {
+  const server = serve();
+  server.posts = [...answers];
+  await renderToday();
+  open('番茄炒蛋');
+  fireEvent.click(detail('tomato-egg').getByRole('button', { name: '加入採買清單（2 項）' }));
+  open('番茄炒蛋');
+  await settle();
+  await act(async () => server.heldPosts.forEach((release) => release()));
+  await settle();
+  expect(toggle('番茄炒蛋')).toHaveAttribute('aria-expanded', 'false');
+  expect(document.querySelector('.toast')).toHaveTextContent(message);
+  // Opened again, the recipe holds no message of it.
+  open('番茄炒蛋');
+  expect(detail('tomato-egg').queryByRole('alert')).not.toBeInTheDocument();
+});
+
+test('an addition that fails after a refresh took its recipe away is told in a toast', async () => {
+  const server = serve();
+  server.posts = ['hold', 500];
+  await renderToday();
+  // The family changed the list: the recommendations are being read again when the addition starts.
+  server.recipeAnswers = ['hold'];
+  server.shopping.home = [{ id: 'f1', name: '豬肉絲', completed: false, version: 1 }];
+  await poll();
+  open('番茄炒蛋');
+  fireEvent.click(detail('tomato-egg').getByRole('button', { name: '加入採買清單（2 項）' }));
+  await settle();
+  // That answer no longer has the recipe, and comes while the write is still on its way.
+  await act(async () => server.held[0].resolve(json(answer('expiring', [soup, greens]))));
+  await settle();
+  expect(screen.queryByRole('button', { name: /^番茄炒蛋/ })).not.toBeInTheDocument();
+  await act(async () => server.heldPosts[0]());
+  await settle();
+  expect(document.querySelector('.toast')).toHaveTextContent('「番茄炒蛋」只加入了 1 項，回到「今天」可以加入其餘的');
+});
+
 test('an addition finishing on another page is told in a toast, and the guard is still there when coming back', async () => {
   const server = serve();
   server.recipes.home = answer('expiring', [omelette]);
@@ -1181,6 +1233,54 @@ test.each([false, true])('a list write refused before the network drops leaves n
     expect(screen.queryByRole('button', { name: /^番茄炒蛋/ })).not.toBeInTheDocument();
   }
   expect(readCachedRecipes(owner)).toBeNull();
+});
+
+test('a transfer refused for the household takes the cached recommendations with it', async () => {
+  const server = serve();
+  remember(false);
+  server.shopping.home = [{ id: 'b1', name: '鮮奶', completed: true, version: 1 }];
+  await renderToday({ userId: 'u1' });
+  expect(readCachedRecipes(owner)).not.toBeNull();
+  tab('採買');
+  await settle();
+  fireEvent.click(screen.getByRole('button', { name: /轉入庫存（/ }));
+  await settle();
+  server.convertStatus = 403;
+  fireEvent.click(document.getElementById('transfer-submit')!);
+  await settle();
+  expect(screen.getByText('你已經不是這個家庭的成員')).toBeInTheDocument();
+  expect(readCachedRecipes(owner)).toBeNull();
+  // Offline before the lists are read again: nothing of the recommendations is shown.
+  fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: '關閉' }));
+  await settle();
+  await goOffline(server);
+  tab('今天');
+  await settle();
+  expect(within(section()).getByText('離線中，還沒有可以看的推薦')).toBeInTheDocument();
+});
+
+test('a transfer refused after switching households takes only its own household\'s recommendations', async () => {
+  const server = serve();
+  remember(false);
+  server.shopping.home = [{ id: 'b1', name: '鮮奶', completed: true, version: 1 }];
+  await renderToday({ userId: 'u1' });
+  tab('採買');
+  await settle();
+  fireEvent.click(screen.getByRole('button', { name: /轉入庫存（/ }));
+  await settle();
+  server.convertStatus = 'hold';
+  fireEvent.click(document.getElementById('transfer-submit')!);
+  await settle();
+  act(() => switchHousehold('cottage'));
+  await settle();
+  tab('今天');
+  await settle();
+  expect(toggle('高麗菜炒豬肉片')).toBeInTheDocument();
+  await act(async () => server.heldConverts[0](403));
+  await settle();
+  expect(readCachedRecipes(owner)).toBeNull();
+  // The household open now was not refused: its recommendations stay.
+  expect(toggle('高麗菜炒豬肉片')).toBeInTheDocument();
 });
 
 test('past midnight, an answer that comes back still dated yesterday with every recipe expired can be tried again', async () => {

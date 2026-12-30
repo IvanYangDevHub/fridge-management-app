@@ -172,7 +172,7 @@ test('one batch settled by a refresh away from the page is told like an addition
 test('a listener gets every result instead of the toasts, a refresh that failed again too', async () => {
   const { guard, shopping, setToast } = setup();
   const heard: [string, AddResult][] = [];
-  guard().onResult.current = (id, result) => heard.push([id, result]);
+  guard().onResult.current = (id, result) => heard.push([id, result]) > 0;
   shopping.update.mockImplementationOnce(async (_change, options) => { options!.onError!('伺服器錯誤 500'); return 'failed'; });
   await act(() => guard().add(recipe, [egg], none));
   shopping.update.mockResolvedValueOnce('conflict');
