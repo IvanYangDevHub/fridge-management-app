@@ -1155,6 +1155,34 @@ test('a list write refused just before the network drops still takes the cached 
   expect(readCachedRecipes(owner)).toBeNull();
 });
 
+test.each([false, true])('a list write refused before the network drops leaves nothing of the recommendations on screen (one in flight: %s)', async (inFlight) => {
+  const server = serve();
+  remember(false);
+  await renderToday({ userId: 'u1' });
+  expect(toggle('番茄炒蛋')).toBeInTheDocument();
+  if (inFlight) {
+    // The family changed the list: the recommendations are being read again when the write is refused.
+    server.recipeAnswers = ['hold'];
+    server.shopping.home = [{ id: 'f1', name: '豬肉絲', completed: false, version: 1 }];
+    await poll();
+    expect(server.held).toHaveLength(1);
+  }
+  server.posts = ['cut'];
+  open('青江菜炒肉絲');
+  fireEvent.click(detail('greens-pork').getByRole('button', { name: '加入採買清單（1 項）' }));
+  await settle();
+  await goOffline(server);
+  expect(screen.queryByRole('button', { name: /^番茄炒蛋/ })).not.toBeInTheDocument();
+  expect(within(section()).getByText('離線中，還沒有可以看的推薦')).toBeInTheDocument();
+  if (inFlight) {
+    // The answer to the request sent before the refusal arrives late: it is neither shown nor cached.
+    await act(async () => server.held[0].resolve(json(server.recipes.home)));
+    await settle();
+    expect(screen.queryByRole('button', { name: /^番茄炒蛋/ })).not.toBeInTheDocument();
+  }
+  expect(readCachedRecipes(owner)).toBeNull();
+});
+
 test('past midnight, an answer that comes back still dated yesterday with every recipe expired can be tried again', async () => {
   vi.setSystemTime(new Date('2026-12-30T15:59:50Z'));
   const server = serve();

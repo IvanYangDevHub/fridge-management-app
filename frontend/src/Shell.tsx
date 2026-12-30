@@ -54,8 +54,12 @@ export function useLists(scope: ListScope, options: ListsOptions = {}) {
   const owner: CacheOwner | undefined = options.userId && scope.householdId ? { userId: options.userId, householdId: scope.householdId } : undefined;
   // A read that succeeds while offline or failed to sync shows the server is reachable, so everything is read again (§1.4).
   const onFetched = () => void connection.reconnect();
-  const inventory = useListSync(scope, readInventory, saveInventory, '庫存已儲存', report, { list: 'inventory', owner, onFetched });
-  const shopping = useListSync(scope, readShopping, saveShopping, '採買清單已儲存', report, { list: 'shopping', owner, onFetched });
+  // Counted as it happens, so an answer to a recommendation request sent before can tell straight away (§3.2).
+  const refusals = useRef(0);
+  const [refused, setRefused] = useState(0);
+  const onRefused = () => setRefused(++refusals.current);
+  const inventory = useListSync(scope, readInventory, saveInventory, '庫存已儲存', report, { list: 'inventory', owner, onFetched, onRefused });
+  const shopping = useListSync(scope, readShopping, saveShopping, '採買清單已儲存', report, { list: 'shopping', owner, onFetched, onRefused });
   const beforeSync = useRef(options.beforeSync);
   beforeSync.current = options.beforeSync;
   const connection = useConnection(async (live) => {
@@ -88,6 +92,9 @@ export function useLists(scope: ListScope, options: ListsOptions = {}) {
     /** When the shown lists were last read from the server: the older of the two (§1.3). */
     updatedAt: fetchedAt.length ? Math.min(...fetchedAt) : null,
     loadError: inventory.loadError || shopping.loadError,
+    /** How many times a list was refused (403); `refusals()` already counts one not yet rendered. */
+    refused,
+    refusals: () => refusals.current,
     reload() {
       inventory.reload();
       shopping.reload();
@@ -211,7 +218,8 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
   const afterClose = useRef<(() => void) | null>(null);
   /** The panel's trigger may be gone when it closes (the last bought items moved): focus goes to the page heading. */
   const headingFallback = useRef(false);
-  const guard = useRef(() => false);
+  // Nothing to keep until an open panel sets its own (`Boolean()` is false).
+  const guard = useRef<() => boolean>(Boolean);
   const moreOpen = useRef(false);
   const returnFocus = useRef<HTMLElement | null>(null);
   const listsNow = useRef(lists);

@@ -56,6 +56,15 @@ export function useRecipes({ lists, addGuard }: ShellApp) {
   useEffect(() => {
     if (connection.status === 'done') done.current++;
   }, [connection.status]);
+  // A list refused since (a write, say, just before the network dropped) refuses its recommendations too: what was shown
+  // goes and the request in flight is dropped, even offline, until one is allowed again (§3.2).
+  const seenRefusals = useRef(lists.refused);
+  useEffect(() => {
+    if (lists.refused === seenRefusals.current) return;
+    seenRefusals.current = lists.refused;
+    controller.current.abort();
+    setReads({ result: null, loading: false, failed: false, denied: true });
+  }, [lists.refused]);
   useEffect(() => () => {
     controller.current.abort();
     // Mounted again (StrictMode), it reads afresh.
@@ -76,14 +85,17 @@ export function useRecipes({ lists, addGuard }: ShellApp) {
     const basis = new Map(shopping.entries.map((entry) => [entry.id, entry.name.trim()]));
     sent.current = { inventory, today, done: done.current, retry: retries, basis };
     setReads((current) => ({ ...current, loading: true }));
+    const refusals = lists.refusals();
+    // Refused after it was sent, its answer belongs to no one: the refusal above has not been rendered yet.
+    const dropped = () => request.signal.aborted || lists.refusals() !== refusals;
     readRecommendations(householdId, request.signal).then((data) => {
-      if (request.signal.aborted) return;
+      if (dropped()) return;
       const fetchedAt = Date.now();
       // A failed read later keeps this answer's basis: an entry renamed since never counts as matched (§4.3).
       setReads({ result: { data, fetchedAt, basis }, loading: false, failed: false, denied: false });
       if (owner) writeCachedRecipes(owner, { ...data, basis: Object.fromEntries(basis) }, fetchedAt);
     }, (error: unknown) => {
-      if (request.signal.aborted) return;
+      if (dropped()) return;
       if (error instanceof ListRequestError && error.status === 403) {
         // Nothing of this household's recommendations stays, in memory or cached, until one is allowed again.
         setReads({ result: null, loading: false, failed: false, denied: true });

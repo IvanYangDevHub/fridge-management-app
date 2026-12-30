@@ -26,8 +26,11 @@ export type SaveOptions = {
   onError?: (message: string) => void;
 };
 
-/** Where this list is cached for opening offline, and who hears about every successful read. */
-export type ListOffline = { list: ListName; owner?: CacheOwner; onFetched?: () => void };
+/**
+ * Where this list is cached for opening offline, who hears about every successful read, and who hears, right as the
+ * cached recommendations go, that the household refused this list (403).
+ */
+export type ListOffline = { list: ListName; owner?: CacheOwner; onFetched?: () => void; onRefused?: () => void };
 
 /**
  * How one read ended. `applied`: it is what the list shows now. `superseded`: a read sent later was shown first, so
@@ -99,6 +102,12 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
   function show(next: T[]) {
     latest.current = next;
     setEntries(next);
+  }
+  /** Refused (403): the household's recommendations go, cached and shown alike (§3.2), whichever page is open. */
+  function refused(error: unknown, cacheOwner?: CacheOwner) {
+    if (!(error instanceof ListRequestError && error.status === 403)) return;
+    if (cacheOwner) clearCachedRecipes(cacheOwner);
+    offlineNow.current.onRefused?.();
   }
 
   useEffect(() => {
@@ -173,9 +182,8 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
           setReady(false);
           setUnreachable(false);
           setLoadError((error as Error).message);
-          // Refused, the household's recommendations go too (§3.2), whichever page is open; a list that merely failed
-          // to load keeps them.
-          if (cacheOwner && error instanceof ListRequestError && error.status === 403) clearCachedRecipes(cacheOwner);
+          // Refused, the household's recommendations go too; a list that merely failed to load keeps them.
+          refused(error, cacheOwner);
         }
         return 'failed';
       }
@@ -255,7 +263,7 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
       if (isNetworkError(error)) return 'unreachable';
       if (!householdId) return conflict ? 'conflict' : 'failed';
       // A refused write already says this household's recommendations are no longer ours, even if the reload fails.
-      if (state.cacheOwner && error instanceof ListRequestError && error.status === 403) clearCachedRecipes(state.cacheOwner);
+      refused(error, state.cacheOwner);
 
       const reloaded = await state.fetchList();
       if (reloaded === 'closed') return 'skipped';
