@@ -102,14 +102,20 @@ internal sealed class RecipeRecommender(IngredientMatcher matcher, IReadOnlyList
     }
 
     /// <summary>
-    /// Takes up to <see cref="MaxRecipes"/> in order, first one per main ingredient (the ingredient of a recipe's first
-    /// use), then fills the remaining places in order.
+    /// Takes up to <see cref="MaxRecipes"/> in order, recipes with nothing missing before those missing something. Within
+    /// each of the two groups it takes one per main ingredient (the ingredient of a recipe's first use) first, then fills
+    /// the remaining places in order.
     /// </summary>
     private static List<Plan> Diverse(Plan[] ranked)
     {
-        var mains = new HashSet<string>();
-        var chosen = ranked.Where(plan => mains.Add(plan.Uses[0].Match.Key!)).Take(MaxRecipes).ToList();
-        chosen.AddRange([.. ranked.Except(chosen).Take(MaxRecipes - chosen.Count)]);
+        var chosen = new List<Plan>();
+        foreach (var group in ranked.GroupBy(plan => plan.Missing.Length > 0).OrderBy(group => group.Key))
+        {
+            var mains = new HashSet<string>();
+            var picks = group.Where(plan => mains.Add(plan.Uses[0].Match.Key!)).Take(MaxRecipes - chosen.Count).ToList();
+            picks.AddRange([.. group.Except(picks).Take(MaxRecipes - chosen.Count - picks.Count)]);
+            chosen.AddRange(picks);
+        }
         return chosen;
     }
 

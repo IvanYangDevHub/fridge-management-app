@@ -66,9 +66,22 @@ public class RecipeRecommenderTests
         // The tomatoes expire first but every tomato recipe misses an egg or tofu; the greens can be cooked as they are.
         var result = Recommend([Item("m", "小番茄", "2026-12-30"), Item("g", "青江菜", "2027-01-01")]);
 
-        Assert.Equal(["garlic-greens", "tomato-egg", "blanched-greens"], Ids(result));
-        Assert.Equal([0, 1, 0], result.Recipes.Select(recipe => recipe.Missing.Length));
-        Assert.Equivalent(new RecipeMissing("egg", "雞蛋", []), Assert.Single(result.Recipes[1].Missing), strict: true);
+        Assert.Equal(["garlic-greens", "blanched-greens", "tomato-egg"], Ids(result));
+        Assert.Equal([0, 0, 1], result.Recipes.Select(recipe => recipe.Missing.Length));
+        Assert.Equivalent(new RecipeMissing("egg", "雞蛋", []), Assert.Single(result.Recipes[2].Missing), strict: true);
+    }
+
+    [Fact]
+    public void MainIngredientsAreSpreadOnlyWithinTheSameMissingGroupSoNothingMissingStaysFirst()
+    {
+        // The eggs expire first; the tomatoes later. Tomato egg (two expiring), greens egg soup and steamed egg miss nothing
+        // and all use the eggs first; tomato tofu soup uses the tomatoes first but misses tofu. Spreading main ingredients
+        // across missing groups would put it second and leave steamed egg out.
+        var result = Recommend([Item("e", "雞蛋", "2026-12-30"), Item("m", "牛番茄", "2027-01-02"), Item("g", "青江菜")]);
+
+        Assert.Equal("expiring", result.Mode);
+        Assert.Equal(["tomato-egg", "greens-egg-soup", "steamed-egg"], Ids(result));
+        Assert.All(result.Recipes, recipe => Assert.Empty(recipe.Missing));
     }
 
     [Fact]
