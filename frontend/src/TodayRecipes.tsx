@@ -75,6 +75,11 @@ export default function TodayRecipes({ app, active }: { app: ShellApp; active: F
     };
     return () => { onResult.current = null; };
   }, []);
+  // The reconnect has read the shopping list again: what it holds now says more than "the network went" (§5.4).
+  const reconnected = app.lists.connection.status === 'done';
+  useEffect(() => {
+    if (reconnected) setFeedback((all) => Object.fromEntries(Object.entries(all).filter(([, shown]) => shown.kind !== 'unreachable')));
+  }, [reconnected]);
   useEffect(() => {
     const id = focusAction.current;
     if (id === null) return;

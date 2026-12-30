@@ -4,6 +4,7 @@ import { expect, test, vi } from 'vitest';
 import type { Recipe } from './recipeApi';
 import type { Lists } from './Shell';
 import type { ShoppingItem } from './shoppingApi';
+import { NETWORK_ERROR_EVENT } from './network';
 import { useAddGuard, type AddResult } from './useAddGuard';
 import type { ReadResult, SaveOutcome, SaveOptions } from './useListSync';
 
@@ -105,10 +106,15 @@ test('away from the today page, each kind of result is told in a toast', async (
   await act(() => guard().add(recipe, [egg, scallion], none));
   expect(told()).toBe('「番茄炒蛋」只加入了 1 項，回到「今天」可以加入其餘的');
 
+  // Offline (a request that never reached the server, or the browser's own event), the reconnect reads the list.
   setToast.mockClear();
-  shopping.update.mockResolvedValueOnce('unreachable');
-  await act(() => guard().add(soup, [scallion], none));
+  const reads = shopping.syncLatest.mock.calls.length;
+  for (const event of [NETWORK_ERROR_EVENT, 'offline']) {
+    shopping.update.mockImplementationOnce(async () => { window.dispatchEvent(new Event(event)); return 'unreachable'; });
+    await act(() => guard().add(soup, [scallion], none));
+  }
   expect(setToast).not.toHaveBeenCalled();
+  expect(shopping.syncLatest).toHaveBeenCalledTimes(reads);
 
   set([]);
   shopping.update.mockResolvedValueOnce('conflict');
@@ -116,6 +122,20 @@ test('away from the today page, each kind of result is told in a toast', async (
   await act(() => guard().add(recipe, [egg, scallion], none));
   expect(told()).toBe('無法確認「番茄炒蛋」的缺料是否已加入，請回到「今天」重新整理採買清單');
   expect(guard().unconfirmed).toEqual([{ recipeId: 'tomato-egg', title: '番茄炒蛋', wanted: [egg, scallion], basis: none, names: ['雞蛋', '青蔥'], retried: false }]);
+});
+
+test('an answer lost while the app stays writable is confirmed by reading the list before anything is sent again', async () => {
+  const { guard, shopping, setToast, set } = setup();
+  shopping.update.mockResolvedValueOnce('unreachable');
+  shopping.syncLatest.mockImplementationOnce(async () => { set([{ id: 'e', name: '雞蛋', completed: false }]); return 'applied'; });
+  await act(() => guard().add(soup, [egg], none));
+  expect(shopping.syncLatest).toHaveBeenCalledTimes(1);
+  expect(setToast).toHaveBeenCalledWith(expect.objectContaining({ message: '已把 1 項加入採買清單' }));
+
+  set([]);
+  shopping.update.mockResolvedValueOnce('unreachable');
+  await act(() => guard().add(soup, [egg], none));
+  expect(setToast).toHaveBeenLastCalledWith({ message: '「蛋花湯」的缺料沒有加入，回到「今天」可以再試一次' });
 });
 
 test('an unconfirmed name holds every recipe that misses it until a refresh settles all batches', async () => {

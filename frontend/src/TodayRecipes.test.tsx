@@ -47,9 +47,9 @@ function serve() {
     held: [] as Held[],
     /**
      * How the next shopping item POSTs go: null adds it, a status or `network` fails, `hold` waits, `lost` adds it but
-     * answers 500, `cut` answers 403 and the network drops right after.
+     * answers 500, `cut` answers 403 and the network drops right after, `body` adds it but its body is cut off.
      */
-    posts: [] as (null | number | 'network' | 'hold' | 'lost' | 'cut')[],
+    posts: [] as (null | number | 'network' | 'hold' | 'lost' | 'cut' | 'body')[],
     heldPosts: [] as (() => void)[],
     /** The next shopping list reads that fail with 500. */
     shoppingReadsFailing: 0,
@@ -98,6 +98,10 @@ function serve() {
     if (post === 'cut') {
       server.offline = true;
       return Promise.resolve(json({}, 403));
+    }
+    if (post === 'body') {
+      commit();
+      return Promise.resolve({ status: 201, ok: true, json: () => Promise.reject(new TypeError('network error')) } as unknown as Response);
     }
     if (post === 'lost') {
       commit();
@@ -751,6 +755,46 @@ test('a write the network dropped may have added part of it; the button is locke
   await settle();
   expect(detail('greens-pork').getByRole('alert')).toHaveTextContent('網路中斷，可能只加入了一部分連線後會重新整理採買清單，請再確認一次。');
   expectLocked(detail('greens-pork').getByRole('button', { name: '加入採買清單（1 項）' }));
+});
+
+test('a write whose answer the network dropped after the server took it says only what the reconnect read', async () => {
+  const server = serve();
+  server.posts = ['network'];
+  await renderToday();
+  open('青江菜炒肉絲');
+  fireEvent.click(detail('greens-pork').getByRole('button', { name: '加入採買清單（1 項）' }));
+  await settle();
+  expect(detail('greens-pork').getByRole('alert')).toHaveTextContent('網路中斷，可能只加入了一部分');
+  server.shopping.home = [{ id: 's9', name: '梅花肉片', completed: false }];
+  await goOnline(server);
+  expect(detail('greens-pork').getByText('缺料都在採買清單了')).toBeInTheDocument();
+  expect(detail('greens-pork').queryByRole('alert')).not.toBeInTheDocument();
+});
+
+test('a write whose body was cut off while the app stays writable is confirmed before anything is sent again', async () => {
+  const server = serve();
+  server.posts = ['body'];
+  await renderToday();
+  open('青江菜炒肉絲');
+  fireEvent.click(detail('greens-pork').getByRole('button', { name: '加入採買清單（1 項）' }));
+  await settle();
+  expect(posts(server)).toHaveLength(1);
+  expect(detail('greens-pork').queryByRole('alert')).not.toBeInTheDocument();
+  expect(detail('greens-pork').getByText('缺料都在採買清單了')).toBeInTheDocument();
+  expect(screen.getByText('已把 1 項加入採買清單')).toBeInTheDocument();
+});
+
+test('a write whose body was cut off and whose list cannot be read is held as unconfirmed', async () => {
+  const server = serve();
+  server.posts = ['body'];
+  await renderToday();
+  server.shoppingReadsFailing = 1;
+  open('青江菜炒肉絲');
+  fireEvent.click(detail('greens-pork').getByRole('button', { name: '加入採買清單（1 項）' }));
+  await settle();
+  expect(detail('greens-pork').getByRole('alert')).toHaveTextContent('暫時無法確認是否已加入：梅花肉片');
+  expect(detail('greens-pork').queryByRole('button', { name: /加入採買清單/ })).not.toBeInTheDocument();
+  expect(posts(server)).toHaveLength(1);
 });
 
 test('an unconfirmed addition holds every recipe missing those names until a refresh of the list settles it', async () => {

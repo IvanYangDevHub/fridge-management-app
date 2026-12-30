@@ -2,6 +2,7 @@ import { createElement, useEffect, useRef, useState, type RefObject } from 'reac
 import { Link } from 'react-router';
 import { listedAs, type Recipe, type RecipeMissing, type ShoppingBasis } from './recipeApi';
 import type { Lists } from './Shell';
+import { NETWORK_ERROR_EVENT } from './network';
 import type { ListToken } from './useListSync';
 
 /**
@@ -99,15 +100,25 @@ export function useAddGuard(lists: Lists): AddGuard {
     const started = epoch.current;
     const batchToken = shopping.token();
     let message = '';
+    // A request that never reached the server (or the browser going offline) locks the app; one whose answer was cut
+    // off while being read does not, so the app stays writable and the batch must be confirmed like any other failure.
+    let wentOffline = false;
+    const lost = () => { wentOffline = true; };
+    window.addEventListener(NETWORK_ERROR_EVENT, lost);
+    window.addEventListener('offline', lost);
     begin(recipe.id, 'adding');
     try {
       const outcome = await shopping.update((current) => [...current, ...wanted.filter((missing) => !listedAs(missing, current, basis))
         .map((missing) => ({ id: crypto.randomUUID(), name: missing.name, completed: false }))],
-      { silent: true, onError: (reason) => { message = reason; } });
+      { silent: true, onError: (reason) => { message = reason; } }).finally(() => {
+        window.removeEventListener(NETWORK_ERROR_EVENT, lost);
+        window.removeEventListener('offline', lost);
+      });
       if (started !== epoch.current || outcome === 'skipped') return;
       if (outcome === 'saved') return report(recipe.id, recipe.title, { kind: 'saved', count: wanted.length });
-      if (outcome === 'unreachable') return report(recipe.id, recipe.title, { kind: 'unreachable' });
-      // The answer is in, but whether the list holds the batch is not: nothing may be sent until it is read.
+      // Offline, the reconnect reads the list again (§5.5); still writable, the batch is confirmed below.
+      if (outcome === 'unreachable' && wentOffline) return report(recipe.id, recipe.title, { kind: 'unreachable' });
+      // The answer is in (or lost on the way), but whether the list holds the batch is not: nothing may be sent until it is read.
       begin(recipe.id, 'confirming');
       const read = await listsNow.current.shopping.syncLatest(batchToken);
       if (read === 'closed' || started !== epoch.current) return;
@@ -117,7 +128,8 @@ export function useAddGuard(lists: Lists): AddGuard {
           names: wanted.map((missing) => missing.name.trim()), retried: false }]);
         return report(recipe.id, recipe.title, { kind: 'unknown' });
       }
-      report(recipe.id, recipe.title, resultOf(wanted, basis, outcome === 'conflict' ? CONFLICT_MESSAGE : message));
+      report(recipe.id, recipe.title, resultOf(wanted, basis,
+        outcome === 'conflict' ? CONFLICT_MESSAGE : outcome === 'unreachable' ? null : message));
     } finally {
       if (started === epoch.current) end();
     }
