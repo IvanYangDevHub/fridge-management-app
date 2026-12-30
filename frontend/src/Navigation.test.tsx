@@ -91,13 +91,18 @@ test('tabs change the address, mark the current page, move focus to its title an
   expect(document.title).toBe('家庭 · 鮮日子');
   expect(screen.getByRole('link', { name: '家庭冰箱' })).toHaveAttribute('href', '/household');
 
+  // jsdom fires popstate in a task of its own, outside act(): the address changes first, React renders the page as a
+  // transition and focuses its title in an effect after that commit. Each step waits for that focus, the last thing
+  // the page does, not just for the address.
   act(() => history.back());
-  await waitFor(() => expect(location.pathname).toBe('/shopping'));
+  await waitFor(() => expect(heading('採買清單')).toHaveFocus());
+  expect(location.pathname).toBe('/shopping');
   act(() => history.back());
-  await waitFor(() => expect(location.pathname).toBe('/inventory'));
+  await waitFor(() => expect(heading('庫存')).toHaveFocus());
+  expect(location.pathname).toBe('/inventory');
   act(() => history.back());
-  await waitFor(() => expect(location.pathname).toBe('/today'));
-  expect(heading('今天')).toHaveFocus();
+  await waitFor(() => expect(heading('今天')).toHaveFocus());
+  expect(location.pathname).toBe('/today');
   expect(link('今天')).toHaveAttribute('aria-current', 'page');
   expect(fetcher.mock.calls.filter(([path]) => path === '/api/inventory')).toHaveLength(1);
 });

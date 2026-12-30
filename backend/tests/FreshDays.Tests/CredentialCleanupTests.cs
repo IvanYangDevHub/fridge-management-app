@@ -367,8 +367,7 @@ public class CredentialCleanupTests
                 """, ("token", live.RefreshToken));
             var deleting = alice.DeleteAsync($"/api/households/{household}?confirm=true");
             await holder.WaitUntilBlocking();
-            var cleaning = Clean(harness);
-            await FinishedOrWaiting(harness, cleaning);
+            var cleaning = await CleanUntilFinishedOrWaiting(harness);
             await holder.Commit();
 
             using var deleted = await deleting.WaitAsync(Timeout);
@@ -416,8 +415,7 @@ public class CredentialCleanupTests
                 ("home", home));
             var deleting = bob.DeleteAsync("/api/auth/account?confirm=true");
             await holder.WaitUntilBlocking();
-            var cleaning = Clean(harness);
-            await FinishedOrWaiting(harness, cleaning);
+            var cleaning = await CleanUntilFinishedOrWaiting(harness);
             await holder.Commit();
 
             using var deleted = await deleting.WaitAsync(Timeout);
@@ -441,21 +439,32 @@ public class CredentialCleanupTests
         return ordered ? (a, b) : (b, a);
     }
 
-    /// <summary>Waits until the cleanup run has finished or is itself waiting for a lock.</summary>
-    private static async Task FinishedOrWaiting(McpTestHarness harness, Task cleaning)
+    /// <summary>
+    /// Starts a cleanup run and returns it once it has finished or one of its own connections is waiting for a lock.
+    /// The run's connections carry an application name of their own, so only they are watched: the test databases are
+    /// schemas of one PostgreSQL cluster, and pg_stat_activity also lists every other test's (blocked) backends.
+    /// </summary>
+    private static async Task<Task<CredentialCleanupResult>> CleanUntilFinishedOrWaiting(McpTestHarness harness)
     {
+        var name = $"cleanup-{Guid.NewGuid():N}";
+        var cleaning = Clean(harness, applicationName: name);
         var deadline = DateTime.UtcNow + Timeout;
-        while (!cleaning.IsCompleted && await harness.Scalar<long>(
-                   "SELECT count(*) FROM pg_stat_activity WHERE cardinality(pg_blocking_pids(pid)) > 0") < 2)
+        while (!cleaning.IsCompleted && !await harness.Scalar<bool>("""
+                   SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                       WHERE application_name = @name AND cardinality(pg_blocking_pids(pid)) > 0);
+                   """, ("name", name)))
         {
             Assert.True(DateTime.UtcNow < deadline, "Cleanup neither finished nor waited.");
             await Task.Delay(20);
         }
+        return cleaning;
     }
 
-    private static async Task<CredentialCleanupResult> Clean(McpTestHarness harness, CredentialCleanupOptions? options = null)
+    private static async Task<CredentialCleanupResult> Clean(McpTestHarness harness,
+        CredentialCleanupOptions? options = null, string? applicationName = null)
     {
-        await using var source = NpgsqlDataSource.Create(harness.ConnectionString);
+        var connection = new NpgsqlConnectionStringBuilder(harness.ConnectionString) { ApplicationName = applicationName };
+        await using var source = NpgsqlDataSource.Create(connection.ConnectionString);
         return await new CredentialCleanup(source, harness.Clock, options ?? Fast).Run(CancellationToken.None);
     }
 
