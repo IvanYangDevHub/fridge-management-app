@@ -31,7 +31,7 @@ internal sealed class IngredientText
     private readonly Regex quantity;
     private readonly string[] packagingWords;
 
-    /// <param name="words">Dictionary words; one that contains a blanked phrase (牛肉火鍋片) is kept whole by <see cref="Blank"/>.</param>
+    /// <param name="words">Dictionary words; one that contains a blanked phrase (牛肉火鍋片) is kept whole by <see cref="Blank"/>, even when separators split it.</param>
     public IngredientText(IngredientNormalization rules, IEnumerable<string> words)
     {
         charMap = rules.CharMap.ToDictionary(pair => pair.Key[0], pair => pair.Value[0]);
@@ -96,7 +96,7 @@ internal sealed class IngredientText
     /// <summary>
     /// Replaces neutral phrases, dietary labels and usage notes with spaces wherever they appear, then every segment
     /// that is only a usage word ("(火鍋)"). Both look at the unblanked string. A dictionary word that contains such a
-    /// phrase is put back, so 牛肉火鍋片 keeps its cut instead of leaving 牛肉.
+    /// phrase is put back, even across separators, so 牛肉火鍋片 and 牛肉（火鍋片） keep their cut instead of leaving 牛肉.
     /// </summary>
     public string Blank(string text)
     {
@@ -108,10 +108,19 @@ internal sealed class IngredientText
         foreach (var (start, end) in Segments(text))
             if (usageSegments.Contains(text[start..end]))
                 Array.Fill(chars, ' ', start, end - start);
+        // Kept words are looked up with separators removed, so 牛肉（火鍋片） and 牛肉 / 火鍋片 read like 牛肉火鍋片.
+        // The word is written back whole from its first character; the rest of its span becomes spaces.
+        var separators = Separators(text);
+        int[] joinedAt = [.. Enumerable.Range(0, text.Length).Where(i => !separators[i])];
+        var joined = string.Concat(joinedAt.Select(i => text[i]));
         foreach (var word in keptWords)
-            for (var at = text.IndexOf(word, StringComparison.Ordinal); at >= 0;
-                 at = text.IndexOf(word, at + word.Length, StringComparison.Ordinal))
-                word.CopyTo(chars.AsSpan(at));
+            for (var at = joined.IndexOf(word, StringComparison.Ordinal); at >= 0;
+                 at = joined.IndexOf(word, at + word.Length, StringComparison.Ordinal))
+            {
+                var start = joinedAt[at];
+                Array.Fill(chars, ' ', start, joinedAt[at + word.Length - 1] + 1 - start);
+                word.CopyTo(chars.AsSpan(start));
+            }
         return new string(chars);
     }
 
