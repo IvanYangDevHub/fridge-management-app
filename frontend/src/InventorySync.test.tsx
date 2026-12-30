@@ -461,6 +461,7 @@ test('legacy item defaults, date suggestions, location filters, and recipe displ
     if (path === inventory) return json(records);
     if (path === shopping) return json([]);
     if (path === inventory + '/item?id=eggs') return json({ ...records[0], status: 'consumed', version: 2 });
+    if (path === '/api/households/home/recipes/recommendations') return json({ mode: 'none', date: '2026-11-22', recipes: [] });
     throw new Error(`${options?.method} ${path}`);
   });
   vi.stubGlobal('fetch', fetcher);
@@ -468,8 +469,9 @@ test('legacy item defaults, date suggestions, location filters, and recipe displ
   await act(async () => {});
   expect(screen.getByText('今天到期')).toBeInTheDocument();
   expect(screen.getByText('3 天內到期')).toBeInTheDocument();
-  expect(screen.getByText('缺少材料').nextSibling).toHaveTextContent(/^無$/);
-  expect(screen.queryByRole('button', { name: '加入採買清單' })).not.toBeInTheDocument();
+  // A household gets recommendations instead of the fixed recipe; nothing to cook searches for the most urgent food.
+  expect(screen.getByRole('link', { name: /用 Google 搜尋「雞蛋 食譜」/ })).toBeInTheDocument();
+  expect(screen.queryByText('缺少材料')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('link', { name: '庫存' }));
 
   fireEvent.click(screen.getByRole('button', { name: '更多操作：舊食材' })); fireEvent.click(screen.getByRole('menuitem', { name: '編輯 舊食材' }));
@@ -483,7 +485,8 @@ test('legacy item defaults, date suggestions, location filters, and recipe displ
   const input = screen.getByLabelText('食材名稱');
   fireEvent.change(input, { target: { value: ' ' } });
   fireEvent.submit(input.closest('form')!);
-  expect(fetcher).toHaveBeenCalledTimes(2);
+  // The two lists and the today page's recommendations; a blank name sends nothing.
+  expect(fetcher).toHaveBeenCalledTimes(3);
   fireEvent.change(input, { target: { value: '牛奶' } });
   const expiryDate = screen.getByLabelText('到期日', { selector: 'input' });
   expect(expiryDate).toHaveValue('2026-11-29');

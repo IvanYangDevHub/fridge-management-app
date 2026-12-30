@@ -14,6 +14,8 @@ import styles from './styles.css?raw';
 
 const inventoryPath = '/api/households/home/inventory';
 const shoppingPath = '/api/households/home/shopping';
+const recipesPath = '/api/households/home/recipes/recommendations';
+const noRecipes = () => json({ mode: 'none', date: '2026-12-30', recipes: [] });
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
 const food = (id: string, name: string, expiresAt: string | null = null) =>
   ({ id, name, quantity: 1, unit: '瓶', location: 'fridge', category: 'other', expiresAt, status: 'active', version: 1 });
@@ -119,6 +121,7 @@ test('a save conflict stays visible when the family switches pages until it is d
   let records = [food('rice', '白米')];
   vi.stubGlobal('fetch', vi.fn(async (path: string, options?: RequestInit) => {
     if (path === shoppingPath) return json([]);
+    if (path === recipesPath) return noRecipes();
     if (options?.method === 'PUT') {
       records = [{ ...records[0], quantity: 2, version: 2 }];
       return json({}, 409);
@@ -143,6 +146,7 @@ test.each([inventoryPath, shoppingPath])('when %s cannot load, retry reads the l
   let failures = 1;
   const fetcher = vi.fn(async (path: string) => {
     if (path === failing && failures-- > 0) return json({}, 503);
+    if (path === recipesPath) return noRecipes();
     return json(path === inventoryPath ? [milk] : []);
   });
   vi.stubGlobal('fetch', fetcher);
@@ -353,16 +357,12 @@ test('an empty shopping list explains how to start and keeps bought items in the
 
 test('today lists at most five urgent foods and hands the rest to the inventory page', async () => {
   const urgent = ['甲', '乙', '丙', '丁', '戊', '己'].map((name, index) => food(name, name, `2000-01-0${index + 1}`));
-  vi.stubGlobal('fetch', vi.fn(async (path: string) => json(path === inventoryPath ? urgent : [
-    { id: 'garlic', name: '蒜頭', completed: true }, { id: 'oil', name: '食用油', completed: false },
-  ])));
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => path === recipesPath ? noRecipes() : json(path === inventoryPath ? urgent : [])));
   const user = userEvent.setup();
   renderAt('/today');
   expect(await screen.findByRole('button', { name: '用掉 甲' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '用掉 己' })).not.toBeInTheDocument();
   expect(screen.getByText('6', { selector: '.stat.alert strong' })).toBeInTheDocument();
-  expect(screen.getByText('優先使用').nextSibling).toHaveTextContent('甲、乙、丙');
-  expect(screen.getByRole('button', { name: '已在採買清單' })).toBeDisabled();
 
   await user.click(screen.getByRole('link', { name: '還有 1 項，到庫存查看' }));
   expect(heading('庫存')).toHaveFocus();

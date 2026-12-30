@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ListConflict, ListRequestError, type ListScope } from './listRequest';
 import { isNetworkError } from './network';
-import { readCachedList, writeCachedList, type CacheOwner, type ListName } from './offlineData';
+import { clearCachedRecipes, readCachedList, writeCachedList, type CacheOwner, type ListName } from './offlineData';
 
 /** `current()` turns false once the reconnect that asked is superseded: the read then tells the app nothing. */
 type ListRead<T> = (scope: ListScope, signal: AbortSignal, current?: () => boolean) => Promise<T[]>;
@@ -22,10 +22,15 @@ export type SaveOptions = {
    * so the general conflict notice is left out. The list is still reloaded, and a failed reload is still reported.
    */
   ownConflict?: boolean;
+  /** Hears why a save failed (the server's error message), for a caller that reports it itself. */
+  onError?: (message: string) => void;
 };
 
-/** Where this list is cached for opening offline, and who hears about every successful read. */
-export type ListOffline = { list: ListName; owner?: CacheOwner; onFetched?: () => void };
+/**
+ * Where this list is cached for opening offline, who hears about every successful read, and who hears, right as the
+ * cached recommendations go, that the household refused this list (403).
+ */
+export type ListOffline = { list: ListName; owner?: CacheOwner; onFetched?: () => void; onRefused?: () => void };
 
 /**
  * How one read ended. `applied`: it is what the list shows now. `superseded`: a read sent later was shown first, so
@@ -97,6 +102,12 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
   function show(next: T[]) {
     latest.current = next;
     setEntries(next);
+  }
+  /** Refused (403): the household's recommendations go, cached and shown alike (§3.2), whichever page is open. */
+  function refused(error: unknown, cacheOwner?: CacheOwner) {
+    if (!(error instanceof ListRequestError && error.status === 403)) return;
+    if (cacheOwner) clearCachedRecipes(cacheOwner);
+    offlineNow.current.onRefused?.();
   }
 
   useEffect(() => {
@@ -171,6 +182,8 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
           setReady(false);
           setUnreachable(false);
           setLoadError((error as Error).message);
+          // Refused, the household's recommendations go too; a list that merely failed to load keeps them.
+          refused(error, cacheOwner);
         }
         return 'failed';
       }
@@ -242,12 +255,15 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
     } catch (error) {
       if (signal.aborted) return 'skipped';
       const conflict = error instanceof ListConflict;
+      options.onError?.((error as Error).message);
       if (conflict ? !options.ownConflict : !options.silent) {
         report({ message: conflict ? '清單已被其他成員更新，正在重新載入…' : (error as Error).message, conflict });
       }
       // Without a network there is nothing to reload, and the server may or may not have applied the change.
       if (isNetworkError(error)) return 'unreachable';
       if (!householdId) return conflict ? 'conflict' : 'failed';
+      // A refused write already says this household's recommendations are no longer ours, even if the reload fails.
+      refused(error, state.cacheOwner);
 
       const reloaded = await state.fetchList();
       if (reloaded === 'closed') return 'skipped';

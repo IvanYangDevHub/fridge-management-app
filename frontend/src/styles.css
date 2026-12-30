@@ -1019,3 +1019,67 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; a
 @media (prefers-reduced-motion: reduce) {
   .household-settings .choices button, .household-settings .sk { animation: none; transition: none; }
 }
+
+/* #78「今天」頁食譜推薦（designs/issue-78/prototype.html） */
+/* 今晚吃什麼：一張卡、三列可展開的菜（不巢狀卡片）。 */
+.today-grid .section-title { min-height: var(--touch); }
+.recipes { padding-block: var(--s1); }
+.recipe-lede { display: flex; align-items: flex-start; gap: var(--s2); padding: var(--s3) 0; border-bottom: 1px solid var(--border); color: var(--text-muted); font-size: var(--fs-sm); line-height: 1.5; }
+.recipe-lede > svg { flex: none; width: 18px; height: 18px; margin-top: 1px; color: var(--primary); }
+.recipe-lede.is-expiring > svg { color: var(--warn-text); }
+.recipe-lede strong { color: var(--text); }
+.recipe-note { margin: var(--s3) 0 0; padding: var(--s2) var(--s3); border-radius: var(--r-sm); background: var(--warn-bg); color: var(--text); font-size: var(--fs-sm); line-height: 1.5; }
+.recipe-list { margin: 0; padding: 0; list-style: none; }
+.recipe-item + .recipe-item { border-top: 1px solid var(--border); }
+.recipe-item > h3 { margin: 0; font-size: inherit; }
+.recipe-toggle { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s1) var(--s3); width: 100%; min-height: var(--touch); padding: var(--s3) 0; border: 0; background: transparent; text-align: start; }
+.recipe-toggle > .recipe-name { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s2); min-width: 0; font-size: var(--fs-md); font-weight: 700; line-height: 1.4; }
+.recipe-toggle > .recipe-uses { grid-column: 1; min-width: 0; color: var(--text-muted); font-size: var(--fs-sm); font-weight: 400; line-height: 1.55; }
+.recipe-toggle > svg { grid-column: 2; grid-row: 1 / span 2; width: 20px; height: 20px; color: var(--text-muted); transition: transform .18s ease-out; }
+.recipe-toggle[aria-expanded=true] > svg { transform: rotate(180deg); }
+@media (hover: hover) { .recipe-toggle:hover .recipe-title { color: var(--primary); } }
+.recipe-uses .use-when { color: var(--warn-text); font-weight: 700; white-space: nowrap; }
+.recipe-uses .use-when.is-expired { color: var(--expired-text); }
+.status.short { background: var(--surface-2); color: var(--text); }
+.recipe-detail { display: grid; gap: var(--s4); padding: 0 0 var(--s4); }
+.recipe-detail h4, .recipe-missing legend { margin: 0 0 var(--s2); padding: 0; color: var(--text-muted); font-size: var(--fs-sm); font-weight: 700; }
+.recipe-steps { display: grid; gap: var(--s2); margin: 0; padding: 0; list-style: none; counter-reset: step; }
+.recipe-steps li { display: grid; grid-template-columns: 1.75rem minmax(0, 1fr); gap: var(--s2); line-height: 1.65; overflow-wrap: anywhere; }
+.recipe-steps li::before { counter-increment: step; content: counter(step); display: grid; place-items: center; width: 1.75rem; height: 1.75rem; border-radius: 50%; background: var(--primary-soft); color: var(--primary); font-size: var(--fs-sm); font-weight: 700; font-variant-numeric: tabular-nums; }
+.recipe-ingredients { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); margin: 0; padding: 0; list-style: none; }
+.recipe-ingredients li { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.recipe-missing { min-width: 0; margin: 0; padding: 0; border: 0; }
+.missing-list { margin: 0; padding: 0; list-style: none; }
+.missing-list .check input:checked + span { color: var(--text); text-decoration: none; }
+.missing-listed { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s3); min-height: var(--touch); }
+.missing-listed > svg { flex: none; width: 22px; height: 22px; color: var(--primary); }
+/* 整類缺料：shoppingIds 對上的是別的品名（例如缺「梅花肉片」、清單上是「豬肉絲」）時說明是哪一筆 */
+.missing-as { min-width: 0; color: var(--text-muted); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.recipe-seasoning { color: var(--text-muted); font-size: var(--fs-sm); }
+.recipe-actions { display: grid; gap: var(--s2); }
+.recipe-actions .btn .spinner { width: 16px; height: 16px; }
+.recipe-feedback { padding: var(--s3); border: 1px solid var(--danger); border-radius: var(--r-md); background: var(--danger-soft); color: var(--danger-text); font-size: var(--fs-sm); line-height: 1.5; }
+.recipe-feedback strong { display: block; }
+.recipe-done { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s2); color: var(--text-muted); font-size: var(--fs-sm); }
+.recipe-done > svg { flex: none; width: 20px; height: 20px; color: var(--primary); }
+.recipe-done:focus { outline: none; }
+.recipe-done:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: var(--r-sm); }
+.recipe-feedback.is-unknown { border-color: var(--warn-text); background: var(--warn-bg); color: var(--text); }
+/* R1：結果未確認的缺料不再是 checkbox，改成「待確認」列，避免看起來還能勾選送出 */
+.missing-listed.is-unknown > svg { color: var(--warn-text); }
+.status.unconfirmed { background: var(--warn-bg); color: var(--warn-text); }
+.recipe-state { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--s1) var(--s3); padding: var(--s3) 0; }
+.recipe-state > svg { grid-row: 1 / span 2; width: 22px; height: 22px; margin-top: 1px; color: var(--primary); }
+.recipe-state.is-error > svg { color: var(--danger-text); }
+.recipe-state.is-offline > svg { color: var(--warn-text); }
+.recipe-state p { color: var(--text-muted); font-size: var(--fs-sm); line-height: 1.5; }
+.recipe-state > .btn, .recipe-state > .recipe-search, .recipe-state > .recipe-note { grid-column: 2; justify-self: start; margin-top: var(--s2); }
+/* R3：品名是使用者輸入（最多 60 字元，可能是連續英數），搜尋連結與離線提示都要能在任意處斷行 */
+.recipe-search { min-width: 0; max-width: 100%; text-align: start; }
+.recipe-search > span, .recipe-state > .recipe-note { min-width: 0; overflow-wrap: anywhere; }
+.recipe-search svg { flex: none; }
+.recipe-stale { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 var(--s2); padding-top: var(--s2); color: var(--text-muted); font-size: var(--fs-sm); }
+.recipe-stale .btn { flex: none; padding-inline: var(--s3); color: var(--primary); }
+.recipes > .sk-recipe { padding: var(--s3) 0; }
+.recipes > .sk-recipe + .sk-recipe { border-top: 1px solid var(--border); }
+@media (prefers-reduced-motion: reduce) { .recipe-toggle > svg { transition: none; } }

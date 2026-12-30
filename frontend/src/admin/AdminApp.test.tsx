@@ -2364,12 +2364,13 @@ test('帶 hint 的後台重連檢查未回應時再次斷線並返回鮮日子�
   connection(false);
   click('返回鮮日子');
   await waitFor(() => expect(location.pathname).toBe('/today'));
-  await screen.findByText('牛奶');
+  // The cached inventory is shown; the recommendations have no cached copy.
+  await screen.findByText('離線中，還沒有可以看的推薦');
   await act(async () => pending.resolve(json({},401)));
   await act(async () => { await new Promise(resolve => setTimeout(resolve,20)); });
   expect(readOfflineHint()?.userId).toBe(id);
   expect(readCachedList({userId:id,householdId:id},'inventory')).not.toBeNull();
-  expect(screen.getByText('牛奶')).toBeInTheDocument();
+  expect(screen.getByText('離線中，還沒有可以看的推薦')).toBeInTheDocument();
   expect(screen.queryByText('今天先吃哪一樣，打開就知道。')).toBeNull();
 });
 test('帶 hint 的後台重連失敗顯示錯誤 Gate 後返回鮮日子，仍顯示快取的離線家庭畫面',async () => {
@@ -2385,7 +2386,8 @@ test('帶 hint 的後台重連失敗顯示錯誤 Gate 後返回鮮日子，仍�
   get=()=>{throw new TypeError();};
   click('返回鮮日子');
   await waitFor(() => expect(location.pathname).toBe('/today'));
-  await screen.findByText('牛奶');
+  // The cached inventory is shown; the recommendations have no cached copy.
+  await screen.findByText('離線中，還沒有可以看的推薦');
   expect(screen.queryByText('無法連線到鮮日子。')).toBeNull();
   expect(readOfflineHint()?.userId).toBe(id);
 });

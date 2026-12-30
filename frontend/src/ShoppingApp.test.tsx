@@ -14,6 +14,10 @@ const food = { id: 'milk', name: '牛奶', location: 'fridge', category: 'dairy'
 const onion = { id: 'onion', name: '洋蔥', completed: false, version: 1 };
 const salt = { id: 'legacy&salt/%2F', name: '鹽', completed: false, version: 1 };
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
+const recipesPath = '/api/households/home/recipes/recommendations';
+const soup = () => json({ mode: 'pantry', date: '2026-12-30', recipes: [{ id: 'milk-soup', title: '鮮奶濃湯', steps: ['煮。'],
+  uses: [{ inventoryId: 'milk', name: '牛奶', expiresAt: null }],
+  missing: [{ key: 'onion', name: '洋蔥', shoppingIds: [] }, { key: 'salt', name: '鹽', shoppingIds: [] }], seasonings: [] }] });
 
 function HouseholdLists() {
   const lists = useLists({ householdId: 'home', code: '' });
@@ -34,6 +38,7 @@ test('recipe additions, checkoffs and removals use individual shopping items and
   const saltPath = listPath + '/item?id=legacy%26salt%2F%252F';
   const fetcher = vi.fn(async (path: string, options?: RequestInit) => {
     if (path === '/api/households/home/inventory') return json([food]);
+    if (path === recipesPath) return soup();
     if (path === listPath && options?.method === 'GET') return json([salt]);
     if (path === listPath && options?.method === 'POST') return json(onion, 201);
     if (path === saltPath && options?.method === 'PUT') return json({ ...salt, completed: true, version: 2 });
@@ -43,8 +48,8 @@ test('recipe additions, checkoffs and removals use individual shopping items and
   vi.stubGlobal('fetch', fetcher);
   renderAt('/today');
 
-  const recipe = await screen.findByRole('button', { name: '加入採買清單' });
-  await userEvent.click(recipe);
+  await userEvent.click(await screen.findByRole('button', { name: /鮮奶濃湯/ }));
+  await userEvent.click(screen.getByRole('button', { name: '加入採買清單（1 項）' }));
   expect(await screen.findByText('已把 1 項加入採買清單')).toBeInTheDocument();
   await openTab('採買');
   const checked = screen.getByRole('checkbox', { name: '鹽' });
@@ -120,6 +125,7 @@ test('retrying recipe additions after a partial failure keeps the committed item
   let saltAttempts = 0;
   const fetcher = vi.fn(async (path: string, options?: RequestInit) => {
     if (path === '/api/households/home/inventory') return json([food]);
+    if (path === recipesPath) return soup();
     if (path === listPath && options?.method === 'GET') return json(shopping);
     if (path === listPath && options?.method === 'POST') {
       const item = JSON.parse(options.body as string);
@@ -132,15 +138,18 @@ test('retrying recipe additions after a partial failure keeps the committed item
   });
   vi.stubGlobal('fetch', fetcher);
   renderAt('/today');
-  await userEvent.click(await screen.findByRole('button', { name: '加入採買清單' }));
-  expect(await screen.findByText('伺服器錯誤 503')).toBeInTheDocument();
+  await userEvent.click(await screen.findByRole('button', { name: /鮮奶濃湯/ }));
+  await userEvent.click(screen.getByRole('button', { name: '加入採買清單（2 項）' }));
+  expect(await screen.findByText('只加入了 1 項：洋蔥')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '加入剩下 1 項' })).toHaveFocus();
   expect(screen.queryByText(/加入採買清單$/, { selector: '[role=status] *' })).not.toBeInTheDocument();
   await openTab('採買');
   expect(await screen.findByRole('checkbox', { name: '洋蔥' })).toBeInTheDocument();
   expect(screen.queryByRole('checkbox', { name: '鹽' })).not.toBeInTheDocument();
 
   await openTab('今天');
-  await userEvent.click(screen.getByRole('button', { name: '加入採買清單' }));
+  await userEvent.click(await screen.findByRole('button', { name: /鮮奶濃湯/ }));
+  await userEvent.click(screen.getByRole('button', { name: '加入採買清單（1 項）' }));
   expect(await screen.findByText('已把 1 項加入採買清單')).toBeInTheDocument();
   await openTab('採買');
   expect(await screen.findByRole('checkbox', { name: '鹽' })).toBeInTheDocument();

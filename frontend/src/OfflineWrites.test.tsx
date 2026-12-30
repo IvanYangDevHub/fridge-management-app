@@ -24,11 +24,13 @@ function serve() {
     /** Fails the requests held by `hang`, in order. */
     held: [] as ((error: Error) => void)[],
     writes: [] as string[],
+    recipes: { mode: 'none', date: soon, recipes: [] } as unknown,
   };
   vi.stubGlobal('fetch', vi.fn((path: string, init?: RequestInit) => {
     if (server.hang?.(path, init)) return new Promise((_resolve, reject) => { server.held.push(reject); });
     if (server.offline) return Promise.reject(new TypeError('Failed to fetch'));
     const method = init?.method ?? 'GET';
+    if (path.endsWith('/recipes/recommendations')) return Promise.resolve(json(server.recipes));
     const [, household, list] = /^\/api\/households\/([^/]+)\/(inventory|shopping)/.exec(path)!;
     const data = server.data[household];
     if (method === 'GET') return Promise.resolve(server.status === 200 ? json(data[list as keyof Lists]) : json({}, server.status));
@@ -150,19 +152,22 @@ test('online again, the same controls open their panels', async () => {
 test('offline on today, "用掉" and adding the missing ingredients are locked', async () => {
   const server = serve();
   server.data.home.shopping = [];
+  server.recipes = { mode: 'expiring', date: soon, recipes: [{ id: 'milk-egg', title: '鮮奶蒸蛋', steps: ['蒸。'],
+    uses: [{ inventoryId: 'milk', name: '鮮奶', expiresAt: soon }], missing: [{ key: 'salt', name: '鹽', shoppingIds: [] }], seasonings: [] }] };
   await renderAt('/today');
+  fireEvent.click(screen.getByRole('button', { name: /鮮奶蒸蛋/ }));
   goOffline(server);
   const use = screen.getByRole('button', { name: '用掉 鮮奶' });
   expectLocked(use);
   fireEvent.click(use);
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  const addMissing = screen.getByRole('button', { name: '加入採買清單' });
+  const addMissing = screen.getByRole('button', { name: '加入採買清單（1 項）' });
   expectLocked(addMissing);
   fireEvent.click(addMissing);
   await settle();
   expect(server.writes).toEqual([]);
   await goOnline(server);
-  fireEvent.click(screen.getByRole('button', { name: '加入採買清單' }));
+  fireEvent.click(screen.getByRole('button', { name: '加入採買清單（1 項）' }));
   await settle();
   expect(server.writes.length).toBeGreaterThan(0);
 });
