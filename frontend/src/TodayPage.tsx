@@ -1,7 +1,10 @@
+import { useEffect } from 'react';
 import { Link } from 'react-router';
 import { activeFood, expiry, FoodRow, suggestRecipe } from './food';
 import { lockProps, useWriteLock } from './offline';
+import { clearCachedRecipes } from './offlineData';
 import type { ShellApp } from './Shell';
+import TodayRecipes from './TodayRecipes';
 import { AddFoodButton, Empty, Gate, icons, PageHeader } from './ui';
 
 const dateLabel = () => new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', month: 'long', day: 'numeric', weekday: 'long' }).format(new Date());
@@ -14,6 +17,11 @@ export default function TodayPage({ app }: { app: ShellApp }) {
   const urgent = active.filter((item) => expiry(item).rank <= 2);
   const recipe = suggestRecipe(active, urgent);
   const toBuy = recipe.missing.filter((ingredient) => !shopping.entries.some((item) => item.name === ingredient));
+  const { householdId } = lists.scope;
+  // Refused the lists, the household's recommendations go too (§3.2).
+  useEffect(() => {
+    if (lists.loadError && lists.owner) clearCachedRecipes(lists.owner);
+  }, [lists.loadError]);
 
   async function addMissing() {
     if (lock.block()) return;
@@ -51,7 +59,8 @@ export default function TodayPage({ app }: { app: ShellApp }) {
               {urgent.length > 5 && <Link className="more-link" to="/inventory">還有 {urgent.length - 5} 項，到庫存查看</Link>}
             </> : <p className="all-clear">{icons.check}今天沒有快到期的食材。</p>}</div>
           </section>
-          <section className="section" aria-labelledby="recipe-title">
+          {/* Keyed by account and household: another one never sees this one's recommendations (§3). */}
+          {householdId ? <TodayRecipes key={`${lists.owner?.userId}:${householdId}`} app={app} active={active} /> : <section className="section" aria-labelledby="recipe-title">
             <div className="section-title"><h2 id="recipe-title">今晚吃什麼</h2></div>
             <div className="card recipe">
               <h3>{recipe.title}</h3>
@@ -64,7 +73,7 @@ export default function TodayPage({ app }: { app: ShellApp }) {
               {recipe.missing.length > 0 && <button type="button" className="btn secondary block" {...lockProps(lock, shopping.pending || !toBuy.length)}
                 onClick={() => void addMissing()}>{toBuy.length ? <>{icons.plus}加入採買清單</> : '已在採買清單'}</button>}
             </div>
-          </section>
+          </section>}
         </div>
       </>}
     </Gate>

@@ -12,7 +12,12 @@ export type OfflineHint = { v: 1; userId: string; householdId: string; household
 export type CacheOwner = { userId: string; householdId: string };
 export type ListName = 'inventory' | 'shopping';
 export type CachedList<T> = { entries: T[]; fetchedAt: number };
-type CacheRecord = { v: 1; inventory?: unknown[]; shopping?: unknown[]; inventoryFetchedAt?: number; shoppingFetchedAt?: number };
+type CacheRecord = {
+  v: 1; inventory?: unknown[]; shopping?: unknown[]; inventoryFetchedAt?: number; shoppingFetchedAt?: number;
+  /** #78: the last recipe recommendations read, checked again by whoever reads them. */
+  recipes?: unknown; recipesFetchedAt?: number;
+};
+export type CachedRecipes = { data: unknown; fetchedAt: number };
 
 const nonEmpty = (value: unknown) => typeof value === 'string' && value !== '';
 
@@ -91,7 +96,31 @@ export function readCachedList<T>(owner: CacheOwner, list: ListName): CachedList
  * the account and household in the hint: a read finishing after signing out or switching households writes nothing.
  */
 export function writeCachedList(owner: CacheOwner, list: ListName, entries: unknown[], fetchedAt: number) {
-  const hint = readOfflineHint();
-  if (hint?.userId !== owner.userId || hint.householdId !== owner.householdId) return;
+  if (!hinted(owner)) return;
   store(cacheKey(owner), { ...readRecord(owner), v: 1, [list]: entries, [`${list}FetchedAt`]: fetchedAt });
+}
+
+function hinted(owner: CacheOwner) {
+  const hint = readOfflineHint();
+  return hint?.userId === owner.userId && hint.householdId === owner.householdId;
+}
+
+/** #78: the recommendations kept in the same record as the lists, so they go with them (another household, signing out, a 401). */
+export function readCachedRecipes(owner: CacheOwner): CachedRecipes | null {
+  const record = readRecord(owner);
+  return record?.recipes !== undefined && typeof record.recipesFetchedAt === 'number' ? { data: record.recipes, fetchedAt: record.recipesFetchedAt } : null;
+}
+
+/** Like the lists, only written for the account and household in the hint. */
+export function writeCachedRecipes(owner: CacheOwner, data: unknown, fetchedAt: number) {
+  if (!hinted(owner)) return;
+  store(cacheKey(owner), { ...readRecord(owner), v: 1, recipes: data, recipesFetchedAt: fetchedAt });
+}
+
+/** Access to the recommendations was refused (403): only they go, the cached lists stay. */
+export function clearCachedRecipes(owner: CacheOwner) {
+  const record = readRecord(owner);
+  if (!record) return;
+  const { recipes: _recipes, recipesFetchedAt: _fetchedAt, ...lists } = record;
+  store(cacheKey(owner), lists);
 }

@@ -22,6 +22,8 @@ export type SaveOptions = {
    * so the general conflict notice is left out. The list is still reloaded, and a failed reload is still reported.
    */
   ownConflict?: boolean;
+  /** Hears why a save failed (the server's error message), for a caller that reports it itself. */
+  onError?: (message: string) => void;
 };
 
 /** Where this list is cached for opening offline, and who hears about every successful read. */
@@ -242,6 +244,7 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
     } catch (error) {
       if (signal.aborted) return 'skipped';
       const conflict = error instanceof ListConflict;
+      options.onError?.((error as Error).message);
       if (conflict ? !options.ownConflict : !options.silent) {
         report({ message: conflict ? '清單已被其他成員更新，正在重新載入…' : (error as Error).message, conflict });
       }

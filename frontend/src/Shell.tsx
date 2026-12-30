@@ -12,6 +12,7 @@ import type { CacheOwner } from './offlineData';
 import { readShopping, saveShopping } from './shoppingApi';
 import ShoppingPage from './ShoppingPage';
 import TodayPage from './TodayPage';
+import { useAddGuard, type AddGuard } from './useAddGuard';
 import { TransferSheet, type TransferHost, type TransferRequest, type TransferSyncing, type UnresolvedTransfer } from './TransferSheet';
 import { MAX_TRANSFER, unsureIdsOf, type Attempt } from './transferDraft';
 import type { ShoppingItem } from './shoppingApi';
@@ -79,6 +80,8 @@ export function useLists(scope: ListScope, options: ListsOptions = {}) {
 
   return {
     scope, inventory, shopping, toast, setToast, conflict, setConflict, error, setError, connection,
+    /** The account and household this device caches for, when there are both. */
+    owner,
     configured: Boolean(scope.householdId || scope.code),
     // Offline, a list without a cached copy does not hold back the other one (§3.3).
     ready: (inventory.ready || shopping.ready) && (inventory.ready || inventory.unreachable) && (shopping.ready || shopping.unreachable),
@@ -118,6 +121,8 @@ export type ShellApp = {
   /** A moved batch the inventory does not show yet (§3.10 point 6). */
   /** One entry per batch still waiting; the inventory page shows them all together. */
   transferSyncing: TransferSyncing[];
+  /** #78: adding recipe ingredients to the shopping list, kept while the today page is left (§5.5). */
+  addGuard: AddGuard;
 };
 
 type PanelKind = SheetRequest['mode'] | 'use' | 'transfer';
@@ -184,6 +189,7 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
   const [transferHidden, setTransferHidden] = useState<string[]>([]);
   const [unresolvedTransfer, setUnresolvedTransfer] = useState<UnresolvedTransfer | null>(null);
   const [transferSyncing, setTransferSyncing] = useState<TransferSyncing[]>([]);
+  const addGuard = useAddGuard(lists);
   const resyncTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const useReturnFocus = useRef<HTMLElement | null>(null);
   const [hiddenDeletes, setHiddenDeletes] = useState<string[]>([]);
@@ -534,7 +540,7 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
   const app = { lists, unset, lastPage, openAdd, openEdit, inventoryFilter, openUse, deleteFood,
     hiddenDeleteIds: hiddenDeletes, unconfirmedDeleteIds: unconfirmedDeletes.map((entry) => entry.id),
     conflictFoodId, clearFoodConflict: () => { setConflictFoodId(null); lists.setConflict(null); }, setFoodMenuOpen,
-    openTransfer, transferHiddenIds: transferHidden, transferSyncing,
+    openTransfer, transferHiddenIds: transferHidden, transferSyncing, addGuard,
     unresolvedTransferIds: unresolvedTransfer && unresolvedTransfer.householdId === lists.scope.householdId ? Array.from(unsureIdsOf(unresolvedTransfer.attempts)) : [] };
   const transferHost: TransferHost = {
     lists, guard, closing, close: closeSheetEntry, unresolved: unresolvedTransfer, showInventory, resyncSoon,

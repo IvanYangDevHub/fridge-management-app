@@ -2,7 +2,8 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { appFetch, NETWORK_ERROR_EVENT, UNAUTHORIZED_EVENT } from './network';
 import {
-  clearListCaches, clearOfflineData, readCachedList, readOfflineHint, writeCachedList, writeOfflineHint,
+  clearCachedRecipes, clearListCaches, clearOfflineData, readCachedList, readCachedRecipes, readOfflineHint, writeCachedList,
+  writeCachedRecipes, writeOfflineHint,
 } from './offlineData';
 
 const alice = { userId: 'alice', householdId: 'home' };
@@ -143,4 +144,47 @@ test('app requests report a missing network and an ended session, and pass every
     window.removeEventListener(NETWORK_ERROR_EVENT, offline);
     window.removeEventListener(UNAUTHORIZED_EVENT, expired);
   }
+});
+
+test('recommendations are cached in the same record as the lists, for the hinted account and household only', () => {
+  const bob = { userId: 'bob', householdId: 'home' };
+  const cottage = { userId: 'alice', householdId: 'cottage' };
+  writeOfflineHint('alice', { id: 'home', name: '家' });
+  expect(readCachedRecipes(alice)).toBeNull();
+  writeCachedList(alice, 'inventory', [{ id: 'milk' }], 1);
+  expect(readCachedRecipes(alice)).toBeNull();
+  writeCachedRecipes(alice, { mode: 'none' }, 2);
+  writeCachedRecipes(bob, { mode: 'pantry' }, 3);
+  writeCachedRecipes(cottage, { mode: 'pantry' }, 3);
+  expect(readCachedRecipes(alice)).toEqual({ data: { mode: 'none' }, fetchedAt: 2 });
+  expect(readCachedRecipes(bob)).toBeNull();
+  expect(readCachedRecipes(cottage)).toBeNull();
+  expect(Object.keys(localStorage).filter((key) => key !== 'fresh-days-offline-hint')).toEqual(['fresh-days-list-cache:alice:home']);
+  // Writing a list keeps the recommendations, and the other way round.
+  writeCachedList(alice, 'shopping', [], 4);
+  expect(readCachedRecipes(alice)).toEqual({ data: { mode: 'none' }, fetchedAt: 2 });
+  expect(readCachedList(alice, 'inventory')).toEqual({ entries: [{ id: 'milk' }], fetchedAt: 1 });
+});
+
+test('a refusal clears only the recommendations; switching households, signing out and 401 clear them with the lists', () => {
+  writeOfflineHint('alice', { id: 'home', name: '家' });
+  clearCachedRecipes(alice);
+  expect(localStorage.getItem('fresh-days-list-cache:alice:home')).toBeNull();
+  writeCachedList(alice, 'inventory', [], 1);
+  writeCachedRecipes(alice, { mode: 'none' }, 2);
+  clearCachedRecipes(alice);
+  expect(readCachedRecipes(alice)).toBeNull();
+  expect(JSON.parse(localStorage.getItem('fresh-days-list-cache:alice:home')!)).toEqual({ v: 1, inventory: [], inventoryFetchedAt: 1 });
+
+  writeCachedRecipes(alice, { mode: 'none' }, 2);
+  clearListCaches();
+  expect(readCachedRecipes(alice)).toBeNull();
+  writeCachedRecipes(alice, { mode: 'none' }, 2);
+  clearOfflineData();
+  expect(readCachedRecipes(alice)).toBeNull();
+});
+
+test('cached recommendations without their time read as none', () => {
+  localStorage.setItem('fresh-days-list-cache:alice:home', JSON.stringify({ v: 1, recipes: { mode: 'none' } }));
+  expect(readCachedRecipes(alice)).toBeNull();
 });
