@@ -41,7 +41,7 @@ internal sealed class IngredientText
         packagingWords = Longest(rules.WholeName.PackagingWords.Select(Normalize));
         // ASCII digits may stand alone ("蛋 10"); Chinese numerals need a unit ("一把"), so 三星蔥 keeps its 三.
         var units = string.Join('|', Longest(rules.WholeName.QuantityUnits.Select(Normalize)).Select(Regex.Escape));
-        quantity = new Regex($@"(?:[x×*]\s*[0-9]+|[0-9]+(?:\.[0-9]+)?\s*(?:{units})?|(?:[0-9]+(?:\.[0-9]+)?|[一二兩三四五六七八九十百半幾]+)\s*(?:{units}))",
+        quantity = new Regex($@"(?:[x×*]\s*[0-9]+\s*(?:{units})?|[0-9]+(?:\.[0-9]+)?\s*(?:{units})?|(?:[0-9]+(?:\.[0-9]+)?|[一二兩三四五六七八九十百半幾]+)\s*(?:{units}))",
             RegexOptions.CultureInvariant);
     }
 
