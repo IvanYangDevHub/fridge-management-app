@@ -47,6 +47,11 @@ export default function TodayRecipes({ app, active }: { app: ShellApp; active: F
   const heading = useRef<HTMLHeadingElement>(null);
   /** The recipe whose addition just ended with focus still on its action: that action takes focus once it is shown. */
   const focusAction = useRef<string | null>(null);
+  /**
+   * The recipe holding focus, kept by its focus and blur events. React leaves out the blur a removal causes, so a
+   * recipe removed with focus still holds it here; a press elsewhere on the page (nothing focused) lets it go.
+   */
+  const focused = useRef<string | null>(null);
   const { onResult } = app.addGuard;
 
   useLayoutEffect(() => {
@@ -71,7 +76,8 @@ export default function TodayRecipes({ app, active }: { app: ShellApp; active: F
     [...document.querySelectorAll<HTMLElement>('[data-recipe-action]')].find((element) => element.dataset.recipeAction === id)?.focus();
   });
 
-  // A recipe gone from a newer answer closes; focus that went with it moves to the heading (§3.2).
+  // A recipe gone from a newer answer closes; focus that went with it moves to the heading (§3.2). A refresh while
+  // nothing in it was focused leaves focus (and the scroll) alone.
   const ids = view.kind === 'shown' ? view.recipes.map((recipe) => recipe.id) : [];
   const shownIds = useRef(ids);
   useLayoutEffect(() => {
@@ -79,8 +85,12 @@ export default function TodayRecipes({ app, active }: { app: ShellApp; active: F
     shownIds.current = ids;
     if (!gone.length) return;
     setOpen((current) => current.filter((id) => !gone.includes(id)));
-    if (document.activeElement === document.body) heading.current!.focus();
+    if (focused.current !== null && gone.includes(focused.current) && document.activeElement === document.body) heading.current!.focus();
   }, [ids.join('\n')]);
+  // Focus lost some other way (a control inside a recipe removed) no longer belongs to that recipe.
+  useLayoutEffect(() => {
+    if (document.activeElement === document.body) focused.current = null;
+  });
 
   function toggle(recipe: Recipe) {
     if (!open.includes(recipe.id)) return setOpen([...open, recipe.id]);
@@ -131,7 +141,7 @@ export default function TodayRecipes({ app, active }: { app: ShellApp; active: F
         {!view.old && <p className={`recipe-lede${view.mode === 'expiring' ? ' is-expiring' : ''}`}>{icon}<span><strong>{lead}</strong>{rest}</span></p>}
         <ul className="recipe-list">{view.recipes.map((recipe) => {
           const expanded = open.includes(recipe.id);
-          return <li className="recipe-item" key={recipe.id}>
+          return <li className="recipe-item" key={recipe.id} onFocus={() => { focused.current = recipe.id; }} onBlur={() => { focused.current = null; }}>
             <h3><button type="button" className="recipe-toggle" aria-expanded={expanded} aria-controls={expanded ? `d-${recipe.id}` : undefined}
               onClick={() => toggle(recipe)}>
               <span className="recipe-name"><span className="recipe-title">{recipe.title}</span>
@@ -231,16 +241,22 @@ function RecipeDetail({ app, recipe, basis, today, unchecked, feedback, setCheck
   </div>;
 }
 
-/** The recipe's action; when it is replaced by another one (the button by "缺料都在採買清單了"), focus that went with it follows. */
+/**
+ * The recipe's action; when it is replaced by another one (the button by "缺料都在採買清單了"), focus that went with it
+ * follows. Only focus it held: a background refresh replacing it while nothing was focused leaves focus alone.
+ */
 function RecipeActions({ kind, children }: {
   kind: 'add' | 'resync' | 'done'; children: (ref: (element: HTMLElement | null) => void) => ReactNode;
 }) {
   const action = useRef<HTMLElement | null>(null);
   const shownKind = useRef(kind);
+  /** Focus is in the action (React leaves out the blur its removal causes). */
+  const held = useRef(false);
   useLayoutEffect(() => {
     if (shownKind.current === kind) return;
     shownKind.current = kind;
-    if (document.activeElement === document.body) action.current!.focus();
+    if (held.current && document.activeElement === document.body) action.current!.focus();
   }, [kind]);
-  return <div className="recipe-actions">{children((element) => { action.current = element; })}</div>;
+  return <div className="recipe-actions" onFocus={() => { held.current = true; }} onBlur={() => { held.current = false; }}>
+    {children((element) => { action.current = element; })}</div>;
 }

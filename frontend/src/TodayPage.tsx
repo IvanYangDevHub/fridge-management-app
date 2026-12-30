@@ -1,8 +1,6 @@
-import { useEffect } from 'react';
 import { Link } from 'react-router';
 import { activeFood, expiry, FoodRow, suggestRecipe } from './food';
 import { lockProps, useWriteLock } from './offline';
-import { clearCachedRecipes } from './offlineData';
 import type { ShellApp } from './Shell';
 import TodayRecipes from './TodayRecipes';
 import { AddFoodButton, Empty, Gate, icons, PageHeader } from './ui';
@@ -18,10 +16,6 @@ export default function TodayPage({ app }: { app: ShellApp }) {
   const recipe = suggestRecipe(active, urgent);
   const toBuy = recipe.missing.filter((ingredient) => !shopping.entries.some((item) => item.name === ingredient));
   const { householdId } = lists.scope;
-  // Refused the lists, the household's recommendations go too (§3.2); a list that merely failed to load keeps them.
-  useEffect(() => {
-    if (lists.denied && lists.owner) clearCachedRecipes(lists.owner);
-  }, [lists.denied]);
 
   async function addMissing() {
     if (lock.block()) return;

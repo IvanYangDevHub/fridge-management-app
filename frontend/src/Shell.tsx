@@ -88,8 +88,6 @@ export function useLists(scope: ListScope, options: ListsOptions = {}) {
     /** When the shown lists were last read from the server: the older of the two (§1.3). */
     updatedAt: fetchedAt.length ? Math.min(...fetchedAt) : null,
     loadError: inventory.loadError || shopping.loadError,
-    /** A list was refused (403), not merely failed to load: the household's access is gone. */
-    denied: inventory.denied || shopping.denied,
     reload() {
       inventory.reload();
       shopping.reload();

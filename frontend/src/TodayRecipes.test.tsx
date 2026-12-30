@@ -1039,3 +1039,97 @@ test('an addition finishing after focus moved on leaves focus where it is', asyn
   expect(detail('greens-pork').getByText('缺料都在採買清單了')).toBeInTheDocument();
   expect(toggle('番茄炒蛋')).toHaveFocus();
 });
+
+test.each([
+  ['the inventory page', '庫存'],
+  ['the shopping page', '採買'],
+])('a list refused while on %s still takes the cached recommendations with it', async (_case, name) => {
+  const server = serve();
+  remember(false);
+  await renderToday({ userId: 'u1' });
+  expect(readCachedRecipes(owner)).not.toBeNull();
+  tab(name);
+  await settle();
+  expect(screen.queryByRole('region', { name: '今晚吃什麼' })).not.toBeInTheDocument();
+  server.inventoryStatus = 403;
+  await poll();
+  expect(readCachedRecipes(owner)).toBeNull();
+});
+
+test('a list that merely fails to load on another page keeps the cached recommendations', async () => {
+  const server = serve();
+  remember(false);
+  await renderToday({ userId: 'u1' });
+  tab('庫存');
+  await settle();
+  server.inventoryStatus = 500;
+  await poll();
+  expect(readCachedRecipes(owner)).not.toBeNull();
+});
+
+test('a recipe gone from a background refresh takes no focus when nothing in it was focused', async () => {
+  const server = serve();
+  await renderToday();
+  // Opened by pointer: the press does not leave focus on the toggle.
+  open('番茄炒蛋');
+  expect(document.body).toHaveFocus();
+  server.recipes.home = answer('expiring', [soup, greens]);
+  server.shopping.home = [{ id: 'f1', name: '豬肉絲', completed: false, version: 1 }];
+  await poll();
+  expect(screen.queryByRole('button', { name: /^番茄炒蛋/ })).not.toBeInTheDocument();
+  expect(document.body).toHaveFocus();
+
+  // Focused once, then left for the page (a press on its background): gone, it takes no focus either.
+  toggle('青江菜炒肉絲').focus();
+  act(() => toggle('青江菜炒肉絲').blur());
+  server.recipes.home = answer('expiring', [soup]);
+  server.shopping.home = [...server.shopping.home, { id: 'f2', name: '鹽', completed: false, version: 1 }];
+  await poll();
+  expect(screen.queryByRole('button', { name: /^青江菜炒肉絲/ })).not.toBeInTheDocument();
+  expect(document.body).toHaveFocus();
+});
+
+test('focus lost with a control removed inside a recipe is not taken back when the recipe goes later', async () => {
+  const server = serve();
+  await renderToday();
+  open('青江菜炒肉絲');
+  detail('greens-pork').getByRole('checkbox', { name: '梅花肉片' }).focus();
+  // The family listed it: the box goes, and focus with it.
+  server.shopping.home = [{ id: 'f1', name: '梅花肉片', completed: false, version: 1 }];
+  await poll();
+  expect(detail('greens-pork').getByText('梅花肉片').closest('li')).toHaveTextContent('梅花肉片已在採買清單');
+  expect(document.body).toHaveFocus();
+  server.recipes.home = answer('expiring', [soup, omelette]);
+  server.shopping.home = [...server.shopping.home, { id: 'f2', name: '鹽', completed: false, version: 1 }];
+  await poll();
+  expect(screen.queryByRole('button', { name: /^青江菜炒肉絲/ })).not.toBeInTheDocument();
+  expect(document.body).toHaveFocus();
+});
+
+test('an action replaced by a background refresh takes no focus when it did not hold it', async () => {
+  const server = serve();
+  await renderToday();
+  open('青江菜炒肉絲');
+  open('番茄炒蛋');
+  expect(document.body).toHaveFocus();
+  server.shopping.home = [{ id: 'f1', name: '梅花肉片', completed: false, version: 1 }];
+  await poll();
+  expect(detail('greens-pork').getByText('缺料都在採買清單了')).toBeInTheDocument();
+  expect(document.body).toHaveFocus();
+
+  // Focused once, then left for the page: replaced, it takes no focus either.
+  const add = detail('tomato-egg').getByRole('button', { name: '加入採買清單（2 項）' });
+  add.focus();
+  act(() => add.blur());
+  server.shopping.home = [...server.shopping.home, { id: 'f2', name: '雞蛋', completed: false, version: 1 }, { id: 'f3', name: '青蔥', completed: false, version: 1 }];
+  await poll();
+  expect(detail('tomato-egg').getByText('缺料都在採買清單了')).toBeInTheDocument();
+  expect(document.body).toHaveFocus();
+
+  // Holding focus, the action hands it over when replaced back.
+  const done = detail('tomato-egg').getByText('缺料都在採買清單了').closest('p')!;
+  done.focus();
+  server.shopping.home = server.shopping.home.filter((item) => item.name !== '雞蛋');
+  await poll();
+  expect(detail('tomato-egg').getByRole('button', { name: '加入採買清單（1 項）' })).toHaveFocus();
+});
