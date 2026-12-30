@@ -47,7 +47,11 @@ test.each([
   history.replaceState(null, '', start);
   vi.stubGlobal('fetch', vi.fn(async () => json({ mode: 'phase-one' })));
   render(<AuthApp />);
-  expect(await screen.findByRole('heading', { name: '先連線家庭冰箱' })).toBeInTheDocument();
+  // The redirect renders the page as a transition, which yields every few milliseconds; a role query by name polled
+  // in each of those gaps slows that render past `findByRole`'s 1 s on a loaded machine. The title is waited for by its
+  // text, then checked to be the heading once.
+  const title = await screen.findByText('先連線家庭冰箱', { selector: 'h2' });
+  expect(screen.getByRole('heading', { name: '先連線家庭冰箱' })).toBe(title);
   expect(location.pathname + location.search + location.hash).toBe(landing);
   await waitFor(() => expect(document.title).toBe('今天 · 鮮日子'));
 

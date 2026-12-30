@@ -118,7 +118,10 @@ test('an invite survives Google sign-in and opens the newly joined household', a
   const user = userEvent.setup();
   expect(await screen.findByText('收到家庭邀請，請使用受邀的 Google 帳號登入。')).toBeInTheDocument();
   expect(location.pathname).toBe('/');
-  await user.click(screen.getByRole('button', { name: '使用 Google 登入' }));
+  // The text and the button's container come in one commit, but GoogleButton puts the button in from an effect. When
+  // that commit runs past React's time slice (a loaded machine), the effect waits for a later task while the text is
+  // already found, so the button is waited for, not taken at once.
+  await user.click(await screen.findByRole('button', { name: '使用 Google 登入' }));
   await user.click(await screen.findByRole('button', { name: '接受家庭邀請' }));
   expect(await screen.findByText('已加入台北家。')).toBeInTheDocument();
   expect(fetcher).toHaveBeenCalledWith('/api/households/invitations/redeem', expect.objectContaining({

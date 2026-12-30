@@ -457,14 +457,16 @@ test('reopening after an unknown result keeps the lock; a success elsewhere does
   server.convert = () => { throw new TypeError('offline'); };
   open();
   await openTransfer();
-  fireEvent.click(screen.getByRole('checkbox', { name: '轉入 土雞蛋' }));
-  fireEvent.click(screen.getByRole('checkbox', { name: '轉入 豆腐' }));
+  // Controls are found by label or text (see `checkboxes`): six role queries by name over this panel took 3.5–5 s of the
+  // 5 s budget on a loaded machine.
+  fireEvent.click(checkbox('土雞蛋'));
+  fireEvent.click(checkbox('豆腐'));
   fireEvent.click(submitButton());
   expect(await screen.findByText(/連線中斷了。/)).toBeInTheDocument();
   // Closing asks first and says the last batch is still unsure.
-  fireEvent.click(screen.getByRole('button', { name: '取消' }));
+  fireEvent.click(button('取消'));
   expect(screen.getByText('關閉後將放棄目前的修改。上次送出的結果仍無法確認，請到「庫存」查看。')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '放棄並關閉' }));
+  fireEvent.click(button('放棄並關閉'));
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   // The network is back (the failed request made the app go offline).
   await act(async () => { window.dispatchEvent(new Event('online')); });
@@ -474,18 +476,19 @@ test('reopening after an unknown result keeps the lock; a success elsewhere does
   expect(screen.getByRole('alert')).toHaveTextContent('上次送出的結果還無法確認。請先重新讀取採買清單與庫存');
   expect(within(card('鮮奶')).getByText('上次送出的結果未確認')).toBeInTheDocument();
   expect(submitButton()).toBeDisabled();
-  fireEvent.click(screen.getByRole('button', { name: '重新確認' }));
+  fireEvent.click(button('重新確認'));
   expect(await screen.findByText('項目目前仍在採買清單')).toBeInTheDocument();
   // Send the others only; they succeed while the first stays unsure, which is not counted as left.
   server.convert = null;
-  fireEvent.click(screen.getByRole('checkbox', { name: '轉入 鮮奶' }));
+  fireEvent.click(checkbox('鮮奶'));
   fireEvent.click(submitButton());
   expect(await screen.findByText('已將 2 件食材加入庫存。另有 1 件上次送出的結果還無法確認，請到「庫存」查看')).toBeInTheDocument();
   expect(screen.getByText(/有 1 件上次轉入的結果還無法確認/)).toBeInTheDocument();
   // The background reads after that success show the unsure item gone: the warning goes.
   server.shopping = [bought('onion', '蔥')];
   await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
-  expect(await screen.findByRole('button', { name: '將已買項目轉入庫存（1 件）' })).toBeInTheDocument();
+  expect(await screen.findByText('將已買項目轉入庫存（1 件）')).toBeInTheDocument();
+  expect(document.getElementById('transfer-open')).toHaveAccessibleName('將已買項目轉入庫存（1 件）');
   expect(screen.getByText('會先帶入放哪裡、何時到期，確認後才入庫。')).toBeInTheDocument();
 });
 
@@ -884,7 +887,10 @@ test('the entry: over 50 moves the first 50, offline explains itself, a running 
   const many = Array.from({ length: 63 }, (_, index) => bought(`b${index}`, `品項${index}`));
   const { server, fetcher } = serve(many);
   open();
-  const entry = await screen.findByRole('button', { name: '轉入前 50 件已買項目' });
+  // 63 rows: a role query by name walks every one of them (see `checkboxes`), and `findByRole` repeats it on each render
+  // while the page loads. The entry and the row are found by text and label; the entry's role and name are asserted once.
+  const entry = (await screen.findByText('轉入前 50 件已買項目')).closest('button')!;
+  expect(entry).toHaveAccessibleName('轉入前 50 件已買項目');
   expect(screen.getByText('已買 63 件，一次最多轉 50 件。先轉前 50 件，剩下 13 件下一批再轉。')).toBeInTheDocument();
   fireEvent.click(entry);
   await waitFor(() => expect(server.suggestCalls).toHaveLength(1));
@@ -908,7 +914,7 @@ test('the entry: over 50 moves the first 50, offline explains itself, a running 
     if (options.method === 'PUT') await new Promise<void>((resolve) => { release = resolve; });
     return realFetch(path, options);
   });
-  fireEvent.click(screen.getByRole('checkbox', { name: '品項0' }));
+  fireEvent.click(screen.getByLabelText('品項0', { selector: 'input[type="checkbox"]' }));
   await waitFor(() => expect(entry).toBeDisabled());
   await act(async () => { release(); });
 });
