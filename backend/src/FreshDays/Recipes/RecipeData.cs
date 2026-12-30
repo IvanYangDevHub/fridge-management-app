@@ -9,7 +9,8 @@ internal sealed record IngredientData(
     IngredientEntry[] Ingredients,
     SpeciesGuard SpeciesGuard,
     string[] PreparedMarkers,
-    IngredientExclusion[] Exclusions);
+    IngredientExclusion[] Exclusions,
+    GenericAlias[]? GenericAliases = null);
 
 internal sealed record IngredientNormalization(
     Dictionary<string, string> CharMap,
@@ -33,6 +34,15 @@ internal sealed record IngredientCategory(string Key, string Name, string Defaul
 /// </summary>
 internal sealed record IngredientEntry(string Key, string Name, string Category, string? Species, string[] Aliases,
     string[]? WholeNameAliases);
+
+/// <summary>
+/// A generic alias (牛肉) that only keeps its ingredient when the name has no cut marker; otherwise the name goes to
+/// the first cut whose marker appears anywhere in the normalized, unblanked name.
+/// </summary>
+internal sealed record GenericAlias(string Alias, GenericCut[] Cuts);
+
+/// <summary>Words that say how the meat is cut or used (片, 火鍋, 絲…), and the ingredient they make it.</summary>
+internal sealed record GenericCut(string[] Markers, string Ingredient);
 
 /// <summary>Animal names, and the vegetarian or plant-based markers that turn a meat word into a substitute.</summary>
 internal sealed record SpeciesGuard(string[] Species, string[] SubstituteMarkers);

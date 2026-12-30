@@ -21,7 +21,8 @@ internal sealed record IngredientMatch(MatchOutcome Outcome, string? Key = null,
 /// <item>a prepared-food marker, or an exclusion marked <c>anywhere</c>, anywhere in the name excludes it;</item>
 /// <item>with two or more segments, a segment whose last word is an exclusion excludes the name;</item>
 /// <item>a single-character alias matches when it is the whole core of the name and no segment names another food;</item>
-/// <item>otherwise the word that ends last wins, then the longest (<see cref="LastWord"/>);</item>
+/// <item>otherwise the word that ends last wins, then the longest (<see cref="LastWord"/>); a generic alias (牛肉) moves
+/// to a cut when the unblanked name has one of its markers (<see cref="Cut"/>);</item>
 /// <item>meat and seafood must not be a substitute nor name another animal elsewhere (<see cref="Guard"/>).</item>
 /// </list>
 /// </summary>
@@ -36,10 +37,11 @@ internal sealed class IngredientMatcher
     private readonly string[] substituteMarkers;
     private readonly Word[] words;
     private readonly Dictionary<string, IngredientEntry> wholeNames;
+    private readonly Dictionary<string, (string[] Markers, IngredientEntry Ingredient)[]> genericAliases;
 
     public IngredientMatcher(IngredientData data)
     {
-        text = new IngredientText(data.Normalization, data.Ingredients.SelectMany(ingredient => ingredient.Aliases));
+        text = new IngredientText(data.Normalization);
         Ingredients = data.Ingredients.ToDictionary(ingredient => ingredient.Key);
         Categories = data.Categories.ToDictionary(category => category.Key);
         preparedMarkers = [.. data.PreparedMarkers.Select(text.Normalize)];
@@ -57,6 +59,8 @@ internal sealed class IngredientMatcher
         wholeNames = data.Ingredients.SelectMany(ingredient => (ingredient.WholeNameAliases ?? [])
             .Select(alias => (Alias: text.Normalize(alias), Ingredient: ingredient)))
             .ToDictionary(pair => pair.Alias, pair => pair.Ingredient);
+        genericAliases = (data.GenericAliases ?? []).ToDictionary(generic => text.Normalize(generic.Alias),
+            generic => generic.Cuts.Select(cut => (cut.Markers.Select(text.Normalize).ToArray(), Ingredients[cut.Ingredient])).ToArray());
     }
 
     public IReadOnlyDictionary<string, IngredientEntry> Ingredients { get; }
@@ -68,7 +72,8 @@ internal sealed class IngredientMatcher
 
     public IngredientMatch Match(string name)
     {
-        var value = text.Blank(text.Normalize(name));
+        var normalized = text.Normalize(name);
+        var value = text.Blank(normalized);
         if (preparedMarkers.Any(value.Contains))
             return IngredientMatch.Excluded("prepared");
         if (anywhere.FirstOrDefault(exclusion => value.Contains(exclusion.Term)).Reason is { } anywhereReason)
@@ -86,7 +91,7 @@ internal sealed class IngredientMatcher
 
         return LastWord(value) switch
         {
-            { Ingredient: { } ingredient } word => Guard(value, ingredient, word.Term),
+            { Ingredient: { } ingredient } word => Guard(value, Cut(normalized, ingredient, word.Term), word.Term),
             { Reason: { } reason } => IngredientMatch.Excluded(reason),
             _ => IngredientMatch.Unmatched,
         };
@@ -108,6 +113,14 @@ internal sealed class IngredientMatcher
         }
         return best;
     }
+
+    /// <summary>
+    /// When the matched word is a generic alias, the first cut with a marker anywhere in the normalized name, before
+    /// blanking, so 牛肉薄片, 牛肉（火鍋片） and 火鍋用牛肉 are all sliced beef; a plain 牛肉 keeps its ingredient.
+    /// </summary>
+    private IngredientEntry Cut(string normalized, IngredientEntry ingredient, string term) =>
+        genericAliases.TryGetValue(term, out var cuts) &&
+        cuts.FirstOrDefault(cut => cut.Markers.Any(normalized.Contains)).Ingredient is { } cut ? cut : ingredient;
 
     /// <summary>
     /// Meat and seafood (an ingredient with a species): a vegetarian or plant-based marker anywhere excludes the name,

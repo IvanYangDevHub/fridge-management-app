@@ -112,6 +112,56 @@ public class IngredientMatcherTests
     public void AnotherAnimalOrAnUnknownNameIsSkipped(string name) =>
         Assert.Same(IngredientMatch.Unmatched, Matcher.Match(name));
 
+    /// <summary>
+    /// Only the generic 牛肉 counts as a stewing cut. When the name says how it is cut or that it is not for stewing
+    /// (片, 薄片, 火鍋, 涮, 絲, 絞), written together, with spaces or in brackets, and even when that word is blanked
+    /// (火鍋片, 火鍋用), it goes to the matching cut instead.
+    /// </summary>
+    [Theory]
+    [InlineData("牛肉薄片", "beef_slices")]
+    [InlineData("牛肉（火鍋用薄片）", "beef_slices")]
+    [InlineData("牛肉 薄片", "beef_slices")]
+    [InlineData("牛肉(薄片)", "beef_slices")]
+    [InlineData("冷凍牛肉薄片 300g", "beef_slices")]
+    [InlineData("牛肉火鍋片", "beef_slices")]
+    [InlineData("牛肉（火鍋片）", "beef_slices")]
+    [InlineData("牛肉 火鍋片", "beef_slices")]
+    [InlineData("【冷凍】牛肉 / 火鍋片", "beef_slices")]
+    [InlineData("火鍋用牛肉", "beef_slices")]
+    [InlineData("牛肉(火鍋用)", "beef_slices")]
+    [InlineData("牛肉(火鍋)", "beef_slices")]
+    [InlineData("涮涮鍋牛肉", "beef_slices")]
+    [InlineData("牛肉 (涮)", "beef_slices")]
+    [InlineData("牛肉切絲", "beef_stir_fry")]
+    [InlineData("牛肉(絲)", "beef_stir_fry")]
+    [InlineData("牛肉(絞)", "beef_mince")]
+    [InlineData("牛肉 絞碎", "beef_mince")]
+    [InlineData("牛肉", "beef_stew")]
+    [InlineData("冷凍牛肉", "beef_stew")]
+    [InlineData("牛肉 300g", "beef_stew")]
+    [InlineData("產銷履歷 牛肉", "beef_stew")]
+    [InlineData("【產銷履歷】牛肉 約300g", "beef_stew")]
+    [InlineData("牛肉 (紅燒用)", "beef_stew")]
+    [InlineData("牛肉塊", "beef_stew")]
+    [InlineData("牛腩", "beef_stew")]
+    [InlineData("牛肉片", "beef_slices")]
+    [InlineData("牛五花", "beef_slices")]
+    [InlineData("牛肉絲", "beef_stir_fry")]
+    [InlineData("牛絞肉", "beef_mince")]
+    [InlineData("豬梅花肉片", "pork_shoulder")]
+    [InlineData("豬肉火鍋片", "pork")]
+    [InlineData("梅花豬火鍋片", "pork_shoulder")]
+    public void OnlyPlainBeefCountsAsAStewingCut(string name, string key) =>
+        Assert.Equal(new IngredientMatch(MatchOutcome.Matched, key, Matcher.Ingredients[key].Category), Matcher.Match(name));
+
+    [Theory]
+    [InlineData("滷牛肉薄片")]
+    [InlineData("滷牛肉火鍋片")]
+    [InlineData("滷牛肉（火鍋片）")]
+    [InlineData("炒牛肉絲")]
+    public void PreparedBeefIsStillExcludedWhateverTheCut(string name) =>
+        Assert.Equal(IngredientMatch.Excluded("prepared"), Matcher.Match(name));
+
     [Theory]
     [InlineData("菜a", "edge")]
     [InlineData("菜a1", "edge")]

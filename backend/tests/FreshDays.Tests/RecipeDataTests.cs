@@ -68,6 +68,12 @@ public class RecipeDataTests
             Assert.Equal(RawAnimalCategories.Contains(ingredient.Category), ingredient.Species is not null));
         Assert.All(Dictionary.Ingredients.SelectMany(ingredient => ingredient.Aliases), alias => Assert.True(alias.Length >= 2, alias));
         Assert.All(Dictionary.Ingredients.SelectMany(ingredient => ingredient.WholeNameAliases ?? []), alias => Assert.Single(alias));
+        // A generic alias belongs to one ingredient, and its cuts are existing ingredients of the same animal.
+        Assert.All(Dictionary.GenericAliases ?? [], generic =>
+        {
+            var own = Assert.Single(Dictionary.Ingredients, ingredient => ingredient.Aliases.Contains(generic.Alias));
+            Assert.All(generic.Cuts, cut => Assert.Equal(own.Species, Matcher.Ingredients[cut.Ingredient].Species));
+        });
         foreach (var category in Dictionary.Categories)
         {
             Assert.Equal(category.Key, Matcher.Ingredients[category.DefaultIngredient].Category);
@@ -164,7 +170,7 @@ public class RecipeDataTests
         Assert.False(beef.Accepts(Matcher.Match("牛五花肉")));
         // 火鍋片 is a neutral phrase, but blanking it must not turn sliced beef into plain 牛肉 (a stewing cut), whether
         // the cut is written next to 牛肉 or separated from it by spaces, brackets or other punctuation.
-        var slicedBeef = new[] { "牛肉火鍋片", "冷凍牛肉火鍋片", "(火鍋)牛肉火鍋片", "牛肉（火鍋片）", "牛肉 火鍋片", "牛肉-火鍋片", "【冷凍】牛肉 / 火鍋片" };
+        var slicedBeef = new[] { "牛肉火鍋片", "冷凍牛肉火鍋片", "(火鍋)牛肉火鍋片", "牛肉（火鍋片）", "牛肉 火鍋片", "牛肉-火鍋片", "【冷凍】牛肉 / 火鍋片", "牛肉薄片", "牛肉（火鍋用薄片）" };
         Assert.All(slicedBeef, name => Assert.Equal("beef_slices", Matcher.Match(name).Key));
         Assert.All(slicedBeef, name => Assert.False(beef.Accepts(Matcher.Match(name)), name));
         Assert.Equal("pork_shoulder", Matcher.Match("梅花豬火鍋片").Key);
