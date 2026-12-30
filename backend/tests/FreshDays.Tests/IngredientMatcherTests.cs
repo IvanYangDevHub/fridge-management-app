@@ -154,11 +154,45 @@ public class IngredientMatcherTests
     public void OnlyPlainBeefCountsAsAStewingCut(string name, string key) =>
         Assert.Equal(new IngredientMatch(MatchOutcome.Matched, key, Matcher.Ingredients[key].Category), Matcher.Match(name));
 
+    /// <summary>
+    /// A beef cut written out in the name wins over a generic 牛肉 that ends later, such as an origin note in brackets
+    /// (牛五花（澳洲牛肉）), whichever cut it is, including the aliases that themselves start with 牛肉.
+    /// </summary>
+    [Theory]
+    [InlineData("牛五花（澳洲牛肉）", "beef_slices")]
+    [InlineData("牛五花(牛肉)", "beef_slices")]
+    [InlineData("牛五花肉（美國牛肉）", "beef_slices")]
+    [InlineData("牛三層肉（澳洲牛肉）", "beef_slices")]
+    [InlineData("牛肉片（澳洲牛肉）", "beef_slices")]
+    [InlineData("牛排（美國牛肉）", "beef_steak")]
+    [InlineData("牛小排（美國牛肉）", "beef_steak")]
+    [InlineData("牛肋排（澳洲牛肉）", "beef_steak")]
+    [InlineData("牛排骨（牛肉）", "beef_steak")]
+    [InlineData("牛腩（澳洲牛肉）", "beef_stew")]
+    [InlineData("牛腱（紐西蘭牛肉）", "beef_stew")]
+    [InlineData("牛肋條（美國牛肉）", "beef_stew")]
+    [InlineData("牛肉塊（澳洲牛肉）", "beef_stew")]
+    [InlineData("牛肉絲（澳洲牛肉）", "beef_stir_fry")]
+    [InlineData("牛里肌（美國牛肉）", "beef_stir_fry")]
+    [InlineData("牛里肌肉（澳洲牛肉）", "beef_stir_fry")]
+    [InlineData("牛梅花（美國牛肉）", "beef_stir_fry")]
+    [InlineData("牛梅花肉（牛肉）", "beef_stir_fry")]
+    [InlineData("和牛（澳洲牛肉）", "beef_stir_fry")]
+    [InlineData("牛絞肉（美國牛肉）", "beef_mince")]
+    [InlineData("牛絞（牛肉）", "beef_mince")]
+    [InlineData("牛肉末（美國牛肉）", "beef_mince")]
+    [InlineData("牛肉絞肉（澳洲牛肉）", "beef_mince")]
+    [InlineData("牛五花 澳洲牛肉", "beef_slices")]
+    [InlineData("牛小排-美國牛肉 300g", "beef_steak")]
+    public void ANamedBeefCutWinsOverATrailingGenericBeef(string name, string key) =>
+        Assert.Equal(new IngredientMatch(MatchOutcome.Matched, key, Matcher.Ingredients[key].Category), Matcher.Match(name));
+
     [Theory]
     [InlineData("滷牛肉薄片")]
     [InlineData("滷牛肉火鍋片")]
     [InlineData("滷牛肉（火鍋片）")]
     [InlineData("炒牛肉絲")]
+    [InlineData("滷牛腱（澳洲牛肉）")]
     public void PreparedBeefIsStillExcludedWhateverTheCut(string name) =>
         Assert.Equal(IngredientMatch.Excluded("prepared"), Matcher.Match(name));
 
