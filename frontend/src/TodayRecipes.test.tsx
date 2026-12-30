@@ -45,8 +45,11 @@ function serve() {
     recipes: { home: answer('expiring', [soup, greens, omelette]), cottage: answer('pantry', [cabbage]) } as Record<string, unknown>,
     recipeAnswers: [] as Answer[],
     held: [] as Held[],
-    /** How the next shopping item POSTs go: null adds it, a status or `network` fails, `hold` waits, `lost` adds it but answers 500. */
-    posts: [] as (null | number | 'network' | 'hold' | 'lost')[],
+    /**
+     * How the next shopping item POSTs go: null adds it, a status or `network` fails, `hold` waits, `lost` adds it but
+     * answers 500, `cut` answers 403 and the network drops right after.
+     */
+    posts: [] as (null | number | 'network' | 'hold' | 'lost' | 'cut')[],
     heldPosts: [] as (() => void)[],
     /** The next shopping list reads that fail with 500. */
     shoppingReadsFailing: 0,
@@ -80,6 +83,10 @@ function serve() {
     };
     if (post === 'hold') return new Promise<Response>((resolve) => { server.heldPosts.push(() => resolve(commit())); });
     if (post === 'network') return Promise.reject(new TypeError('Failed to fetch'));
+    if (post === 'cut') {
+      server.offline = true;
+      return Promise.resolve(json({}, 403));
+    }
     if (post === 'lost') {
       commit();
       return Promise.resolve(json({}, 500));
@@ -1132,4 +1139,37 @@ test('an action replaced by a background refresh takes no focus when it did not 
   server.shopping.home = server.shopping.home.filter((item) => item.name !== '雞蛋');
   await poll();
   expect(detail('tomato-egg').getByRole('button', { name: '加入採買清單（1 項）' })).toHaveFocus();
+});
+
+test('a list write refused just before the network drops still takes the cached recommendations with it', async () => {
+  const server = serve();
+  remember(false);
+  await renderToday({ userId: 'u1' });
+  expect(readCachedRecipes(owner)).not.toBeNull();
+  server.posts = ['cut'];
+  open('青江菜炒肉絲');
+  fireEvent.click(detail('greens-pork').getByRole('button', { name: '加入採買清單（1 項）' }));
+  await settle();
+  // The reload after the refusal never reached the server.
+  expect(server.calls.at(-1)).toMatch(/^GET .*\/shopping/);
+  expect(readCachedRecipes(owner)).toBeNull();
+});
+
+test('past midnight, an answer that comes back still dated yesterday with every recipe expired can be tried again', async () => {
+  vi.setSystemTime(new Date('2026-12-30T15:59:50Z'));
+  const server = serve();
+  server.recipes.home = answer('expiring', [soup]);
+  await renderToday();
+  // The server's clock is still a little behind midnight.
+  server.recipeAnswers = [answer('expiring', [soup], TODAY)];
+  await tick(10_000);
+  await settle();
+  expect(recipeReads(server)).toBe(2);
+  expect(section().querySelector('[aria-busy]')).toBeNull();
+  expect(within(section()).getByRole('alert')).toHaveTextContent('暫時無法取得推薦');
+  server.recipes.home = answer('pantry', [cabbage], '2026-12-31');
+  fireEvent.click(within(section()).getByRole('button', { name: '重試' }));
+  await settle();
+  expect(recipeReads(server)).toBe(3);
+  expect(within(section()).getByText('用冰箱裡的食材')).toBeInTheDocument();
 });

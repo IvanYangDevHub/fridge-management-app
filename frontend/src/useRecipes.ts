@@ -106,8 +106,10 @@ export function useRecipes({ lists, addGuard }: ShellApp) {
     const old = shown.data.mode !== 'none' && shown.data.date < today;
     const recipes = old ? shown.data.recipes.filter((recipe) => !recipe.uses.some((use) => (use.expiresAt ?? today) < today))
       : shown.data.recipes;
-    // Online, today's recommendations are on their way by then.
-    if (old && !recipes.length) view = offline ? { kind: 'old-empty' } : view;
+    // Online, today's recommendations are usually on their way by then; but an answer that came back already out of date
+    // (the device's clock a little ahead of the server's around midnight) leaves nothing coming: it can be tried again.
+    const coming = reads.loading || sent.current?.today !== today;
+    if (old && !recipes.length) view = offline ? { kind: 'old-empty' } : coming ? view : { kind: 'error' };
     else view = { kind: 'shown', mode: shown.data.mode, date: shown.data.date, fetchedAt: shown.fetchedAt, recipes, old,
       removed: shown.data.recipes.length - recipes.length, stale: !offline && reads.failed, basis: shown.basis };
   }

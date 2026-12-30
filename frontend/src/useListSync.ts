@@ -254,6 +254,8 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
       // Without a network there is nothing to reload, and the server may or may not have applied the change.
       if (isNetworkError(error)) return 'unreachable';
       if (!householdId) return conflict ? 'conflict' : 'failed';
+      // A refused write already says this household's recommendations are no longer ours, even if the reload fails.
+      if (state.cacheOwner && error instanceof ListRequestError && error.status === 403) clearCachedRecipes(state.cacheOwner);
 
       const reloaded = await state.fetchList();
       if (reloaded === 'closed') return 'skipped';
