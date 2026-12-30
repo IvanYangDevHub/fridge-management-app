@@ -4,10 +4,11 @@ import { localDate } from './food';
 import type { FoodItem } from './inventoryApi';
 import { ListRequestError } from './listRequest';
 import { clearCachedRecipes, readCachedRecipes, writeCachedRecipes, type CacheOwner } from './offlineData';
-import { parseRecommendations, readRecommendations, type Recipe, type RecipeMode } from './recipeApi';
+import { parseRecommendations, readBasis, readRecommendations, type Recipe, type RecipeMode, type ShoppingBasis } from './recipeApi';
 import type { ShellApp } from './Shell';
 
-type Shown = { data: { mode: RecipeMode; date: string; recipes: Recipe[] }; fetchedAt: number };
+/** `basis`: the shopping list the answer was worked out with, which its matched shopping IDs hold only while unrenamed. */
+type Shown = { data: { mode: RecipeMode; date: string; recipes: Recipe[] }; fetchedAt: number; basis: ShoppingBasis };
 type Reads = { result: Shown | null; loading: boolean; failed: boolean; denied: boolean };
 /** What the last request was sent with: anything different since is a reason to read again (§3.1). */
 type Sent = { inventory: string; basis: Map<string, string>; today: string; done: number; retry: number };
@@ -18,6 +19,7 @@ type Sent = { inventory: string; basis: Map<string, string>; today: string; done
  */
 export type RecipeView = { kind: 'loading' | 'error' | 'denied' | 'offline-nocache' | 'old-empty' } | {
   kind: 'shown'; mode: RecipeMode; date: string; fetchedAt: number; recipes: Recipe[]; old: boolean; removed: number; stale: boolean;
+  basis: ShoppingBasis;
 };
 
 /** Unused food as the server would see it: any change in it changes what can be cooked. */
@@ -27,7 +29,7 @@ const signatureOf = (items: FoodItem[]) => items.filter((item) => item.status !=
 function cachedResult(owner?: CacheOwner): Shown | null {
   const cached = owner && readCachedRecipes(owner);
   const data = cached && parseRecommendations(cached.data);
-  return data ? { data, fetchedAt: cached.fetchedAt } : null;
+  return data ? { data, fetchedAt: cached.fetchedAt, basis: readBasis(cached.data) } : null;
 }
 
 /**
@@ -71,14 +73,15 @@ export function useRecipes({ lists, addGuard }: ShellApp) {
     controller.current.abort();
     const request = new AbortController();
     controller.current = request;
-    sent.current = { inventory, today, done: done.current, retry: retries,
-      basis: new Map(shopping.entries.map((entry) => [entry.id, entry.name.trim()])) };
+    const basis = new Map(shopping.entries.map((entry) => [entry.id, entry.name.trim()]));
+    sent.current = { inventory, today, done: done.current, retry: retries, basis };
     setReads((current) => ({ ...current, loading: true }));
     readRecommendations(householdId, request.signal).then((data) => {
       if (request.signal.aborted) return;
       const fetchedAt = Date.now();
-      setReads({ result: { data, fetchedAt }, loading: false, failed: false, denied: false });
-      if (owner) writeCachedRecipes(owner, data, fetchedAt);
+      // A failed read later keeps this answer's basis: an entry renamed since never counts as matched (§4.3).
+      setReads({ result: { data, fetchedAt, basis }, loading: false, failed: false, denied: false });
+      if (owner) writeCachedRecipes(owner, { ...data, basis: Object.fromEntries(basis) }, fetchedAt);
     }, (error: unknown) => {
       if (request.signal.aborted) return;
       if (error instanceof ListRequestError && error.status === 403) {
@@ -106,7 +109,7 @@ export function useRecipes({ lists, addGuard }: ShellApp) {
     // Online, today's recommendations are on their way by then.
     if (old && !recipes.length) view = offline ? { kind: 'old-empty' } : view;
     else view = { kind: 'shown', mode: shown.data.mode, date: shown.data.date, fetchedAt: shown.fetchedAt, recipes, old,
-      removed: shown.data.recipes.length - recipes.length, stale: !offline && reads.failed };
+      removed: shown.data.recipes.length - recipes.length, stale: !offline && reads.failed, basis: shown.basis };
   }
 
   const retry = () => setRetries((count) => count + 1);

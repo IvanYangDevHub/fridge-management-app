@@ -283,7 +283,7 @@ test('a refusal drops what was shown and cached, reloads the lists, and only a l
   const server = serve();
   remember(false);
   await renderToday({ userId: 'u1' });
-  expect(readCachedRecipes(owner)).toEqual({ data: server.recipes.home, fetchedAt: NOW.getTime() });
+  expect(readCachedRecipes(owner)).toEqual({ data: { ...(server.recipes.home as object), basis: {} }, fetchedAt: NOW.getTime() });
   const inventoryReads = () => server.calls.filter((call) => call.endsWith('/inventory')).length;
   const before = inventoryReads();
 
@@ -902,7 +902,10 @@ test('a refresh finding the whole batch on the list counts as added; one finding
   expect(detail('tomato-egg').getByText('雞蛋').closest('li')).toHaveTextContent('雞蛋已在採買清單');
   expect(detail('greens-pork').getByRole('button', { name: '重新整理採買清單' })).toBeEnabled();
 
-  fireEvent.click(detail('greens-pork').getByRole('button', { name: '重新整理採買清單' }));
+  // Pressed (and so focused) here, the refresh brings focus back to this recipe's action, not the other one's.
+  const pressed = detail('greens-pork').getByRole('button', { name: '重新整理採買清單' });
+  pressed.focus();
+  fireEvent.click(pressed);
   await settle();
   expect(document.querySelector('.toast')).toHaveTextContent('已把 1 項加入採買清單');
   expect(detail('greens-pork').getByRole('alert')).toHaveTextContent('沒有加入採買清單重新整理後確認一項都沒有加入，請再試一次。');
@@ -953,4 +956,86 @@ test.each([
   await settle();
   expect(saves).toBe(1);
   expect(document.querySelector('.toast')).not.toHaveTextContent('已把');
+});
+
+test('a matched shopping item renamed since no longer covers the ingredient, while the new read waits or after it fails', async () => {
+  const server = serve();
+  server.shopping.home = [{ id: 's3', name: '豬肉絲', completed: false, version: 1 }];
+  server.recipes.home = answer('expiring', [soup, { ...greens, missing: [missing('pork', '梅花肉片', ['s3'])] }, omelette]);
+  await renderToday();
+  open('青江菜炒肉絲');
+  expect(detail('greens-pork').getByText('梅花肉片').closest('li')).toHaveTextContent('梅花肉片已在採買清單清單上是「豬肉絲」');
+
+  // Renamed to milk by the family: the answer still names s3, but it was worked out while s3 was "豬肉絲".
+  server.shopping.home = [{ id: 's3', name: '牛奶', completed: false, version: 2 }];
+  server.recipeAnswers = ['hold'];
+  await poll();
+  expect(section().querySelector('[aria-busy]')).toBeNull();
+  expect(detail('greens-pork').getByRole('checkbox', { name: '梅花肉片' })).toBeChecked();
+  await act(async () => server.held[0].resolve(json({}, 500)));
+  await settle();
+  expect(within(section()).getByText('推薦沒有更新到最新。')).toBeInTheDocument();
+  expect(detail('greens-pork').getByRole('checkbox', { name: '梅花肉片' })).toBeChecked();
+
+  // Adding it is not held back by the renamed item either.
+  fireEvent.click(detail('greens-pork').getByRole('button', { name: '加入採買清單（1 項）' }));
+  await settle();
+  expect(posts(server)).toHaveLength(1);
+  expect(server.shopping.home.map((item) => item.name)).toEqual(['牛奶', '梅花肉片']);
+});
+
+test('cached recommendations keep the shopping names they were worked out with', async () => {
+  const server = serve();
+  remember(false);
+  server.shopping.home = [{ id: 's3', name: '豬肉絲 ', completed: false, version: 1 }];
+  server.recipes.home = answer('expiring', [{ ...greens, missing: [missing('pork', '梅花肉片', ['s3'])] }]);
+  await renderToday({ userId: 'u1' });
+  expect(readCachedRecipes(owner)?.data).toEqual({ ...server.recipes.home as object, basis: { s3: '豬肉絲' } });
+});
+
+test.each([
+  ['with the names they were worked out with, a matched item still counts', { s3: '豬肉絲' }, true],
+  ['without them (an older copy), only a same-named item counts', undefined, false],
+])('opened offline, cached recommendations %s', async (_case, basis, listed) => {
+  serve().offline = true;
+  remember();
+  writeCachedList(owner, 'shopping', [{ id: 's3', name: '豬肉絲', completed: false }], NOW.getTime());
+  writeCachedRecipes(owner, { ...answer('expiring', [{ ...greens, missing: [missing('pork', '梅花肉片', ['s3'])] }]), basis }, NOW.getTime());
+  await renderToday({ userId: 'u1', startOffline: true });
+  open('青江菜炒肉絲');
+  const row = detail('greens-pork').getByText('梅花肉片').closest('li')!;
+  if (listed) expect(row).toHaveTextContent('梅花肉片已在採買清單清單上是「豬肉絲」');
+  else expect(within(row).getByRole('checkbox', { name: '梅花肉片' })).toBeInTheDocument();
+});
+
+test('lists that fail to load for a while keep the cached recommendations; refused, they go', async () => {
+  const server = serve();
+  remember(false);
+  writeCachedRecipes(owner, server.recipes.home, NOW.getTime());
+  server.inventoryStatus = 500;
+  await renderToday({ userId: 'u1' });
+  expect(screen.getByRole('alert')).toHaveTextContent('無法載入清單');
+  expect(readCachedRecipes(owner)).toEqual({ data: server.recipes.home, fetchedAt: NOW.getTime() });
+
+  server.inventoryStatus = 403;
+  fireEvent.click(screen.getByRole('button', { name: '重試' }));
+  await settle();
+  expect(readCachedRecipes(owner)).toBeNull();
+});
+
+test('an addition finishing after focus moved on leaves focus where it is', async () => {
+  const server = serve();
+  server.posts = ['hold'];
+  await renderToday();
+  open('青江菜炒肉絲');
+  const add = detail('greens-pork').getByRole('button', { name: '加入採買清單（1 項）' });
+  add.focus();
+  fireEvent.click(add);
+  await settle();
+  // The keyboard user moved on to another recipe while it was being written.
+  toggle('番茄炒蛋').focus();
+  await act(async () => server.heldPosts[0]());
+  await settle();
+  expect(detail('greens-pork').getByText('缺料都在採買清單了')).toBeInTheDocument();
+  expect(toggle('番茄炒蛋')).toHaveFocus();
 });

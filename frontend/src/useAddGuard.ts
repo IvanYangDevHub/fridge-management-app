@@ -1,6 +1,6 @@
 import { createElement, useEffect, useRef, useState, type RefObject } from 'react';
 import { Link } from 'react-router';
-import { listedAs, type Recipe, type RecipeMissing } from './recipeApi';
+import { listedAs, type Recipe, type RecipeMissing, type ShoppingBasis } from './recipeApi';
 import type { Lists } from './Shell';
 import type { ListToken } from './useListSync';
 
@@ -13,13 +13,14 @@ export type AddResult = { kind: 'saved'; count: number } | { kind: 'failed'; mes
   | { kind: 'partial'; names: string[] } | { kind: 'unreachable' } | { kind: 'unknown' };
 export type AddBusy = { recipeId: string; phase: 'adding' | 'confirming' };
 /** A batch whose result is not known yet: its names may already be on the list, so none of them is sent again. */
-export type UnconfirmedBatch = { recipeId: string; title: string; wanted: RecipeMissing[]; names: string[]; retried: boolean };
+export type UnconfirmedBatch = { recipeId: string; title: string; wanted: RecipeMissing[]; basis: ShoppingBasis; names: string[]; retried: boolean };
 export type AddGuard = {
   busy: AddBusy | null;
   unconfirmed: UnconfirmedBatch[];
   /** Missing ingredient not on the list whose name an unconfirmed batch holds: it waits for a refresh. */
-  waiting: (missing: RecipeMissing) => boolean;
-  add: (recipe: Recipe, wanted: RecipeMissing[]) => Promise<void>;
+  waiting: (missing: RecipeMissing, basis: ShoppingBasis) => boolean;
+  /** `basis`: the shopping list the recipe was recommended with, which its matched shopping IDs hold for (§4.3). */
+  add: (recipe: Recipe, wanted: RecipeMissing[], basis: ShoppingBasis) => Promise<void>;
   /** Reads the shopping list again and settles every unconfirmed batch with what it holds. */
   resync: (recipeId: string) => Promise<void>;
   /** Set by the today page while it is shown: results go there, otherwise into a toast (§5.5). */
@@ -68,7 +69,7 @@ export function useAddGuard(lists: Lists): AddGuard {
     token.current = null;
   }, [lists.scope.householdId]);
 
-  const waiting = (missing: RecipeMissing) => !listedAs(missing, listsNow.current.shopping.entries)
+  const waiting = (missing: RecipeMissing, basis: ShoppingBasis) => !listedAs(missing, listsNow.current.shopping.entries, basis)
     && unconfirmedNow.current.some((batch) => batch.names.includes(missing.name.trim()));
 
   /** Successes are told in a toast; anything else goes to the today page, or into a toast while it is not shown. */
@@ -82,22 +83,22 @@ export function useAddGuard(lists: Lists): AddGuard {
   }
 
   /** What the list read last says about `wanted`. */
-  function resultOf(wanted: RecipeMissing[], message: string | null): AddResult {
+  function resultOf(wanted: RecipeMissing[], basis: ShoppingBasis, message: string | null): AddResult {
     const current = listsNow.current.shopping.current();
-    const added = wanted.filter((missing) => listedAs(missing, current));
+    const added = wanted.filter((missing) => listedAs(missing, current, basis));
     if (added.length === wanted.length) return { kind: 'saved', count: added.length };
     return added.length ? { kind: 'partial', names: added.map((missing) => missing.name) } : { kind: 'failed', message };
   }
 
-  async function add(recipe: Recipe, wanted: RecipeMissing[]) {
+  async function add(recipe: Recipe, wanted: RecipeMissing[], basis: ShoppingBasis) {
     const { connection, shopping } = listsNow.current;
-    if (connection.readOnly || busyNow.current || !wanted.length || recipe.missing.some(waiting)) return;
+    if (connection.readOnly || busyNow.current || !wanted.length || recipe.missing.some((missing) => waiting(missing, basis))) return;
     const started = epoch.current;
     const batchToken = shopping.token();
     let message = '';
     begin(recipe.id, 'adding');
     try {
-      const outcome = await shopping.update((current) => [...current, ...wanted.filter((missing) => !listedAs(missing, current))
+      const outcome = await shopping.update((current) => [...current, ...wanted.filter((missing) => !listedAs(missing, current, basis))
         .map((missing) => ({ id: crypto.randomUUID(), name: missing.name, completed: false }))],
       { silent: true, onError: (reason) => { message = reason; } });
       if (started !== epoch.current || outcome === 'skipped') return;
@@ -109,11 +110,11 @@ export function useAddGuard(lists: Lists): AddGuard {
       if (read === 'closed' || started !== epoch.current) return;
       if (read !== 'applied') {
         token.current = batchToken;
-        keep([...unconfirmedNow.current, { recipeId: recipe.id, title: recipe.title, wanted,
+        keep([...unconfirmedNow.current, { recipeId: recipe.id, title: recipe.title, wanted, basis,
           names: wanted.map((missing) => missing.name.trim()), retried: false }]);
         return report(recipe.id, recipe.title, { kind: 'unknown' });
       }
-      report(recipe.id, recipe.title, resultOf(wanted, outcome === 'conflict' ? CONFLICT_MESSAGE : message));
+      report(recipe.id, recipe.title, resultOf(wanted, basis, outcome === 'conflict' ? CONFLICT_MESSAGE : message));
     } finally {
       if (started === epoch.current) end();
     }
@@ -138,7 +139,7 @@ export function useAddGuard(lists: Lists): AddGuard {
         listsNow.current.setToast({ message: '已重新整理採買清單，請回到「今天」確認剛才的加入結果' });
         return;
       }
-      for (const batch of batches) report(batch.recipeId, batch.title, resultOf(batch.wanted, null));
+      for (const batch of batches) report(batch.recipeId, batch.title, resultOf(batch.wanted, batch.basis, null));
     } finally {
       if (started === epoch.current) end();
     }

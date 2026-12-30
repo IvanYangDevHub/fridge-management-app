@@ -86,6 +86,8 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
   const [entries, setEntries] = useState<T[]>([]);
   const [ready, setReady] = useState(false);
   const [loadError, setLoadError] = useState('');
+  /** The newest read was refused (403): unlike any other load error, access to the household is gone. */
+  const [denied, setDenied] = useState(false);
   const [pending, setPending] = useState(false);
   const [unreachable, setUnreachable] = useState(false);
   /** When the shown entries were last read from the server (ms), cached or not. */
@@ -114,6 +116,7 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
     show([]);
     setReady(false);
     setLoadError('');
+    setDenied(false);
     setPending(false);
     setUnreachable(false);
     setFetchedAt(null);
@@ -142,6 +145,7 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
         show(result);
         setReady(true);
         setLoadError('');
+        setDenied(false);
         setUnreachable(false);
         setFetchedAt(now);
         loaded = true;
@@ -173,6 +177,7 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
           setReady(false);
           setUnreachable(false);
           setLoadError((error as Error).message);
+          setDenied(error instanceof ListRequestError && error.status === 403);
         }
         return 'failed';
       }
@@ -362,5 +367,5 @@ export function useListSync<T>({ householdId, code }: ListScope, read: ListRead<
   /** The newest entries, including a save that finished after the last render. */
   const current = () => latest.current;
 
-  return { entries, loadError, pending, ready, unreachable, fetchedAt, update, reload, sync, current, token, apply, syncLatest };
+  return { entries, loadError, denied, pending, ready, unreachable, fetchedAt, update, reload, sync, current, token, apply, syncLatest };
 }

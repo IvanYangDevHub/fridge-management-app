@@ -65,6 +65,18 @@ export async function readRecommendations(householdId: string, signal: AbortSign
   return data;
 }
 
-/** §4.3: the shopping list entry, not bought yet, that already covers `missing` (one the server matched, or the same name). */
-export const listedAs = (missing: RecipeMissing, list: ShoppingItem[]) => list.find((entry) => !entry.completed
-  && (missing.shoppingIds.includes(entry.id) || entry.name.trim() === missing.name.trim()));
+/** The trimmed name of every shopping list entry, by ID, that a recommendation was worked out with. */
+export type ShoppingBasis = ReadonlyMap<string, string>;
+
+/** The basis stored with cached recommendations (`basis` next to them), or an empty one when it is not there or not valid. */
+export function readBasis(value: unknown): ShoppingBasis {
+  const basis = isObject(value) && isObject(value.basis) ? value.basis : {};
+  return new Map(Object.entries(basis).filter((entry): entry is [string, string] => isString(entry[1])));
+}
+
+/**
+ * §4.3: the shopping list entry, not bought yet, that already covers `missing`: one the server matched, as long as it
+ * is still named as in `basis` (the list the recommendation was worked out with), or one of the same name.
+ */
+export const listedAs = (missing: RecipeMissing, list: ShoppingItem[], basis: ShoppingBasis) => list.find((entry) => !entry.completed
+  && ((missing.shoppingIds.includes(entry.id) && basis.get(entry.id) === entry.name.trim()) || entry.name.trim() === missing.name.trim()));

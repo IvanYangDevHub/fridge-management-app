@@ -10,6 +10,8 @@ import type { ReadResult, SaveOutcome, SaveOptions } from './useListSync';
 const egg = { key: 'egg', name: '雞蛋', shoppingIds: [] };
 const scallion = { key: 'scallion', name: '青蔥', shoppingIds: [] };
 const recipe: Recipe = { id: 'tomato-egg', title: '番茄炒蛋', steps: [], uses: [], missing: [egg, scallion], seasonings: [] };
+/** No shopping list entry matched by ID. */
+const none = new Map<string, string>();
 const soup: Recipe = { id: 'egg-soup', title: '蛋花湯', steps: [], uses: [], missing: [egg], seasonings: [] };
 
 function defer<T>() {
@@ -50,9 +52,9 @@ function setup(fake = fakeLists()) {
 test('nothing is sent offline, without anything wanted, or while another addition runs', async () => {
   const { guard, shopping, offline } = setup();
   offline(true);
-  await act(() => guard().add(recipe, [egg]));
+  await act(() => guard().add(recipe, [egg], none));
   offline(false);
-  await act(() => guard().add(recipe, []));
+  await act(() => guard().add(recipe, [], none));
   expect(shopping.update).not.toHaveBeenCalled();
 
   const save = defer<SaveOutcome>();
@@ -60,8 +62,8 @@ test('nothing is sent offline, without anything wanted, or while another additio
   let first!: Promise<void>;
   act(() => {
     // Two presses before React renders again: only the first one starts.
-    first = guard().add(recipe, [egg]);
-    void guard().add(soup, [egg]);
+    first = guard().add(recipe, [egg], none);
+    void guard().add(soup, [egg], none);
   });
   expect(shopping.update).toHaveBeenCalledTimes(1);
   expect(guard().busy).toEqual({ recipeId: 'tomato-egg', phase: 'adding' });
@@ -73,7 +75,7 @@ test('a save adds only what is not on the list yet, under its shopping-list name
   const { guard, shopping, saves, set, setToast } = setup();
   set([{ id: 'x', name: '青蔥', completed: false }]);
   vi.spyOn(crypto, 'randomUUID').mockReturnValue('1-2-3-4-5');
-  await act(() => guard().add(recipe, [egg, scallion]));
+  await act(() => guard().add(recipe, [egg, scallion], none));
   expect(shopping.update.mock.calls[0][1]).toMatchObject({ silent: true });
   expect(saves[0]([{ id: 'x', name: '青蔥', completed: false }])).toEqual([
     { id: 'x', name: '青蔥', completed: false }, { id: '1-2-3-4-5', name: '雞蛋', completed: false },
@@ -84,7 +86,7 @@ test('a save adds only what is not on the list yet, under its shopping-list name
 test('a skipped save tells nothing', async () => {
   const { guard, shopping, setToast } = setup();
   shopping.update.mockResolvedValueOnce('skipped');
-  await act(() => guard().add(recipe, [egg]));
+  await act(() => guard().add(recipe, [egg], none));
   expect(setToast).not.toHaveBeenCalled();
   expect(shopping.syncLatest).not.toHaveBeenCalled();
   expect(guard().busy).toBeNull();
@@ -95,41 +97,41 @@ test('away from the today page, each kind of result is told in a toast', async (
   const told = () => setToast.mock.calls.at(-1)?.[0].message;
 
   shopping.update.mockResolvedValueOnce('failed');
-  await act(() => guard().add(recipe, [egg, scallion]));
+  await act(() => guard().add(recipe, [egg, scallion], none));
   expect(told()).toBe('「番茄炒蛋」的缺料沒有加入，回到「今天」可以再試一次');
 
   shopping.update.mockResolvedValueOnce('failed');
   set([{ id: 'e', name: '雞蛋', completed: false }]);
-  await act(() => guard().add(recipe, [egg, scallion]));
+  await act(() => guard().add(recipe, [egg, scallion], none));
   expect(told()).toBe('「番茄炒蛋」只加入了 1 項，回到「今天」可以加入其餘的');
 
   setToast.mockClear();
   shopping.update.mockResolvedValueOnce('unreachable');
-  await act(() => guard().add(soup, [scallion]));
+  await act(() => guard().add(soup, [scallion], none));
   expect(setToast).not.toHaveBeenCalled();
 
   set([]);
   shopping.update.mockResolvedValueOnce('conflict');
   shopping.syncLatest.mockResolvedValueOnce('stale');
-  await act(() => guard().add(recipe, [egg, scallion]));
+  await act(() => guard().add(recipe, [egg, scallion], none));
   expect(told()).toBe('無法確認「番茄炒蛋」的缺料是否已加入，請回到「今天」重新整理採買清單');
-  expect(guard().unconfirmed).toEqual([{ recipeId: 'tomato-egg', title: '番茄炒蛋', wanted: [egg, scallion], names: ['雞蛋', '青蔥'], retried: false }]);
+  expect(guard().unconfirmed).toEqual([{ recipeId: 'tomato-egg', title: '番茄炒蛋', wanted: [egg, scallion], basis: none, names: ['雞蛋', '青蔥'], retried: false }]);
 });
 
 test('an unconfirmed name holds every recipe that misses it until a refresh settles all batches', async () => {
   const { guard, shopping, setToast, set, offline } = setup();
   shopping.update.mockResolvedValueOnce('failed');
   shopping.syncLatest.mockResolvedValueOnce('failed');
-  await act(() => guard().add(recipe, [egg]));
-  expect(guard().waiting(egg)).toBe(true);
-  expect(guard().waiting(scallion)).toBe(false);
-  await act(() => guard().add(soup, [egg]));
+  await act(() => guard().add(recipe, [egg], none));
+  expect(guard().waiting(egg, none)).toBe(true);
+  expect(guard().waiting(scallion, none)).toBe(false);
+  await act(() => guard().add(soup, [egg], none));
   expect(shopping.update).toHaveBeenCalledTimes(1);
 
   shopping.update.mockResolvedValueOnce('failed');
   shopping.syncLatest.mockResolvedValueOnce('failed');
   const other = { ...soup, id: 'scallion-pancake', title: '蔥油餅', missing: [scallion] };
-  await act(() => guard().add(other, [scallion]));
+  await act(() => guard().add(other, [scallion], none));
   expect(guard().unconfirmed).toHaveLength(2);
 
   // Offline, or with a refresh running, a refresh does nothing.
@@ -151,7 +153,7 @@ test('an unconfirmed name holds every recipe that misses it until a refresh sett
 
   setToast.mockClear();
   set([{ id: 'e', name: '雞蛋', completed: false }]);
-  expect(guard().waiting(egg)).toBe(false);
+  expect(guard().waiting(egg, none)).toBe(false);
   await act(() => guard().resync('tomato-egg'));
   expect(guard().unconfirmed).toEqual([]);
   expect(setToast).toHaveBeenCalledTimes(1);
@@ -162,7 +164,7 @@ test('one batch settled by a refresh away from the page is told like an addition
   const { guard, shopping, setToast } = setup();
   shopping.update.mockResolvedValueOnce('failed');
   shopping.syncLatest.mockResolvedValueOnce('failed');
-  await act(() => guard().add(recipe, [egg]));
+  await act(() => guard().add(recipe, [egg], none));
   await act(() => guard().resync('tomato-egg'));
   expect(setToast).toHaveBeenLastCalledWith({ message: '「番茄炒蛋」的缺料沒有加入，回到「今天」可以再試一次' });
 });
@@ -172,12 +174,12 @@ test('a listener gets every result instead of the toasts, a refresh that failed 
   const heard: [string, AddResult][] = [];
   guard().onResult.current = (id, result) => heard.push([id, result]);
   shopping.update.mockImplementationOnce(async (_change, options) => { options!.onError!('伺服器錯誤 500'); return 'failed'; });
-  await act(() => guard().add(recipe, [egg]));
+  await act(() => guard().add(recipe, [egg], none));
   shopping.update.mockResolvedValueOnce('conflict');
-  await act(() => guard().add(recipe, [egg]));
+  await act(() => guard().add(recipe, [egg], none));
   shopping.update.mockResolvedValueOnce('failed');
   shopping.syncLatest.mockResolvedValueOnce('failed').mockResolvedValueOnce('failed');
-  await act(() => guard().add(soup, [egg]));
+  await act(() => guard().add(soup, [egg], none));
   await act(() => guard().resync('egg-soup'));
   expect(heard).toEqual([
     ['tomato-egg', { kind: 'failed', message: '伺服器錯誤 500' }],
@@ -198,7 +200,7 @@ test('another household drops what the one before is still waiting for', async (
   const save = defer<SaveOutcome>();
   shopping.update.mockReturnValueOnce(save.promise);
   let adding!: Promise<void>;
-  act(() => { adding = guard().add(recipe, [egg]); });
+  act(() => { adding = guard().add(recipe, [egg], none); });
   hook.rerender({ lists: otherLists });
   expect(guard().busy).toBeNull();
   await act(async () => { save.resolve('saved'); await adding; });
@@ -209,7 +211,7 @@ test('another household drops what the one before is still waiting for', async (
     const read = defer<ReadResult>();
     shopping.update.mockResolvedValueOnce('failed');
     shopping.syncLatest.mockReturnValueOnce(read.promise);
-    act(() => { adding = guard().add(recipe, [egg]); });
+    act(() => { adding = guard().add(recipe, [egg], none); });
     await act(async () => {});
     expect(guard().busy).toEqual({ recipeId: 'tomato-egg', phase: 'confirming' });
     if (answer === 'applied') hook.rerender({ lists: fake.lists });
@@ -225,7 +227,7 @@ test('another household ends a refresh, whose late answer changes nothing', asyn
   const { guard, shopping, setToast, hook } = setup(fake);
   shopping.update.mockResolvedValueOnce('failed');
   shopping.syncLatest.mockResolvedValueOnce('failed');
-  await act(() => guard().add(recipe, [egg]));
+  await act(() => guard().add(recipe, [egg], none));
   setToast.mockClear();
   for (const answer of ['closed', 'failed'] as const) {
     const read = defer<ReadResult>();

@@ -4,7 +4,7 @@ import { daysBetween } from './expiryDates';
 import { expiry } from './food';
 import type { FoodItem } from './inventoryApi';
 import { formatUpdated, lockProps, useWriteLock } from './offline';
-import { listedAs, type Recipe, type RecipeMissing, type RecipeMode } from './recipeApi';
+import { listedAs, type Recipe, type RecipeMissing, type RecipeMode, type ShoppingBasis } from './recipeApi';
 import type { ShellApp } from './Shell';
 import { icons } from './ui';
 import type { AddResult } from './useAddGuard';
@@ -45,13 +45,18 @@ export default function TodayRecipes({ app, active }: { app: ShellApp; active: F
   const [unchecked, setUnchecked] = useState<string[]>([]);
   const [feedback, setFeedback] = useState<Record<string, Feedback>>({});
   const heading = useRef<HTMLHeadingElement>(null);
-  /** The recipe whose addition just ended: its action takes focus once it is shown. */
+  /** The recipe whose addition just ended with focus still on its action: that action takes focus once it is shown. */
   const focusAction = useRef<string | null>(null);
   const { onResult } = app.addGuard;
 
   useLayoutEffect(() => {
     onResult.current = (recipeId, result) => {
-      focusAction.current = recipeId;
+      // Only focus still on that recipe's action, or lost when it was replaced, goes back to it: a user who moved on to
+      // something else while waiting keeps their place.
+      const active = document.activeElement as HTMLElement;
+      if (active === document.body || active.closest<HTMLElement>('[data-recipe-action]')?.dataset.recipeAction === recipeId) {
+        focusAction.current = recipeId;
+      }
       setFeedback((all) => {
         const { [recipeId]: _previous, ...others } = all;
         return result.kind === 'saved' || result.kind === 'unknown' ? others : { ...others, [recipeId]: result };
@@ -138,11 +143,11 @@ export default function TodayRecipes({ app, active }: { app: ShellApp; active: F
               })}</span>
               {icons.down}
             </button></h3>
-            {expanded && <RecipeDetail app={app} recipe={recipe} today={today} unchecked={unchecked} feedback={feedback[recipe.id]}
+            {expanded && <RecipeDetail app={app} recipe={recipe} basis={view.basis} today={today} unchecked={unchecked} feedback={feedback[recipe.id]}
               setChecked={(key, checked) => setUnchecked((keys) => checked ? keys.filter((entry) => entry !== key) : [...keys, key])}
               add={(wanted) => {
                 setFeedback(({ [recipe.id]: _pressed, ...others }) => others);
-                void app.addGuard.add(recipe, wanted);
+                void app.addGuard.add(recipe, wanted, view.basis);
               }} />}
           </li>;
         })}</ul>
@@ -158,15 +163,15 @@ export default function TodayRecipes({ app, active }: { app: ShellApp; active: F
 }
 
 /** §4.2: the steps, the food used, what is missing (with boxes to buy it) and the staples it takes. */
-function RecipeDetail({ app, recipe, today, unchecked, feedback, setChecked, add }: {
-  app: ShellApp; recipe: Recipe; today: string; unchecked: string[]; feedback?: Feedback;
+function RecipeDetail({ app, recipe, basis, today, unchecked, feedback, setChecked, add }: {
+  app: ShellApp; recipe: Recipe; basis: ShoppingBasis; today: string; unchecked: string[]; feedback?: Feedback;
   setChecked: (key: string, checked: boolean) => void; add: (wanted: RecipeMissing[]) => void;
 }) {
   const lock = useWriteLock();
   const guard = app.addGuard;
   const { shopping } = app.lists;
   const keyOf = (missing: RecipeMissing) => `${recipe.id}:${missing.key}`;
-  const rows = recipe.missing.map((missing) => ({ missing, listed: listedAs(missing, shopping.entries), waiting: guard.waiting(missing) }));
+  const rows = recipe.missing.map((missing) => ({ missing, listed: listedAs(missing, shopping.entries, basis), waiting: guard.waiting(missing, basis) }));
   const blocked = rows.filter((row) => row.waiting).map((row) => row.missing);
   const paused = blocked.length > 0;
   const choosable = rows.filter((row) => !row.listed && !row.waiting).map((row) => row.missing);

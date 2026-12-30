@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test, vi } from 'vitest';
 import { ListRequestError } from './listRequest';
-import { listedAs, parseRecommendations, readRecommendations } from './recipeApi';
+import { listedAs, parseRecommendations, readBasis, readRecommendations } from './recipeApi';
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
 const recipe = (id: string, extra: Record<string, unknown> = {}) => ({
@@ -84,7 +84,26 @@ test.each([
 
 test('an ingredient is on the list through a matched or same-named item that is not bought yet', () => {
   const missing = { key: 'scallion', name: ' 青蔥 ', shoppingIds: ['s2', 's3'] };
-  expect(listedAs(missing, [{ id: 's2', name: '蔥', completed: false }])?.name).toBe('蔥');
-  expect(listedAs(missing, [{ id: 'x', name: '青蔥', completed: false }])?.id).toBe('x');
-  expect(listedAs(missing, [{ id: 's3', name: '蔥', completed: true }, { id: 'y', name: '青蔥 ', completed: true }])).toBeUndefined();
+  const basis = new Map([['s2', '蔥'], ['s3', '蔥']]);
+  expect(listedAs(missing, [{ id: 's2', name: '蔥', completed: false }], basis)?.name).toBe('蔥');
+  expect(listedAs(missing, [{ id: 'x', name: '青蔥', completed: false }], basis)?.id).toBe('x');
+  expect(listedAs(missing, [{ id: 's3', name: '蔥', completed: true }, { id: 'y', name: '青蔥 ', completed: true }], basis)).toBeUndefined();
+});
+
+test('a matched item counts only while it keeps the name the recommendation was worked out with', () => {
+  const missing = { key: 'tomato', name: '番茄', shoppingIds: ['s1'] };
+  // Renamed to something else since, or matched without a basis to tell its name then: an unrelated item.
+  expect(listedAs(missing, [{ id: 's1', name: '牛奶', completed: false }], new Map([['s1', '牛番茄']]))).toBeUndefined();
+  expect(listedAs(missing, [{ id: 's1', name: '牛番茄', completed: false }], new Map())).toBeUndefined();
+  // Spaces around the name are not a rename.
+  expect(listedAs(missing, [{ id: 's1', name: ' 牛番茄 ', completed: false }], new Map([['s1', '牛番茄']]))?.id).toBe('s1');
+  // A same-named item needs no basis.
+  expect(listedAs(missing, [{ id: 's9', name: '番茄', completed: false }], new Map())?.id).toBe('s9');
+});
+
+test('the basis cached with recommendations is read back, keeping only named entries', () => {
+  expect(readBasis({ basis: { s1: '牛番茄', s2: 3 } })).toEqual(new Map([['s1', '牛番茄']]));
+  expect(readBasis({ mode: 'none' })).toEqual(new Map());
+  expect(readBasis({ basis: null })).toEqual(new Map());
+  expect(readBasis(null)).toEqual(new Map());
 });
