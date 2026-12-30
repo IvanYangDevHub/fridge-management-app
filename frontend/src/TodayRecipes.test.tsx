@@ -704,6 +704,26 @@ test('a partial failure tells what was added and offers the rest; pressing again
   expect(server.shopping.home.map((item) => item.name)).toEqual(['雞蛋', '青蔥']);
 });
 
+test('a recipe gone from a newer answer drops its message; back again, it offers a fresh addition', async () => {
+  const server = serve();
+  server.posts = [null, 500];
+  await renderToday();
+  open('番茄炒蛋');
+  fireEvent.click(detail('tomato-egg').getByRole('button', { name: '加入採買清單（2 項）' }));
+  await settle();
+  expect(detail('tomato-egg').getByRole('alert')).toHaveTextContent('只加入了 1 項：雞蛋');
+  server.recipes.home = answer('expiring', [soup, greens]);
+  server.shopping.home = [...server.shopping.home, { id: 'f1', name: '豬肉絲', completed: false, version: 1 }];
+  await poll();
+  expect(screen.queryByRole('button', { name: /^番茄炒蛋/ })).not.toBeInTheDocument();
+  server.recipes.home = answer('expiring', [soup, greens, omelette]);
+  server.shopping.home = [...server.shopping.home, { id: 'f2', name: '鹽', completed: false, version: 1 }];
+  await poll();
+  open('番茄炒蛋');
+  expect(detail('tomato-egg').queryByRole('alert')).not.toBeInTheDocument();
+  expect(detail('tomato-egg').getByRole('button', { name: '加入採買清單（1 項）' })).toBeInTheDocument();
+});
+
 test.each([
   ['a server error', 500, '伺服器錯誤 500，請再試一次。'],
   ['a conflict', 409, '清單已被其他成員更新，請再試一次。'],

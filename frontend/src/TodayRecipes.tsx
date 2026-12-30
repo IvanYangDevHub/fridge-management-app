@@ -91,6 +91,7 @@ export default function TodayRecipes({ app, active }: { app: ShellApp; active: F
     shownIds.current = ids;
     if (!gone.length) return;
     setOpen((current) => current.filter((id) => !gone.includes(id)));
+    setFeedback((all) => Object.fromEntries(Object.entries(all).filter(([id]) => !gone.includes(id))));
     if (focused.current !== null && gone.includes(focused.current) && document.activeElement === document.body) heading.current!.focus();
   }, [ids.join('\n')]);
   // Focus lost some other way (a control inside a recipe removed) no longer belongs to that recipe.
