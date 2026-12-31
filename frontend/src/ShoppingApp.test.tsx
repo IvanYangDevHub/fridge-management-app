@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
@@ -142,7 +142,7 @@ test('retrying recipe additions after a partial failure keeps the committed item
   await userEvent.click(await findRole('button', { name: /鮮奶濃湯/ }));
   await userEvent.click(getRole('button', { name: '加入採買清單（2 項）' }));
   expect(await screen.findByText('只加入了 1 項：洋蔥')).toBeInTheDocument();
-  expect(getRole('button', { name: '加入剩下 1 項' })).toHaveFocus();
+  await waitFor(() => expect(getRole('button', { name: '加入剩下 1 項' })).toHaveFocus());
   expect(screen.queryByText(/加入採買清單$/, { selector: '[role=status] *' })).not.toBeInTheDocument();
   await openTab('採買');
   expect(await findRole('checkbox', { name: '洋蔥' })).toBeInTheDocument();

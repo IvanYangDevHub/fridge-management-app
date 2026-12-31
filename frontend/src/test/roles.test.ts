@@ -3,7 +3,7 @@
 // because Testing Library decides it; the only addition is a pre-filter that leaves out elements that cannot have
 // the name. So every case is checked against `getByRole` itself: same element found, or both fail.
 import { afterEach, describe, expect, it } from 'vitest';
-import { configure, getConfig, screen } from '@testing-library/react';
+import { configure, getConfig, screen, within } from '@testing-library/react';
 import { findRole, getRole, narrowed, type RoleOptions } from './roles';
 
 function page(html: string) {
@@ -153,6 +153,50 @@ describe('name matchers and the pre-filter', () => {
     expect(container.querySelector('button')!.textContent).toBe('Save');
     expect(narrowed(document.body, 'Nothing').querySelector('button')).toBeNull();
     expect(narrowed(document.body, undefined)).toBe(document.body);
+  });
+});
+
+describe('what the pre-filter leaves to Testing Library whole (Codex review 3)', () => {
+  // Each regular expression is new for each query: a sticky one keeps lastIndex, so reusing it would compare
+  // queries that start from different states.
+  it('a sticky regular expression: buttons X, A, X and /X/y give what getByRole gives (P3 1)', () => {
+    page('<button>X</button><button>A</button><button>X</button>');
+    const expected = screen.queryAllByRole('button', { name: /X/y });
+    expect(expected).toHaveLength(2);
+    expect(() => getRole('button', { name: /X/y })).toThrow(/Found 2 elements/);
+    expect(() => screen.getByRole('button', { name: /X/y })).toThrow(/multiple elements/);
+    const sticky = /X/y;
+    expect(narrowed(document.body, sticky)).toBe(document.body);
+  });
+
+  it('a global regular expression is passed through unfiltered and gives what getByRole gives', () => {
+    page('<button>X</button><button>A</button><button>Y</button>');
+    expect(narrowed(document.body, /X/g)).toBe(document.body);
+    expect(getRole('button', { name: /A/g })).toBe(screen.getByRole('button', { name: /A/g }));
+    expect(() => getRole('button', { name: /X|Y/g })).toThrow(/Found 2 elements/);
+    expect(screen.queryAllByRole('button', { name: /X|Y/g })).toHaveLength(2);
+  });
+
+  it('a button in a shadow tree named by a <slot> from assigned light-DOM nodes gives what getByRole gives (P3 2)', () => {
+    page('<div id="host">XYZ</div>');
+    const host = document.getElementById('host')!;
+    host.attachShadow({ mode: 'open' }).innerHTML = '<section><button><slot></slot></button></section>';
+    const section = host.shadowRoot!.firstElementChild!;
+    const expected = within(section as HTMLElement).getByRole('button', { name: 'XYZ' });
+    expect(getRole('button', { name: 'XYZ' }, section)).toBe(expected);
+    expect(narrowed(section, 'XYZ')).toBe(section);
+  });
+
+  it('a container that is, or holds, a shadow host is passed through unfiltered', () => {
+    page('<section id="s"><button>Save</button><div id="host">Load</div></section>');
+    const host = document.getElementById('host')!;
+    host.attachShadow({ mode: 'open' }).innerHTML = '<button><slot></slot></button>';
+    const section = document.getElementById('s')!;
+    expect(narrowed(section, 'Save')).toBe(section);
+    expect(narrowed(host, 'Load')).toBe(host);
+    expect(getRole('button', { name: 'Save' }, section)).toBe(within(section).getByRole('button', { name: 'Save' }));
+    expect(() => getRole('button', { name: 'Load' }, section)).toThrow(/Unable to find/);
+    expect(within(section).queryAllByRole('button', { name: 'Load' })).toHaveLength(0);
   });
 });
 

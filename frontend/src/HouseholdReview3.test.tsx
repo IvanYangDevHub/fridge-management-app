@@ -267,7 +267,7 @@ test('R3-03: the offline guide\'s heading, focused by going offline, gives way t
   await fire('online');
   expect(await screen.findByText('kazu@example.com')).toBeInTheDocument();
   expect(guide()).toBeNull();
-  expect(getRole('heading', { level: 1 })).toHaveFocus();
+  await waitFor(() => expect(getRole('heading', { level: 1 })).toHaveFocus());
 });
 
 test('R3-03: focus the family moved away from the offline guide stays where it is when the connection is back', async () => {

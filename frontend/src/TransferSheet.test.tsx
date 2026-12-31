@@ -324,7 +324,7 @@ test('409 keeps every change; refreshing merges the newest list, and the batch i
   expect(notice).toHaveTextContent('有 2 件剛被家人改過，這次沒有入庫');
   expect(within(notice).getByText('鮮奶')).toBeInTheDocument();
   expect(within(notice).getByText('豆腐')).toBeInTheDocument();
-  expect(notice).toHaveFocus();
+  await waitFor(() => expect(notice).toHaveFocus());
   expect(within(card('鮮奶')).getByText('家人剛改過這筆')).toBeInTheDocument();
   expect(button('+14天', card('鮮奶'))).toHaveAttribute('aria-pressed', 'true');
   expect(submitButton()).toBeDisabled();
@@ -340,7 +340,7 @@ test('409 keeps every change; refreshing merges the newest list, and the batch i
   server.shoppingGet = null;
   fireEvent.click(button('重新整理採買清單'));
   expect(await screen.findByText('採買清單已更新，你的修改都保留了')).toBeInTheDocument();
-  expect(document.getElementById('transfer-notice')).toHaveFocus();
+  await waitFor(() => expect(document.getElementById('transfer-notice')).toHaveFocus());
   expect(screen.getByText('「豆腐」已被家人移除或改回待買，這次不會轉入。')).toBeInTheDocument();
   expect(screen.getByLabelText('品名', { selector: `#${CSS.escape(card('全脂鮮奶').querySelector('input.field')!.id)}` })).toHaveValue('全脂鮮奶');
   expect(button('+14天', card('全脂鮮奶'))).toHaveAttribute('aria-pressed', 'true');
@@ -383,7 +383,7 @@ test('no answer means unknown: sending stays locked until both lists are read ag
   expect(error).toHaveTextContent('無法確認是否已入庫');
   expect(error).toHaveTextContent('伺服器沒有正常回應。你的修改都還在。');
   expect(error).not.toHaveTextContent('沒有入庫');
-  expect(error).toHaveFocus();
+  await waitFor(() => expect(error).toHaveFocus());
   expect(within(card('鮮奶')).getByText('上次送出的結果未確認')).toBeInTheDocument();
   expect(submitButton()).toBeDisabled();
   expect(screen.getByText('請先重新確認目前的清單，避免重複加入。')).toBeInTheDocument();

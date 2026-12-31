@@ -125,7 +125,7 @@ test('the account shows the portrait, name and read-only e-mail, and saves a new
   await user.type(field, '  小葵ちゃん  {Enter}');
   expect(await within(account).findByText('個人資料已儲存，已套用到所有家庭。')).toBeInTheDocument();
   expect(puts(server).map((call) => call.body)).toEqual([{ displayName: '小葵ちゃん', avatarId: 'tomato' }]);
-  expect(getRole('button', { name: '編輯個人資料' }, account)).toHaveFocus();
+  await waitFor(() => expect(getRole('button', { name: '編輯個人資料' }, account)).toHaveFocus());
   expect(within(account).getByText('小葵ちゃん', { selector: 'strong' })).toBeInTheDocument();
   expect(account.querySelector('svg.portrait circle')).toHaveAttribute('fill', '#ffe1d1');
   const row = await ownListItem();
@@ -202,12 +202,12 @@ test('a profile save keeps the draft through 400, a server error and a retry, an
   await user.type(field, '!');
   await user.click(getRole('button', { name: '儲存' }, account));
   expect(await within(account).findByRole('alert')).toHaveTextContent('請檢查輸入內容後再試一次。');
-  expect(field).toHaveFocus();
+  await waitFor(() => expect(field).toHaveFocus());
   expect(field).toHaveValue('小葵!');
 
   await user.click(getRole('button', { name: '儲存' }, account));
   const failure = await within(account).findByText('無法儲存個人資料，請再試一次。');
-  expect(failure).toHaveFocus();
+  await waitFor(() => expect(failure).toHaveFocus());
   // Typing after a failure keeps the message until the next attempt.
   await user.type(field, '?');
   expect(within(account).getByText('無法儲存個人資料，請再試一次。')).toBeInTheDocument();
@@ -455,7 +455,8 @@ test.each([
   await user.click(getRole('button', { name: '編輯個人資料' }, account));
   await user.type(within(account).getByLabelText('顯示名稱'), 'X');
   await user.click(getRole('button', { name: '儲存' }, account));
-  expect(await within(account).findByText('無法儲存個人資料，請再試一次。')).toHaveFocus();
+  await within(account).findByText('無法儲存個人資料，請再試一次。');
+  await waitFor(() => expect(within(account).getByText('無法儲存個人資料，請再試一次。')).toHaveFocus());
   expect(within(account).getByLabelText('顯示名稱')).toHaveValue('小葵X');
   expect(within(account).getByText('小葵', { selector: 'strong' })).toBeInTheDocument();
   expect(screen.queryByText('別人')).toBeNull();

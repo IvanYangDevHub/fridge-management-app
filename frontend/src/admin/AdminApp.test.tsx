@@ -902,6 +902,8 @@ test('缺欄位、字串都不授權，錯誤可重試，帳號變更需重新�
   get=()=>json({...admin,userId:'other'});
   click('重試');
   await screen.findByText('登入帳號已變更');
+  // The account Gate is a new mount (AdminEntry's key): its `offline` listener is added in the effects pass that focuses the title.
+  await waitFor(() => expect(document.getElementById('gate-title')).toHaveFocus());
   expectOfflineDataCleared();
   connection(false);
   expect(button('重新載入')).toBeDisabled();
@@ -1992,7 +1994,7 @@ test.each([200,500])('操作回饋仍在時刷新 %s 不搶走關閉詳情焦點
   get = path => path.endsWith(id) ? pending.promise : handle(path);
   send();
   await screen.findByText('正在重新整理畫面…');
-  expect(document.getElementById('feedback')).toHaveFocus();
+  await waitFor(() => expect(document.getElementById('feedback')).toHaveFocus());
   const close = button('關閉詳情');
   close.focus();
   await act(async () => pending.resolve(json(user,status)));
@@ -2257,7 +2259,7 @@ test.each(['same','changed','failed'] as const)('焦點在主按鈕時斷線移�
   } else if (outcome === 'changed') {
     await screen.findByText('項目狀態已變更，已取消原本的確認');
     expect(document.getElementById('confirm')).toBeNull();
-    expect(document.getElementById('feedback')).toHaveFocus();
+    await waitFor(() => expect(document.getElementById('feedback')).toHaveFocus());
   } else {
     await waitFor(() => expect(status).toHaveTextContent('無法取得最新狀態'));
     expect(status).toBeVisible();

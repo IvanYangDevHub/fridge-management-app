@@ -373,7 +373,7 @@ test('empty household recheck excludes denial, announces, and visibility discove
   api.context.households = [home];
   show();
   await screen.findByText('授權的家庭');
-  expect(title()).toHaveFocus();
+  await waitFor(() => expect(title()).toHaveFocus());
 });
 
 test('failed account switch keeps the selected household after refresh', async () => {

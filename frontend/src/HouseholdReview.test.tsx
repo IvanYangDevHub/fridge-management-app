@@ -327,7 +327,7 @@ test('MF-02: a write in any card holds every other write, the household list rel
   await act(async () => finish(json({ id: 'invite', email: 'mom@example.com', expiresAt: '2030-01-08T08:00:00Z', token: 'token-x' }, 201)));
   expect(await screen.findByLabelText('邀請連結')).toBeInTheDocument();
   expect(getRole('button', { name: '產生 LINE 綁定指令' })).toBeEnabled();
-  expect(getRole('button', { name: '登出' })).toBeEnabled();
+  await waitFor(() => expect(getRole('button', { name: '登出' })).toBeEnabled());
 });
 
 test('MF-02: an AuthApp step holds every card write; an MCP token being generated holds writes but not switching households', async () => {
@@ -713,7 +713,7 @@ test('MF-05: a claim answered 200 instead of 201 is no claim', async () => {
   await ready();
   await user.click(getRole('button', { name: '認領舊家庭' }));
   expect(await screen.findByText('無法認領舊家庭，請再試一次。')).toBeInTheDocument();
-  expect(getRole('button', { name: '認領舊家庭' })).toBeEnabled();
+  await waitFor(() => expect(getRole('button', { name: '認領舊家庭' })).toBeEnabled());
 });
 
 // ── MF-06 ──────────────────────────────────────────────────────────────────────────────────────────────────────────

@@ -16,7 +16,8 @@
  * asked for because a character the name needs appears nowhere the name can be built from. Such an element would be
  * dropped by Testing Library's name check anyway, so leaving it out changes no result, only skips computing its name.
  * Whenever that cannot be told without the name algorithm (no name asked for, a function or a regular expression
- * that is not plain text, CSS pseudo-elements that can add text), nothing is left out.
+ * that is not plain text, CSS pseudo-elements that can add text), or the answer could depend on the elements left
+ * out or on text outside the light DOM (a sticky or global regular expression, a shadow tree), nothing is left out.
  *
  * Use them for an element a test expects to be there. Claims that something is absent (`queryByRole(...)).toBeNull()`)
  * and counts (`getAllByRole`) can use them too, but read more plainly with Testing Library's own queries.
@@ -84,10 +85,25 @@ function couldMatch(element: Element, needed: string[]): boolean {
 }
 
 /**
+ * A sticky or global regular expression carries `lastIndex` from one candidate to the next (Testing Library resets it
+ * only for a global one, only after a match), so whether one element matches can depend on the elements tried before
+ * it (Codex review 3, P3 1). Leaving any out could change the answer.
+ */
+const keepsState = (name: NameMatcher) => name instanceof RegExp && (name.sticky || name.global);
+
+/**
+ * Inside a shadow tree, or with one below, a name can come from where `nameSources` does not look (the nodes
+ * assigned to a `<slot>`, Codex review 3, P3 2), so nothing is left out.
+ */
+const touchesShadowTree = (container: Element) => container.getRootNode() instanceof ShadowRoot
+  || container.shadowRoot !== null || [...container.querySelectorAll('*')].some((element) => element.shadowRoot);
+
+/**
  * `container`, as Testing Library's queries see it, with the elements that cannot have the name asked for taken out.
  * Testing Library still applies its own role selector, and every check after it, to what is left.
  */
 export function narrowed(container: Element, name: NameMatcher): Element {
+  if (keepsState(name) || touchesShadowTree(container)) return container;
   const needed = name === undefined || getConfig().computedStyleSupportsPseudoElements ? undefined : literals(name);
   if (!needed) return container; // nothing can be ruled out without computing names
   const elements = (selector: string) =>

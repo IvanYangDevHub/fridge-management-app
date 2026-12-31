@@ -131,7 +131,7 @@ test('an owner renames the household everywhere it is named; a member only sees 
   fireEvent.change(within(current).getByLabelText('家庭名稱'), { target: { value: '木村家' } });
   await user.keyboard('{Enter}');
   expect(await within(current).findByText('家庭名稱已儲存。')).toBeInTheDocument();
-  expect(getRole('button', { name: '編輯家庭名稱' }, current)).toHaveFocus();
+  await waitFor(() => expect(getRole('button', { name: '編輯家庭名稱' }, current)).toHaveFocus());
   expect(within(current).getByText('木村家', { selector: 'strong' })).toBeInTheDocument();
   expect(getRole('option', { name: '木村家（擁有者）' })).toBeInTheDocument();
   expect(getRole('link', { name: '木村家' })).toHaveClass('household-chip');
@@ -154,7 +154,7 @@ test('a rename 403 closes the editor, says so and reads the household list again
   await user.type(within(current).getByLabelText('家庭名稱'), '!');
   await user.click(getRole('button', { name: '儲存' }, current));
   const notice = await screen.findByText('權限已變更，請重新載入家庭。');
-  expect(notice).toHaveFocus();
+  await waitFor(() => expect(notice).toHaveFocus());
   await screen.findByLabelText('目前家庭');
   expect(sent(server, 'GET', '/api/households')).toHaveLength(2);
   expect(screen.queryByLabelText('家庭名稱')).toBeNull();
@@ -203,7 +203,8 @@ test('a label saved after ownership moved elsewhere checks permissions again ins
   server.households[0].role = 'member';
   server.members.home = [ownRow('member'), { ...kazu, role: 'owner' }];
   await user.type(within(members).getByLabelText('我的角色標籤'), '媽媽{Enter}');
-  expect(await screen.findByText('權限已變更，請重新載入家庭。')).toHaveFocus();
+  await screen.findByText('權限已變更，請重新載入家庭。');
+  await waitFor(() => expect(screen.getByText('權限已變更，請重新載入家庭。')).toHaveFocus());
   expect(screen.queryByText('角色標籤已儲存。')).toBeNull();
   const again = await section('成員');
   expect(await within(again).findByText('kazu@example.com')).toBeInTheDocument();
@@ -225,7 +226,8 @@ test('a label saved after ownership came to the account checks permissions again
   server.households[1].role = 'owner';
   server.members.cottage = [ownRow('owner'), kazu];
   await user.type(within(members).getByLabelText('我的角色標籤'), '媽媽{Enter}');
-  expect(await screen.findByText('權限已變更，請重新載入家庭。')).toHaveFocus();
+  await screen.findByText('權限已變更，請重新載入家庭。');
+  await waitFor(() => expect(screen.getByText('權限已變更，請重新載入家庭。')).toHaveFocus());
   const again = await section('成員');
   expect(await findRole('button', { name: '移除成員' }, again)).toBeInTheDocument();
   expect(getRole('button', { name: '刪除家庭' }, again)).toBeInTheDocument();
@@ -242,7 +244,8 @@ test('a management write refused with 403 drops the confirmation and checks perm
   server.members.home = [ownRow('member'), { ...kazu, role: 'owner' }];
   await user.click(getRole('button', { name: '移除成員' }, members));
   await user.click(getRole('button', { name: '確認移除成員' }, members));
-  expect(await screen.findByText('權限已變更，請重新載入家庭。')).toHaveFocus();
+  await screen.findByText('權限已變更，請重新載入家庭。');
+  await waitFor(() => expect(screen.getByText('權限已變更，請重新載入家庭。')).toHaveFocus());
   expect(screen.queryByText('無法移除成員，請再試一次。')).toBeNull();
   const again = await section('成員');
   expect(await within(again).findByText('kazu@example.com')).toBeInTheDocument();
@@ -273,7 +276,8 @@ test.each(['refused', 'disagreeing'])('once a %s roster is settled by the re-rea
   server.members.home = [ownRow('member'), { ...kazu, role: 'owner' }];
   await user.click(getRole('button', { name: '移除成員' }, members));
   await user.click(getRole('button', { name: '確認移除成員' }, members));
-  expect(await screen.findByText('權限已變更，請重新載入家庭。')).toHaveFocus();
+  await screen.findByText('權限已變更，請重新載入家庭。');
+  await waitFor(() => expect(screen.getByText('權限已變更，請重新載入家庭。')).toHaveFocus());
   await waitFor(() => expect(sent(server, 'GET', '/api/households')).toHaveLength(3));
   const again = await section('成員');
   expect(await findRole('button', { name: '退出家庭' }, again)).toBeInTheDocument();
@@ -310,7 +314,7 @@ test('every member sets, changes and clears their own label for this household o
   fireEvent.change(field, { target: { value: '🥚'.repeat(20) } });
   await user.click(getRole('button', { name: '儲存' }, members));
   expect(await within(members).findByText('角色標籤已儲存。')).toBeInTheDocument();
-  expect(getRole('button', { name: '編輯角色標籤' }, members)).toHaveFocus();
+  await waitFor(() => expect(getRole('button', { name: '編輯角色標籤' }, members)).toHaveFocus());
   const own = screen.getByText('aoi@example.com', { selector: 'li p' }).closest('li')!;
   expect(within(own).getByText('🥚'.repeat(20))).toHaveTextContent('角色標籤：' + '🥚'.repeat(20));
   // The own row carries no management buttons, even for the owner.
@@ -638,7 +642,7 @@ test('creating another household opens on request, can be cancelled, and refuses
   expect(screen.queryByRole('alert')).toBeNull();
   await user.click(getRole('button', { name: '建立家庭' }));
   expect(await screen.findByLabelText('目前家庭')).toHaveValue('new');
-  expect(screen.getByLabelText('目前家庭')).toHaveFocus();
+  await waitFor(() => expect(screen.getByLabelText('目前家庭')).toHaveFocus());
   expect(sent(server, 'POST', '/api/households')[0].body).toEqual({ name: '🏠'.repeat(100) });
 });
 
@@ -672,7 +676,7 @@ test('while a save is in flight every other write waits, and leaving the page or
 
   await act(async () => finish(json({ id: 'home', name: '木村家的冰箱!', role: 'owner' })));
   expect(await screen.findByText('家庭名稱已儲存。', { selector: '.hint' })).toBeInTheDocument();
-  expect(getRole('button', { name: '登出' })).toBeEnabled();
+  await waitFor(() => expect(getRole('button', { name: '登出' })).toBeEnabled());
   await user.click(getRole('button', { name: '更新' }));
   expect(sw.update).toHaveBeenCalledWith(true);
   expect(sent(server, 'POST', '/api/households/legacy/claim')).toHaveLength(0);
@@ -946,7 +950,8 @@ test('leaving the last household moves focus to the household name to create one
   await screen.findByText('kazu@example.com');
   await user.click(getRole('button', { name: '退出家庭' }));
   await user.click(getRole('button', { name: '確認退出家庭' }));
-  expect(await screen.findByLabelText('家庭名稱')).toHaveFocus();
+  await screen.findByLabelText('家庭名稱');
+  await waitFor(() => expect(screen.getByLabelText('家庭名稱')).toHaveFocus());
   expect(screen.getByText('建立一個家庭，或請家人傳邀請連結給你。')).toBeInTheDocument();
   expect(getRole('heading', { name: '帳號' })).toBeInTheDocument();
 });
@@ -1072,7 +1077,8 @@ test('a late refused roster keeps a household being created, which waits until p
   expect(field).toHaveFocus();
 
   await act(async () => held.roster!(empty(403)));
-  expect(await screen.findByText('權限已變更，請重新載入家庭。')).toHaveFocus();
+  await screen.findByText('權限已變更，請重新載入家庭。');
+  await waitFor(() => expect(screen.getByText('權限已變更，請重新載入家庭。')).toHaveFocus());
   expect(screen.getByLabelText('家庭名稱')).toBe(field);
   expect(field).toHaveValue('海邊小屋');
   // Creating waits for the check, by the button and by submitting the form directly.
@@ -1108,7 +1114,8 @@ test.each(['rename', 'role'])('a late refused roster still drops the household\'
     server.handle = (call) => call.method === 'PUT' ? empty(403) : undefined;
     await user.click(getRole('button', { name: '儲存' }));
   }
-  expect(await screen.findByText('權限已變更，請重新載入家庭。')).toHaveFocus();
+  await screen.findByText('權限已變更，請重新載入家庭。');
+  await waitFor(() => expect(screen.getByText('權限已變更，請重新載入家庭。')).toHaveFocus());
   expect(await screen.findByText('kazu@example.com')).toBeInTheDocument();
   expect(screen.queryByLabelText('家庭名稱')).toBeNull();
   expect(screen.queryByLabelText('我的角色標籤')).toBeNull();
@@ -1382,7 +1389,8 @@ test.each([
   await user.click(getRole('button', { name: entry }));
   fireEvent.change(screen.getByLabelText(label), { target: { value: '新值' } });
   await user.click(getRole('button', { name: '儲存' }));
-  expect(await screen.findByText(failure)).toHaveFocus();
+  await screen.findByText(failure);
+  await waitFor(() => expect(screen.getByText(failure)).toHaveFocus());
   expect(screen.getByLabelText(label)).toHaveValue('新值');
   expect(screen.queryByText('別人的家')).toBeNull();
   expect(screen.queryByText('別人')).toBeNull();
