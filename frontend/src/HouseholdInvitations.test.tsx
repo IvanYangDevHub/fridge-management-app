@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import HouseholdApp from './HouseholdApp';
 import HouseholdInvitations from './HouseholdInvitations';
 import styles from './styles.css?raw';
+import { getRole, findRole } from './test/roles';
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 const expiresAt = '2030-01-08T08:00:00Z';
@@ -56,12 +57,12 @@ const setExecCommand = (execCommand: unknown) =>
   Object.defineProperty(document, 'execCommand', { value: execCommand, configurable: true });
 
 const linkField = () => screen.getByLabelText<HTMLInputElement>('邀請連結');
-const copyButton = () => screen.getByRole('button', { name: '複製邀請連結' });
-const shareButton = () => screen.getByRole('button', { name: '分享邀請連結' });
+const copyButton = () => getRole('button', { name: '複製邀請連結' });
+const shareButton = () => getRole('button', { name: '分享邀請連結' });
 const shownLabel = () => copyButton().querySelector('.copy-label')!.textContent;
 const liveRegion = () => document.querySelector('.invite-link [aria-live="polite"]')!;
 const shownMessage = () => document.querySelector('.invite-link .line-copy-status');
-const reloadButton = () => screen.getByRole('button', { name: '重新載入待處理邀請' });
+const reloadButton = () => getRole('button', { name: '重新載入待處理邀請' });
 
 // userEvent waits on real timers, so clicks after the fake timers start go through fireEvent.
 async function press(button: HTMLElement) {
@@ -75,7 +76,7 @@ async function settle() {
 
 async function createInvitation() {
   fireEvent.change(screen.getByLabelText('受邀者的 Google Email'), { target: { value: 'family@gmail.com' } });
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '建立邀請' })); });
+  await act(async () => { fireEvent.click(getRole('button', { name: '建立邀請' })); });
   await settle();
 }
 
@@ -88,9 +89,9 @@ async function openWithLink(alone = false) {
   const view = render(alone ? <HouseholdInvitations householdId="home" householdName={householdName} />
     : <RouterProvider router={createMemoryRouter(
       [{ path: '*', element: <HouseholdApp preferredHouseholdId="home" /> }], { initialEntries: ['/household'] })} />);
-  await user.click(await screen.findByRole('button', { name: '管理家庭邀請' }));
+  await user.click(await findRole('button', { name: '管理家庭邀請' }));
   await user.type(await screen.findByLabelText('受邀者的 Google Email'), 'family@gmail.com');
-  await user.click(screen.getByRole('button', { name: '建立邀請' }));
+  await user.click(getRole('button', { name: '建立邀請' }));
   expect(await screen.findByLabelText('邀請連結')).toHaveValue(firstLink);
   vi.useFakeTimers();
   return view;
@@ -124,7 +125,7 @@ describe('the invitation link layout', () => {
     await openWithLink();
     const container = linkField().closest('.invite-link')!;
     expect(container.firstElementChild).toBe(linkField().closest('label'));
-    const group = within(container as HTMLElement).getByRole('group', { name: '邀請連結操作' });
+    const group = getRole('group', { name: '邀請連結操作' }, container as HTMLElement);
     expect(group).toHaveClass('invite-link-actions');
     expect(within(group).getAllByRole('button').map((button) => button.getAttribute('aria-label')))
       .toEqual(['複製邀請連結', '分享邀請連結']);
@@ -165,8 +166,8 @@ describe('the pending invitation rows (#57)', () => {
     existing = [{ id: 'long', email, expiresAt }];
     const user = userEvent.setup();
     render(<HouseholdInvitations householdId="home" householdName={householdName} />);
-    await user.click(await screen.findByRole('button', { name: '管理家庭邀請' }));
-    const button = await screen.findByRole('button', { name: '撤銷邀請' });
+    await user.click(await findRole('button', { name: '管理家庭邀請' }));
+    const button = await findRole('button', { name: '撤銷邀請' });
     const row = button.closest('li')!;
     expect(row).toHaveClass('item', 'invite-row');
     expect(row.firstElementChild).toHaveClass('invite-row-body');
@@ -414,7 +415,7 @@ describe('sharing the invitation link', () => {
     }],
     ['creating a new invitation', createInvitation],
     ['revoking the shown invitation', async () => {
-      await press(screen.getByRole('button', { name: /撤銷/ }));
+      await press(getRole('button', { name: /撤銷/ }));
       await settle();
       await createInvitation();
     }],
@@ -566,13 +567,13 @@ describe('copy and share feedback', () => {
     await press(copyButton());
 
     const rows = screen.getAllByRole('listitem');
-    await press(within(rows[0]).getByRole('button', { name: '撤銷邀請' }));
+    await press(getRole('button', { name: '撤銷邀請' }, rows[0]));
     await settle();
     expect(screen.queryByText('older@gmail.com')).toBeNull();
     expect(linkField()).toHaveValue(firstLink);
     expect(shownLabel()).toBe('已複製');
 
-    await press(screen.getByRole('button', { name: '撤銷邀請' }));
+    await press(getRole('button', { name: '撤銷邀請' }));
     await settle();
     expect(screen.queryByLabelText('邀請連結')).toBeNull();
     expect(screen.getByText('目前沒有待處理的邀請。')).toBeInTheDocument();
@@ -588,8 +589,8 @@ describe('copy and share feedback', () => {
     const user = userEvent.setup();
     render(<RouterProvider router={createMemoryRouter(
       [{ path: '*', element: <HouseholdApp preferredHouseholdId="home" /> }], { initialEntries: ['/household'] })} />);
-    await user.click(await screen.findByRole('button', { name: '管理家庭邀請' }));
-    await user.click(await screen.findByRole('button', { name: '撤銷邀請' }));
+    await user.click(await findRole('button', { name: '管理家庭邀請' }));
+    await user.click(await findRole('button', { name: '撤銷邀請' }));
     expect(await screen.findByText('目前沒有待處理的邀請。')).toBeInTheDocument();
     expect(screen.queryByLabelText('邀請連結')).toBeNull();
   });

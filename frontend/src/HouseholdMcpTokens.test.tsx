@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import styles from './styles.css?raw';
 import HouseholdMcpTokens from './HouseholdMcpTokens';
 import { HouseholdScopeContext, type Draft, type HouseholdScope } from './householdScope';
+import { getRole } from './test/roles';
 
 const path = '/api/households/home/mcp-tokens';
 const createdAt = '2026-12-21T03:15:42Z';
@@ -19,7 +20,7 @@ const writeText = vi.fn<(text: string) => Promise<void>>();
 const reload = vi.fn();
 const reply = (status: number, data?: unknown) => fetcher.mockResolvedValueOnce(new Response(JSON.stringify(data), { status }));
 const rows = (...items: (typeof old | ReturnType<typeof token>)[]) => reply(200, items);
-const button = (name: string) => screen.getByRole('button', { name });
+const button = (name: string) => getRole('button', { name });
 const input = () => screen.getByPlaceholderText('例如 Grok Bot');
 const title = () => screen.getByText('已建立的 Token');
 const revoke = (id: number) => `撤銷「Bot」的 Token，前綴 fd_mcp_000${id}`;
@@ -128,7 +129,7 @@ test('serializes POST, shows the secret once, copies absolute URL and real JSON,
   expect(fetcher).toHaveBeenCalledTimes(2);
   expect(fetcher).toHaveBeenLastCalledWith(path, expect.objectContaining({ method: 'POST', body: '{"name":"Bot"}' }));
   await finish(201, issued);
-  expect(screen.getByRole('heading', { name: /的 Token 已產生/ })).toHaveFocus();
+  expect(getRole('heading', { name: /的 Token 已產生/ })).toHaveFocus();
   expect(screen.getByRole('region')).toHaveAccessibleName('「Bot」的 Token 已產生');
   expect(screen.getAllByRole('listitem')[0]).toHaveTextContent('剛建立');
   expect(screen.getByText('2／10 把')).toBeVisible();

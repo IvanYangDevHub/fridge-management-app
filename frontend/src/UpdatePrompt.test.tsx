@@ -3,6 +3,7 @@ import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import AuthApp from './AuthApp';
+import { getRole, findRole } from './test/roles';
 
 const sw = vi.hoisted(() => ({
   options: undefined as { onNeedRefresh?: () => void } | undefined,
@@ -40,10 +41,10 @@ afterEach(() => {
 
 async function openWithUpdate() {
   render(<AuthApp />);
-  await screen.findByRole('heading', { name: '庫存' });
+  await findRole('heading', { name: '庫存' });
   expect(screen.queryByRole('region', { name: '版本更新' })).not.toBeInTheDocument();
   act(() => sw.options!.onNeedRefresh!());
-  return screen.getByRole('region', { name: '版本更新' });
+  return getRole('region', { name: '版本更新' });
 }
 
 test('a waiting new version shows a light prompt above the "+" that does not take focus', async () => {
@@ -58,7 +59,7 @@ test('a waiting new version shows a light prompt above the "+" that does not tak
 
 test('"稍後" hides the prompt for as long as the app stays open', async () => {
   const prompt = await openWithUpdate();
-  fireEvent.click(screen.getByRole('button', { name: '稍後' }));
+  fireEvent.click(getRole('button', { name: '稍後' }));
   expect(prompt).not.toBeInTheDocument();
   act(() => sw.options!.onNeedRefresh!());
   expect(screen.queryByRole('region', { name: '版本更新' })).not.toBeInTheDocument();
@@ -69,7 +70,7 @@ test('"稍後" hides the prompt for as long as the app stays open', async () => 
 test('"更新" lets the new version take over once, however often it is pressed', async () => {
   await openWithUpdate();
   vi.useFakeTimers();
-  const button = screen.getByRole('button', { name: '更新' });
+  const button = getRole('button', { name: '更新' });
   button.focus();
   await act(async () => fireEvent.click(button));
   fireEvent.click(button);
@@ -88,7 +89,7 @@ test.each([
   await openWithUpdate();
   vi.useFakeTimers();
   arrange();
-  const button = screen.getByRole('button', { name: '更新' });
+  const button = getRole('button', { name: '更新' });
   button.focus();
   await act(async () => fireEvent.click(button));
   await act(async () => vi.advanceTimersByTimeAsync(wait));
@@ -110,7 +111,7 @@ test.each([
 test('leaving the app while an update waits to take over cancels the wait', async () => {
   await openWithUpdate();
   vi.useFakeTimers();
-  await act(async () => fireEvent.click(screen.getByRole('button', { name: '更新' })));
+  await act(async () => fireEvent.click(getRole('button', { name: '更新' })));
   cleanup();
   await act(async () => vi.advanceTimersByTimeAsync(10_000));
   expect(document.querySelector('.update-error')).toBeNull();

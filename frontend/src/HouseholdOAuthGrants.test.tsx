@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, expect, test, vi } from 'vitest';
 import HouseholdOAuthGrants from './HouseholdOAuthGrants';
 import { UNAUTHORIZED_EVENT } from './network';
+import { getRole } from './test/roles';
 
 const grant = { grantId: 'abcdefgh1', clientName: 'App', clientId: '12345678-a', createdAt: '2026-01-01T12:00:00Z',
   lastUsedAt: null, expiresAt: '2099-01-01T00:00:00Z', scopes: ['mcp'] };
@@ -11,7 +12,7 @@ const second = { ...grant, grantId: 'abcdefgh2', clientName: 'App\u202e', expire
 const third = { ...grant, grantId: 'third', createdAt: '2025-01-01T00:00:00Z', expiresAt: null };
 const json = (value: unknown) => Response.json(value);
 const status = (code: number) => new Response(null, { status: code });
-const button = (name: string) => screen.getByRole('button', { name });
+const button = (name: string) => getRole('button', { name });
 const title = () => screen.getByRole('heading');
 const initialList = (rows: unknown[]) => vi.fn().mockResolvedValueOnce(json(rows))
   .mockResolvedValueOnce(json({ userId: 'me' }));

@@ -4,6 +4,7 @@ import { act, cleanup, render, screen, waitFor, within } from '@testing-library/
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import AuthApp from './AuthApp';
+import { getRole, findRole } from './test/roles';
 
 const phaseTwo = { mode: 'phase-two', googleClientId: 'test-google-client' };
 const owner = { userId: 'owner-id', email: 'owner@gmail.com', canClaimLegacy: true };
@@ -36,7 +37,7 @@ test('a failed connection shows an error with a retry', async () => {
   render(<AuthApp />);
   expect(screen.getByText('正在連線…')).toBeInTheDocument();
   expect(await screen.findByRole('alert')).toHaveTextContent('無法連線到鮮日子。');
-  await userEvent.click(screen.getByRole('button', { name: '重試' }));
+  await userEvent.click(getRole('button', { name: '重試' }));
   expect(await screen.findByLabelText('家庭配對碼')).toBeInTheDocument();
 });
 
@@ -61,7 +62,7 @@ test('loads the Google button only when needed and reports a rejected credential
     .mockResolvedValueOnce(response(401))
     .mockResolvedValueOnce(response(401)));
   render(<AuthApp />);
-  await screen.findByRole('heading', { name: '登入' });
+  await findRole('heading', { name: '登入' });
   const script = await waitFor(() => {
     const element = document.querySelector('script[src="https://accounts.google.com/gsi/client"]');
     expect(element).toBeInTheDocument();
@@ -69,7 +70,7 @@ test('loads the Google button only when needed and reports a rejected credential
   });
   installGoogle();
   await act(async () => script.dispatchEvent(new Event('load')));
-  await userEvent.click(screen.getByRole('button', { name: '使用 Google 登入' }));
+  await userEvent.click(getRole('button', { name: '使用 Google 登入' }));
   expect(await screen.findByText('Google 登入失敗，請再試一次。')).toBeInTheDocument();
 });
 
@@ -77,7 +78,7 @@ test('retry reloads Google sign-in when the Google global lacks the identity API
   vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(json(phaseTwo)).mockResolvedValueOnce(response(401)));
   vi.stubGlobal('google', { accounts: {} });
   render(<AuthApp />);
-  await screen.findByRole('heading', { name: '登入' });
+  await findRole('heading', { name: '登入' });
   const selector = 'script[src="https://accounts.google.com/gsi/client"]';
   // The script is added once the sign-in card mounts, which may be a moment after its heading under load.
   const first = await waitFor(() => {
@@ -90,21 +91,21 @@ test('retry reloads Google sign-in when the Google global lacks the identity API
 
   const stale = first!.cloneNode();
   document.body.append(stale);
-  await userEvent.click(screen.getByRole('button', { name: '重試' }));
+  await userEvent.click(getRole('button', { name: '重試' }));
   expect(first).not.toBeInTheDocument();
   expect(stale).not.toBeInTheDocument();
   const scripts = document.querySelectorAll(selector);
   expect(scripts).toHaveLength(1);
   installGoogle();
   await act(async () => scripts[0].dispatchEvent(new Event('load')));
-  expect(screen.getByRole('button', { name: '使用 Google 登入' })).toBeInTheDocument();
+  expect(getRole('button', { name: '使用 Google 登入' })).toBeInTheDocument();
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
 test.each(['error', 'load'])('reports a failed Google script on %s', async (eventName) => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(json(phaseTwo)).mockResolvedValueOnce(response(401)));
   render(<AuthApp />);
-  await screen.findByRole('heading', { name: '登入' });
+  await findRole('heading', { name: '登入' });
   const script = await waitFor(() => {
     const element = document.querySelector('script[src="https://accounts.google.com/gsi/client"]');
     expect(element).toBeInTheDocument();
@@ -112,7 +113,7 @@ test.each(['error', 'load'])('reports a failed Google script on %s', async (even
   });
   await act(async () => script.dispatchEvent(new Event(eventName)));
   expect(await screen.findByRole('alert')).toHaveTextContent('無法載入 Google 登入，請再試一次。');
-  await userEvent.click(screen.getByRole('button', { name: '重試' }));
+  await userEvent.click(getRole('button', { name: '重試' }));
   expect(script.isConnected).toBe(false);
 });
 
@@ -129,7 +130,7 @@ test.each([
     .mockResolvedValueOnce(json([]))
     .mockResolvedValueOnce(response(status)));
   render(<AuthApp />);
-  await userEvent.click(await screen.findByRole('button', { name: '認領舊家庭' }));
+  await userEvent.click(await findRole('button', { name: '認領舊家庭' }));
   expect(await screen.findByText(message)).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '認領舊家庭' }) !== null).toBe(canRetry);
 });
@@ -143,12 +144,12 @@ test('logout can retry after a service failure and clears an already expired ses
     .mockResolvedValueOnce(response(503))
     .mockResolvedValueOnce(response(401)));
   render(<AuthApp />);
-  await userEvent.click(await screen.findByRole('button', { name: '登出' }));
+  await userEvent.click(await findRole('button', { name: '登出' }));
   expect(await screen.findByText('登出失敗，請再試一次。')).toBeInTheDocument();
-  const account = screen.getByRole('heading', { name: '帳號' }).closest('section')!;
+  const account = getRole('heading', { name: '帳號' }).closest('section')!;
   expect(within(account).getByText('owner@gmail.com')).toBeInTheDocument();
-  await userEvent.click(screen.getByRole('button', { name: '登出' }));
-  expect(await screen.findByRole('button', { name: '使用 Google 登入' })).toBeInTheDocument();
+  await userEvent.click(getRole('button', { name: '登出' }));
+  expect(await findRole('button', { name: '使用 Google 登入' })).toBeInTheDocument();
 });
 
 test('the shipped entry point checks the cutover phase', async () => {

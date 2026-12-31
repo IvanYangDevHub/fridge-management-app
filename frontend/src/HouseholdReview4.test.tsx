@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import AuthApp from './AuthApp';
 import { NETWORK_ERROR_EVENT } from './network';
 import { readCachedList, writeCachedList } from './offlineData';
+import { getRole, findRole } from './test/roles';
 
 vi.mock('virtual:pwa-register', () => ({ registerSW: () => vi.fn() }));
 
@@ -78,7 +79,7 @@ async function openOffline(sent: () => boolean, failed: number) {
   const networkErrors = vi.fn();
   window.addEventListener(NETWORK_ERROR_EVENT, networkErrors);
   render(<AuthApp />);
-  expect(await screen.findByRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
+  expect(await findRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
   await waitFor(() => {
     expect(sent()).toBe(true);
     expect(networkErrors).toHaveBeenCalledTimes(failed);
@@ -181,7 +182,7 @@ test('R4-01: a new reconnect starts at once after a request\'s network error, wi
   // The guide's retry is free again and starts a reconnect of its own, which checks the session again.
   const user = userEvent.setup();
   const before = server.calls.length;
-  await user.click(screen.getByRole('button', { name: '重試' }));
+  await user.click(getRole('button', { name: '重試' }));
   expect(await screen.findByText('kazu@example.com')).toBeInTheDocument();
   const calls = after(server, before);
   expect(calls.slice(0, 2)).toEqual(['GET /api/auth/config', 'GET /api/auth/session']);
@@ -237,11 +238,11 @@ test('R4-01: a reconnect\'s own list read failing still ends it failed, with its
   await openOffline(() => inventories === 1 && shoppings === 1, 2);
   await fire('online');
   await waitFor(() => expect(inventories).toBe(2));
-  await user.click(screen.getByRole('link', { name: '庫存' }));
+  await user.click(getRole('link', { name: '庫存' }));
   expect(await screen.findByText('已恢復連線，但無法更新資料')).toBeInTheDocument();
   // Its retry reads both lists again; the session checked by that reconnect stays checked.
   const before = server.calls.length;
-  await user.click(screen.getByRole('button', { name: '重試' }));
+  await user.click(getRole('button', { name: '重試' }));
   expect(await screen.findByText('已更新至最新資料')).toBeInTheDocument();
   expect(after(server, before)).toEqual(expect.arrayContaining(['GET /api/households/home/inventory', 'GET /api/households/home/shopping']));
   expect(after(server, before)).not.toContain('GET /api/auth/session');

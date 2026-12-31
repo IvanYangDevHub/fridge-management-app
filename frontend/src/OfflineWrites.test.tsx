@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { Shell, useLists } from './Shell';
+import { getRole } from './test/roles';
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
 const soon = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
@@ -109,29 +110,29 @@ test('offline, "用掉" and the "⋯" menu items are locked; the menu still open
   const server = serve();
   await renderAt('/inventory');
   goOffline(server);
-  const use = screen.getByRole('button', { name: '用掉 鮮奶' });
+  const use = getRole('button', { name: '用掉 鮮奶' });
   expectLocked(use);
   fireEvent.click(use);
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  const more = screen.getByRole('button', { name: '更多操作：鮮奶' });
+  const more = getRole('button', { name: '更多操作：鮮奶' });
   expect(more).not.toHaveAttribute('aria-disabled');
   fireEvent.click(more);
   for (const name of ['編輯 鮮奶', '刪除 鮮奶']) {
-    const item = screen.getByRole('menuitem', { name });
+    const item = getRole('menuitem', { name });
     expectLocked(item);
   }
-  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
+  fireEvent.click(getRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
   expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   expect(more).toHaveFocus();
   expect(screen.getByText('鮮奶', { selector: 'strong' })).toBeInTheDocument();
   fireEvent.click(more);
-  fireEvent.click(screen.getByRole('menuitem', { name: '編輯 鮮奶' }));
+  fireEvent.click(getRole('menuitem', { name: '編輯 鮮奶' }));
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   await tick(6000);
   expect(server.writes).toEqual([]);
   // Searching is browsing, so it stays; adding the searched name does not.
-  fireEvent.change(screen.getByRole('searchbox', { name: '搜尋食材' }), { target: { value: '豆腐' } });
-  const addSearched = screen.getByRole('button', { name: '加入「豆腐」' });
+  fireEvent.change(getRole('searchbox', { name: '搜尋食材' }), { target: { value: '豆腐' } });
+  const addSearched = getRole('button', { name: '加入「豆腐」' });
   expectLocked(addSearched);
   fireEvent.click(addSearched);
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -144,9 +145,9 @@ test('online again, the same controls open their panels', async () => {
   goOffline(server);
   await goOnline(server);
   expect(bar()).toHaveTextContent('已更新至最新資料');
-  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: '編輯 鮮奶' }));
-  expect(screen.getByRole('dialog', { name: '編輯食材' })).toBeInTheDocument();
+  fireEvent.click(getRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(getRole('menuitem', { name: '編輯 鮮奶' }));
+  expect(getRole('dialog', { name: '編輯食材' })).toBeInTheDocument();
 });
 
 test('offline on today, "用掉" and adding the missing ingredients are locked', async () => {
@@ -155,19 +156,19 @@ test('offline on today, "用掉" and adding the missing ingredients are locked',
   server.recipes = { mode: 'expiring', date: soon, recipes: [{ id: 'milk-egg', title: '鮮奶蒸蛋', steps: ['蒸。'],
     uses: [{ inventoryId: 'milk', name: '鮮奶', expiresAt: soon }], missing: [{ key: 'salt', name: '鹽', shoppingIds: [] }], seasonings: [] }] };
   await renderAt('/today');
-  fireEvent.click(screen.getByRole('button', { name: /鮮奶蒸蛋/ }));
+  fireEvent.click(getRole('button', { name: /鮮奶蒸蛋/ }));
   goOffline(server);
-  const use = screen.getByRole('button', { name: '用掉 鮮奶' });
+  const use = getRole('button', { name: '用掉 鮮奶' });
   expectLocked(use);
   fireEvent.click(use);
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  const addMissing = screen.getByRole('button', { name: '加入採買清單（1 項）' });
+  const addMissing = getRole('button', { name: '加入採買清單（1 項）' });
   expectLocked(addMissing);
   fireEvent.click(addMissing);
   await settle();
   expect(server.writes).toEqual([]);
   await goOnline(server);
-  fireEvent.click(screen.getByRole('button', { name: '加入採買清單（1 項）' }));
+  fireEvent.click(getRole('button', { name: '加入採買清單（1 項）' }));
   await settle();
   expect(server.writes.length).toBeGreaterThan(0);
 });
@@ -177,7 +178,7 @@ test('offline with an empty inventory, its add button is locked too', async () =
   server.data.home.inventory = [];
   await renderAt('/today');
   goOffline(server);
-  const add = within(screen.getByRole('heading', { name: '冰箱還是空的' }).parentElement!).getByRole('button', { name: '加入食材' });
+  const add = getRole('button', { name: '加入食材' }, getRole('heading', { name: '冰箱還是空的' }).parentElement!);
   expectLocked(add);
   fireEvent.click(add);
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -185,7 +186,7 @@ test('offline with an empty inventory, its add button is locked too', async () =
   server.offline = false;
   await renderAt('/inventory');
   goOffline(server);
-  const inventoryAdd = within(screen.getByRole('heading', { name: '冰箱還是空的' }).parentElement!).getByRole('button', { name: '加入食材' });
+  const inventoryAdd = getRole('button', { name: '加入食材' }, getRole('heading', { name: '冰箱還是空的' }).parentElement!);
   expectLocked(inventoryAdd);
   fireEvent.click(inventoryAdd);
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -195,9 +196,9 @@ test('offline shopping keeps what was typed, never toggles or removes, and sends
   const server = serve();
   await renderAt('/shopping');
   goOffline(server);
-  const field = screen.getByRole('textbox', { name: '新增採買項目' });
+  const field = getRole('textbox', { name: '新增採買項目' });
   fireEvent.change(field, { target: { value: '醬油' } });
-  const add = screen.getByRole('button', { name: '加入' });
+  const add = getRole('button', { name: '加入' });
   expectLocked(add);
   fireEvent.submit(field.closest('form')!);
   fireEvent.click(add);
@@ -205,14 +206,14 @@ test('offline shopping keeps what was typed, never toggles or removes, and sends
   // A duplicate is still pointed out while typing.
   fireEvent.change(field, { target: { value: '鹽' } });
   expect(screen.getByText('清單裡已經有「鹽」')).toBeInTheDocument();
-  const box = screen.getByRole('checkbox', { name: '鹽' });
+  const box = getRole('checkbox', { name: '鹽' });
   expectLocked(box);
   expect(box.closest('label')).toHaveClass('check', 'is-locked');
   // The click is cancelled, so the browser puts the box back (jsdom does not, so only the cancellation is checked).
   expect(fireEvent.click(box)).toBe(false);
   expect(fireEvent.click(screen.getByText('鹽', { selector: 'span' }))).toBe(true);
-  expect(fireEvent.click(screen.getByRole('checkbox', { name: '糖' }))).toBe(false);
-  const remove = screen.getByRole('button', { name: '移除 鹽' });
+  expect(fireEvent.click(getRole('checkbox', { name: '糖' }))).toBe(false);
+  const remove = getRole('button', { name: '移除 鹽' });
   expectLocked(remove);
   fireEvent.click(remove);
   await settle();
@@ -230,9 +231,9 @@ test('a request in flight keeps its native disabled state when the network drops
   const server = serve();
   await renderAt('/shopping');
   server.hang = (_path, init) => init?.method === 'PUT';
-  fireEvent.click(screen.getByRole('checkbox', { name: '鹽' }));
+  fireEvent.click(getRole('checkbox', { name: '鹽' }));
   goOffline(server);
-  const remove = screen.getByRole('button', { name: '移除 鹽' });
+  const remove = getRole('button', { name: '移除 鹽' });
   expect(remove).toBeDisabled();
   expect(remove).not.toHaveAttribute('aria-disabled');
 });
@@ -240,12 +241,12 @@ test('a request in flight keeps its native disabled state when the network drops
 test('a "復原" after using food is a write, so it is locked offline', async () => {
   const server = serve();
   await renderAt('/inventory');
-  fireEvent.click(screen.getByRole('button', { name: '用掉 雞蛋' }));
-  fireEvent.click(screen.getByRole('button', { name: '全部用完' }));
+  fireEvent.click(getRole('button', { name: '用掉 雞蛋' }));
+  fireEvent.click(getRole('button', { name: '全部用完' }));
   await settle();
   expect(toast()).toHaveTextContent('雞蛋 已用完');
   goOffline(server);
-  const undo = within(toast() as HTMLElement).getByRole('button', { name: '復原' });
+  const undo = getRole('button', { name: '復原' }, toast() as HTMLElement);
   expectLocked(undo);
   server.writes = [];
   fireEvent.click(undo);
@@ -257,9 +258,9 @@ test('a "復原" after using food is a write, so it is locked offline', async ()
 test('using food that never gets an answer says it was not saved', async () => {
   const server = serve();
   await renderAt('/inventory');
-  fireEvent.click(screen.getByRole('button', { name: '用掉 雞蛋' }));
+  fireEvent.click(getRole('button', { name: '用掉 雞蛋' }));
   server.offline = true;
-  fireEvent.click(screen.getByRole('button', { name: '全部用完' }));
+  fireEvent.click(getRole('button', { name: '全部用完' }));
   await settle();
   expect(screen.getAllByText('沒有儲存成功，請再試一次。').length).toBeGreaterThan(0);
   expect(bar()).toHaveTextContent('離線模式');
@@ -268,8 +269,8 @@ test('using food that never gets an answer says it was not saved', async () => {
 test('a deletion whose countdown ends offline is not sent and the food comes back', async () => {
   const server = serve();
   await renderAt('/inventory');
-  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
+  fireEvent.click(getRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(getRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
   expect(screen.queryByText('鮮奶', { selector: 'strong' })).not.toBeInTheDocument();
   goOffline(server);
   await tick(5000);
@@ -281,10 +282,10 @@ test('a deletion whose countdown ends offline is not sent and the food comes bac
 test('the undo of a pending deletion stays available offline', async () => {
   const server = serve();
   await renderAt('/inventory');
-  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
+  fireEvent.click(getRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(getRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
   goOffline(server);
-  const undo = within(toast() as HTMLElement).getByRole('button', { name: '復原' });
+  const undo = getRole('button', { name: '復原' }, toast() as HTMLElement);
   expect(undo).not.toHaveAttribute('aria-disabled');
   fireEvent.click(undo);
   expect(toast()).toHaveTextContent('已復原 鮮奶');
@@ -292,8 +293,8 @@ test('the undo of a pending deletion stays available offline', async () => {
 });
 
 async function deleteUnanswered(server: ReturnType<typeof serve>, name: string, path = '/inventory') {
-  fireEvent.click(screen.getByRole('button', { name: `更多操作：${name}` }));
-  fireEvent.click(screen.getByRole('menuitem', { name: `刪除 ${name}` }), { detail: 1 });
+  fireEvent.click(getRole('button', { name: `更多操作：${name}` }));
+  fireEvent.click(getRole('menuitem', { name: `刪除 ${name}` }), { detail: 1 });
   await tick(4999);
   server.offline = true;
   await tick(1);
@@ -309,7 +310,7 @@ test('a deletion sent without an answer shows the food again, marked, then settl
   expect(within(row).getByText('刪除結果待確認')).toHaveClass('row-note');
   expect(toast()).toHaveTextContent('無法確認「鮮奶」是否已刪除，連線後會重新整理清單');
   expect(bar()).toHaveTextContent('離線模式');
-  expectLocked(within(row).getByRole('button', { name: '用掉 鮮奶' }));
+  expectLocked(getRole('button', { name: '用掉 鮮奶' }, row));
   await tick(4999);
   expect(toast()).toHaveTextContent('無法確認「鮮奶」是否已刪除');
   await tick(1);
@@ -336,10 +337,10 @@ test('an unanswered deletion the server never received is unmarked and can be de
 
 async function deleteFromToday(server: ReturnType<typeof serve>) {
   // Today has no menu: delete from the inventory, then come back.
-  fireEvent.click(screen.getByRole('link', { name: '看全部庫存' }));
+  fireEvent.click(getRole('link', { name: '看全部庫存' }));
   await settle();
   await deleteUnanswered(server, '鮮奶');
-  fireEvent.click(screen.getByRole('link', { name: '今天' }));
+  fireEvent.click(getRole('link', { name: '今天' }));
   await settle();
 }
 
@@ -352,7 +353,7 @@ test('a failed sync keeps the unanswered deletion marked; the retry that succeed
   expect(bar()).toHaveTextContent('已恢復連線，但無法更新資料');
   expect(screen.getByText('刪除結果待確認')).toBeInTheDocument();
   server.status = 200;
-  fireEvent.click(within(bar()).getByRole('button', { name: '重試' }));
+  fireEvent.click(getRole('button', { name: '重試' }, bar()));
   await settle();
   expect(screen.queryByText('刪除結果待確認')).not.toBeInTheDocument();
   expect(toast()).toHaveTextContent('「鮮奶」沒有刪除，需要的話請再刪除一次');
@@ -362,12 +363,12 @@ test('two unanswered deletions settled by one sync get one combined message', as
   const server = serve();
   await renderAt('/inventory');
   server.hang = (_path, init) => init?.method === 'DELETE';
-  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
+  fireEvent.click(getRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(getRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
   await tick(5000);
   // The second deletion waits for the first one, still on its way.
-  fireEvent.click(screen.getByRole('button', { name: '更多操作：雞蛋' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 雞蛋' }), { detail: 1 });
+  fireEvent.click(getRole('button', { name: '更多操作：雞蛋' }));
+  fireEvent.click(getRole('menuitem', { name: '刪除 雞蛋' }), { detail: 1 });
   await tick(5000);
   expect(server.held).toHaveLength(1);
   server.hang = null;
@@ -385,8 +386,8 @@ test('two unanswered deletions settled by one sync get one combined message', as
 test('switching households sends a pending deletion through the old household; an unanswered one says where to check', async () => {
   const server = serve();
   await renderAt('/inventory');
-  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
+  fireEvent.click(getRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(getRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
   server.offline = true;
   act(() => switchHousehold('cottage'));
   await settle();
@@ -396,8 +397,8 @@ test('switching households sends a pending deletion through the old household; a
 test('switching households while read-only gives up a pending deletion instead of sending it', async () => {
   const server = serve();
   await renderAt('/inventory');
-  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
+  fireEvent.click(getRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(getRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
   goOffline(server);
   act(() => switchHousehold('cottage'));
   await settle();
@@ -423,7 +424,7 @@ test('a sync failing on the server keeps the lists and offers a retry', async ()
   await goOnline(server);
   expect(bar()).toHaveTextContent('已恢復連線，但無法更新資料目前仍顯示上次的清單，暫時只能瀏覽');
   expect(screen.getByText('鹽', { selector: 'span' })).toBeInTheDocument();
-  expectLocked(screen.getByRole('button', { name: '移除 鹽' }));
+  expectLocked(getRole('button', { name: '移除 鹽' }));
 });
 
 test.each(['/household', '/household/'])('going offline on the household page at %s, whose guide explains it, shows no bar', async (path) => {
@@ -433,7 +434,7 @@ test.each(['/household', '/household/'])('going offline on the household page at
   await settle();
   expect(document.getElementById('offline-status')).toBeNull();
   expect(document.querySelector('.shell')).not.toHaveClass('offline-visible');
-  fireEvent.click(screen.getByRole('link', { name: '庫存' }));
+  fireEvent.click(getRole('link', { name: '庫存' }));
   await settle();
   expect(bar()).toBeInTheDocument();
 });
@@ -443,9 +444,9 @@ test('the bar is not shown on the household page, nor on a list page that has no
   server.offline = true;
   await renderAt('/household');
   expect(document.getElementById('offline-status')).toBeNull();
-  fireEvent.click(screen.getByRole('link', { name: '採買' }));
+  fireEvent.click(getRole('link', { name: '採買' }));
   await settle();
-  expect(screen.getByRole('heading', { name: '目前沒有網路' })).toBeInTheDocument();
+  expect(getRole('heading', { name: '目前沒有網路' })).toBeInTheDocument();
   expect(document.getElementById('offline-status')).toBeNull();
   expect(document.querySelector('.shell')).not.toHaveClass('offline-visible');
 });

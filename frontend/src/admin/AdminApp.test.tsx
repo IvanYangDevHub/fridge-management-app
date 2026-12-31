@@ -12,6 +12,7 @@ import {dt,pct,rangeLabel,shortId,when} from './format';
 import {yScale} from './Overview';
 import {Dashboard} from './Overview';
 import {inviteAction,sessionAction,grantAction,tokenAction,reconcile,outcomeOf} from './actions';
+import { getRole, findRole } from '../test/roles';
 
 const id = '3f496cf5-7f40-497e-a375-34d74631aad0';
 const email = 'ops@example.org';
@@ -82,8 +83,9 @@ function auth(path='/admin/users') {
   return render(<AuthApp/>);
 }
 const click = (text:string) => fireEvent.click(screen.getAllByText(text)[0]);
-const button = (name:string) => screen.getByRole('button',{name});
-const drawer = () => within(document.getElementById('drawer')!);
+const button = (name:string) => getRole('button', {name});
+const drawerElement = () => document.getElementById('drawer')!;
+const drawer = () => within(drawerElement());
 const ask = (index=0) => fireEvent.click(document.querySelectorAll('[data-action]')[index]);
 const send = () => fireEvent.click(document.querySelector('.admin-btn-danger')!);
 const escape = () => fireEvent.keyDown(document,{key:'Escape'});
@@ -507,7 +509,7 @@ test.each([[500,200],[500,500],[200,200],[200,500]])('POST %s 刷新途中關閉
   ask();
   post = () => { detailStatus=500; return json({revokedCount:1},status); };
   send();
-  const retry = await drawer().findByRole('button',{name:status===500?'重新整理狀態':'重新整理'});
+  const retry = await findRole('button', {name:status===500?'重新整理狀態':'重新整理'}, drawerElement());
   expect(drawer().getByText('強制登出全部 Session')).toBeDisabled();
   const deferred = defer();
   get = path => path.endsWith(id) ? deferred.promise : handle(path);
@@ -567,7 +569,7 @@ test('跳到主要內容只移動焦點，不改 hash 或歷史紀錄，撤銷�
   const router = start();
   await screen.findAllByText('小文');
   const [hash,length,key] = [location.hash,history.length,router.state.location.key];
-  const skip = screen.getByRole('link',{name:'跳到主要內容'});
+  const skip = getRole('link', {name:'跳到主要內容'});
   expect(skip).toHaveAttribute('href','#admin-main');
   skip.focus();
   expect(fireEvent.click(skip)).toBe(false);
@@ -680,7 +682,7 @@ test('未登入與過期、重新檢查登入狀態、非管理員不讀取後�
 });
 test('前台入口、已掛載離線、動作中權限移除清除 modal',async () => {
   auth('/household');
-  fireEvent.click(await screen.findByRole('link',{name:'系統管理'}));
+  fireEvent.click(await findRole('link', {name:'系統管理'}));
   await screen.findByText('每日趨勢');
   expect(location.pathname).toBe('/admin');
   click('使用者管理');
@@ -1197,7 +1199,7 @@ test('帶 hint 離線開啟後台，重連時已登出則維持登入要求，�
 });
 test('已登入的前台離線點入口，首次不下載後台資料',async () => {
   auth('/household');
-  const link=await screen.findByRole('link',{name:'系統管理'});
+  const link=await findRole('link', {name:'系統管理'});
   vi.spyOn(navigator,'onLine','get').mockReturnValue(false);
   fireEvent.click(link);
   await offlineGate();
@@ -1208,7 +1210,7 @@ test('已登入的前台離線點入口，首次不下載後台資料',async () 
 });
 test('已知管理員離線進入後台，重連時重新確認已撤銷的權限，不掛載工作台',async () => {
   auth('/household');
-  const link=await screen.findByRole('link',{name:'系統管理'});
+  const link=await findRole('link', {name:'系統管理'});
   vi.spyOn(navigator,'onLine','get').mockReturnValue(false);
   fireEvent.click(link);
   await offlineGate();
@@ -1257,7 +1259,7 @@ test.each([true,false])('登入 profile 完整 %s，缺管理權限補讀',async
   await screen.findByText('登出');
   expect(screen.queryByText('系統管理')).toBeNull();
   await act(async()=>deferred.resolve(json(admin)));
-  await screen.findByRole('link',{name:'系統管理'});
+  await findRole('link', {name:'系統管理'});
 });
 test.each([200,500])('後台 403 後仍處理個人資料回應 %s',async status => {
   google();
@@ -1267,7 +1269,7 @@ test.each([200,500])('後台 403 後仍處理個人資料回應 %s',async status
   get=p=>p.endsWith('/session') ? pending.promise : handle(p);
   click('登入測試');
   pageStatus=403;
-  fireEvent.click(await screen.findByRole('link',{name:'系統管理'}));
+  fireEvent.click(await findRole('link', {name:'系統管理'}));
   await screen.findByText('沒有系統管理權限');
   await act(async()=>pending.resolve(json(admin,status)));
   expect(screen.getByText('沒有系統管理權限')).toBeVisible();
@@ -1408,11 +1410,11 @@ test.each([true,false])('離線開啟抽屜與重試均不要求詳情，重連�
   const requests = () => fetcher.mock.calls.filter(([path]) => path === '/api/admin/users/'+id);
   fireEvent.click(row);
   expect(requests()).toHaveLength(0);
-  fireEvent.click(drawer().getByRole('button',{name:'重新整理'}));
+  fireEvent.click(getRole('button', {name:'重新整理'}, drawerElement()));
   expect(requests()).toHaveLength(0);
   connection(true);
   await drawer().findByText('基本資料');
-  expect(drawer().getByRole('heading',{name:'小文'})).toBeVisible();
+  expect(getRole('heading', {name:'小文'}, drawerElement())).toBeVisible();
   expect(requests()).toHaveLength(1);
 });
 
@@ -1654,7 +1656,7 @@ test.each([
 test('舊查詢的空結果在新搜尋載入中、離線與失敗時無法清除，目前查詢的空結果仍可清除',async () => {
   const router = start('/admin/users?q=none');
   await screen.findByText(/找不到符合「none」/);
-  const panelClear = () => within(document.querySelector<HTMLElement>('.admin-empty')!).getByRole('button',{name:'清除搜尋'});
+  const panelClear = () => getRole('button', {name:'清除搜尋'}, document.querySelector<HTMLElement>('.admin-empty')!);
   expect(panelClear()).not.toHaveAttribute('aria-disabled');
   const pending = defer();
   get = () => pending.promise;
@@ -1813,7 +1815,7 @@ test('詳情格式異常的 200 回應：首次載入顯示失敗，已載入的
   await screen.findByText('無法載入詳情');
   expect(document.getElementById('sync-banner')).toBeInTheDocument();
   detail = structuredClone(user);
-  fireEvent.click(drawer().getByRole('button',{name:'重新整理'}));
+  fireEvent.click(getRole('button', {name:'重新整理'}, drawerElement()));
   await screen.findByText('基本資料');
   await ready();
   detail = {...user,sessions:null} as unknown as UserDetail;
@@ -1836,7 +1838,7 @@ test.each([
   expect(document.getElementById('admin-main')).toBeInTheDocument();
   expect(document.querySelector('[data-action]')).toBeNull();
   detail = structuredClone(view === 'users' ? user : home);
-  fireEvent.click(drawer().getByRole('button',{name:'重新整理'}));
+  fireEvent.click(getRole('button', {name:'重新整理'}, drawerElement()));
   await screen.findByText('基本資料');
   await ready();
 });
@@ -1858,7 +1860,7 @@ test.each([
   detail = view === 'users' ? {...structuredClone(user),sessions:{activeCount:0,nextExpiresAt:null,latestExpiresAt:null}}
     : {...structuredClone(home),inventory:{activeCount:0,expiringSoonCount:0,expiredCount:0,consumedCount:0},
       shopping:{pendingCount:0,completedCount:0},line:{isBound:false,bindingCount:0,boundAt:null}};
-  fireEvent.click(drawer().getByRole('button',{name:'重新整理'}));
+  fireEvent.click(getRole('button', {name:'重新整理'}, drawerElement()));
   await screen.findByText('基本資料');
   expect(screen.queryByText('無法載入詳情')).toBeNull();
 });
@@ -1978,7 +1980,7 @@ test.each([undefined,null,'true'])('撤銷前權限 %j 無法確認，保留前�
   fireEvent.click(button('關閉詳情'));
   history.pushState({},'', '/household');
   fireEvent(window,new PopStateEvent('popstate'));
-  expect(await screen.findByRole('link',{name:'系統管理'})).toBeInTheDocument();
+  expect(await findRole('link', {name:'系統管理'})).toBeInTheDocument();
 });
 
 test.each([200,500])('操作回饋仍在時刷新 %s 不搶走關閉詳情焦點',async status => {
@@ -2057,12 +2059,12 @@ test('預設查詢載入中清除舊空結果，也取消新草稿與其 debounc
   const input = screen.getByRole('searchbox');
   fireEvent.change(input,{target:{value:'draft'}});
   // The empty result on screen belongs to「none」, not the default query now loading: its 清除搜尋 is locked.
-  const stalePanel = within(document.querySelector<HTMLElement>('.admin-empty')!).getByRole('button',{name:'清除搜尋'});
+  const stalePanel = getRole('button', {name:'清除搜尋'}, document.querySelector<HTMLElement>('.admin-empty')!);
   expect(stalePanel).toHaveAttribute('aria-disabled','true');
   fireEvent.click(stalePanel);
   expect(input).toHaveValue('draft');
   // The search box × shares the same clear and still drops the draft and its debounce.
-  fireEvent.click(within(document.querySelector<HTMLElement>('.admin-search')!).getByRole('button',{name:'清除搜尋'}));
+  fireEvent.click(getRole('button', {name:'清除搜尋'}, document.querySelector<HTMLElement>('.admin-search')!));
   expect(input).toHaveValue('');
   expect(input).toHaveFocus();
   await act(() => vi.advanceTimersByTimeAsync(300));
@@ -2278,7 +2280,7 @@ test.each([200,404])('抽屜初次詳情 GET 進行中斷線，離線期間延�
   fetcher.mockClear();
   await act(async () => late.resolve(json({...user,displayName:'舊名字'},status)));
   expect(fetcher).not.toHaveBeenCalled();
-  expect(drawer().getByRole('heading',{name:'無法載入詳情'})).toBeVisible();
+  expect(getRole('heading', {name:'無法載入詳情'}, drawerElement())).toBeVisible();
   expect(drawer().queryByText('基本資料')).toBeNull();
   expect(drawer().queryByText('舊名字')).toBeNull();
   expect(drawer().queryByText('找不到此使用者')).toBeNull();
@@ -2552,7 +2554,7 @@ test('家庭詳情多帶 sessions 等使用者欄位，仍依請求的資源類�
     mcpTokens:[{...home.mcpTokens[0],householdName:'不應出現'}],oauthGrants:[{...home.oauthGrants[0],householdName:'不應出現'}]} as unknown as HouseholdDetail;
   start('/admin/households');
   await open(true);
-  expect(drawer().getByRole('heading',{level:2})).toHaveTextContent('小家庭');
+  expect(getRole('heading', {level:2}, drawerElement())).toHaveTextContent('小家庭');
   expect(drawer().getByText('家庭詳情 · 1 位成員')).toBeVisible();
   expect(drawer().getByText('家庭 ID')).toBeVisible();
   expect(drawer().getByText('庫存與採買彙總')).toBeVisible();
@@ -2567,7 +2569,7 @@ test('家庭詳情多帶 sessions 等使用者欄位，仍依請求的資源類�
 test('使用者詳情依請求的資源類型照常顯示',async () => {
   start('/admin/users');
   await open();
-  expect(drawer().getByRole('heading',{level:2})).toHaveTextContent('小文');
+  expect(getRole('heading', {level:2}, drawerElement())).toHaveTextContent('小文');
   expect(drawer().getByText('使用者詳情 · '+email)).toBeVisible();
   expect(drawer().getByText('使用者 ID')).toBeVisible();
   expect(drawer().getByText('所屬家庭')).toBeVisible();
@@ -2713,13 +2715,13 @@ test.each(['詳情先','清單先'])('重連清單刷新期間開啟抽屜，%s�
     expect(unlocked()).toHaveLength(0);
   }
   await drawer().findByText('資料未能重新整理');
-  expect(drawer().getByRole('heading',{name:'無法載入詳情'})).toBeVisible();
+  expect(getRole('heading', {name:'無法載入詳情'}, drawerElement())).toBeVisible();
   // Details from the unconfirmed round are never shown, so no revocation entry exists to press.
   expect(document.querySelectorAll('[data-action]')).toHaveLength(0);
   expect(document.getElementById('confirm')).toBeNull();
   expect(posts()).toHaveLength(0);
   get = handle;
-  fireEvent.click(drawer().getByRole('button',{name:'重新整理'}));
+  fireEvent.click(getRole('button', {name:'重新整理'}, drawerElement()));
   await ready();
   expect(screen.queryByText('無法載入小文')).toBeNull();
   post = () => json({revokedCount:1});
@@ -2743,14 +2745,14 @@ test('重連清單刷新期間開啟抽屜後再次斷線，晚到的清單與�
     list.resolve(json({page:1,pageSize:20,total:21,items:[rows.users]}));
     info.resolve(json(user));
   });
-  expect(drawer().getByRole('heading',{name:'無法載入詳情'})).toBeVisible();
+  expect(getRole('heading', {name:'無法載入詳情'}, drawerElement())).toBeVisible();
   expect(unlocked()).toHaveLength(0);
   const again = defer();
   get = path => listRead(path) ? again.promise : handle(path);
   connection(true);
   await waitFor(() => expect(detailReads()).toHaveLength(2));
   await act(async () => {});
-  expect(drawer().getByRole('heading',{name:'載入中…'})).toBeVisible();
+  expect(getRole('heading', {name:'載入中…'}, drawerElement())).toBeVisible();
   expect(unlocked()).toHaveLength(0);
   await act(async () => again.resolve(json({page:1,pageSize:20,total:21,items:[rows.users]})));
   await ready();

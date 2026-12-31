@@ -8,6 +8,7 @@ import AuthApp from './AuthApp';
 import { NETWORK_ERROR_EVENT, UNAUTHORIZED_EVENT } from './network';
 import { readCachedList } from './offlineData';
 import { useLists } from './Shell';
+import { getRole, findRole } from './test/roles';
 
 vi.mock('virtual:pwa-register', () => ({ registerSW: () => vi.fn() }));
 
@@ -84,7 +85,7 @@ function serve() {
 }
 const sent = (server: ReturnType<typeof serve>, method: string, path: string) =>
   server.calls.filter((call) => call.method === method && call.path === path);
-const section = async (title: string) => (await screen.findByRole('heading', { name: title })).closest('section')!;
+const section = async (title: string) => (await findRole('heading', { name: title })).closest('section')!;
 const ready = async () => {
   await screen.findByText('kazu@example.com');
   return section('成員');
@@ -109,7 +110,7 @@ function later() {
 }
 const fire = (type: string) => act(async () => { window.dispatchEvent(new Event(type)); });
 const guide = () => screen.queryByRole('heading', { name: '家庭設定需要網路連線' });
-const account = async () => (await screen.findByRole('heading', { name: '帳號' })).closest('section')!;
+const account = async () => (await findRole('heading', { name: '帳號' })).closest('section')!;
 
 beforeEach(() => history.replaceState(null, '', '/household'));
 afterEach(() => {
@@ -147,7 +148,7 @@ test.each([
     }
   };
   render(<AuthApp />);
-  expect(await screen.findByRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
+  expect(await findRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
   await fire('online');
   await waitFor(() => expect(checks).toHaveLength(1));
   // Gone again before the check answers: its answer belongs to a connection that is gone.
@@ -196,12 +197,12 @@ test('R3-01: a sync whose check succeeds just as the network drops again reads n
 test.each([
   ['the profile', async (user: ReturnType<typeof userEvent.setup>) => {
     const card = await account();
-    await user.click(within(card).getByRole('button', { name: '編輯個人資料' }));
+    await user.click(getRole('button', { name: '編輯個人資料' }, card));
     await user.type(within(card).getByLabelText('顯示名稱'), '!');
     return () => within(card).getByLabelText('顯示名稱');
   }],
   ['a household being created', async (user: ReturnType<typeof userEvent.setup>) => {
-    await user.click(await screen.findByRole('button', { name: '建立新家庭' }));
+    await user.click(await findRole('button', { name: '建立新家庭' }));
     await user.type(screen.getByLabelText('家庭名稱'), '海邊小屋');
     return () => screen.getByLabelText('家庭名稱');
   }],
@@ -215,10 +216,10 @@ test.each([
   };
   const user = userEvent.setup();
   render(<AuthApp />);
-  await screen.findByRole('button', { name: '重新驗證權限' });
+  await findRole('button', { name: '重新驗證權限' });
   const field = await open(user);
   refuse = false;
-  await user.click(screen.getByRole('button', { name: '重新驗證權限' }));
+  await user.click(getRole('button', { name: '重新驗證權限' }));
   await waitFor(() => expect(screen.getByText('正在載入家庭…')).toHaveFocus());
   // Back in the kept editor, typing on.
   await user.click(field());
@@ -240,15 +241,15 @@ test('R3-02: a failed permission check still focuses its banner, a kept editor\'
   };
   const user = userEvent.setup();
   render(<AuthApp />);
-  await screen.findByRole('button', { name: '重新驗證權限' });
+  await findRole('button', { name: '重新驗證權限' });
   const card = await account();
-  await user.click(within(card).getByRole('button', { name: '編輯個人資料' }));
+  await user.click(getRole('button', { name: '編輯個人資料' }, card));
   refuse = false;
-  await user.click(screen.getByRole('button', { name: '重新驗證權限' }));
+  await user.click(getRole('button', { name: '重新驗證權限' }));
   await waitFor(() => expect(check).toBeDefined());
   await user.click(within(card).getByLabelText('顯示名稱'));
   await act(async () => check!.answer(empty(500)));
-  await waitFor(() => expect(screen.getByRole('button', { name: '重試' })).toHaveFocus());
+  await waitFor(() => expect(getRole('button', { name: '重試' })).toHaveFocus());
 });
 
 // ── R3-03 ──────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -259,14 +260,14 @@ test('R3-03: the offline guide\'s heading, focused by going offline, gives way t
   render(<AuthApp />);
   const card = await account();
   await ready();
-  await user.click(within(card).getByRole('button', { name: '編輯個人資料' }));
+  await user.click(getRole('button', { name: '編輯個人資料' }, card));
   await user.click(within(card).getByLabelText('顯示名稱'));
   await fire('offline');
   expect(guide()).toHaveFocus();
   await fire('online');
   expect(await screen.findByText('kazu@example.com')).toBeInTheDocument();
   expect(guide()).toBeNull();
-  expect(screen.getByRole('heading', { level: 1 })).toHaveFocus();
+  expect(getRole('heading', { level: 1 })).toHaveFocus();
 });
 
 test('R3-03: focus the family moved away from the offline guide stays where it is when the connection is back', async () => {
@@ -275,7 +276,7 @@ test('R3-03: focus the family moved away from the offline guide stays where it i
   render(<AuthApp />);
   const card = await account();
   await ready();
-  await user.click(within(card).getByRole('button', { name: '編輯個人資料' }));
+  await user.click(getRole('button', { name: '編輯個人資料' }, card));
   await user.click(within(card).getByLabelText('顯示名稱'));
   await fire('offline');
   expect(guide()).toHaveFocus();
@@ -303,13 +304,13 @@ test.each([
   render(<AuthApp />);
   const card = await account();
   await ready();
-  await user.click(within(card).getByRole('button', { name: '編輯個人資料' }));
+  await user.click(getRole('button', { name: '編輯個人資料' }, card));
   await user.type(within(card).getByLabelText('顯示名稱'), '!');
-  await user.click(within(card).getByRole('button', { name: '儲存' }));
+  await user.click(getRole('button', { name: '儲存' }, card));
   // Refused: the sign-in is checked again, and that check is slow.
   await waitFor(() => expect(check).toBeDefined());
   // The family saves again, and this time it lands.
-  await user.click(await within(card).findByRole('button', { name: '重試' }));
+  await user.click(await findRole('button', { name: '重試' }, card));
   expect(await screen.findByText('個人資料已儲存，已套用到所有家庭。', { selector: '.hint' })).toBeInTheDocument();
   expect(within(card).getByText('小葵!')).toBeInTheDocument();
   const focused = document.activeElement;
@@ -332,9 +333,9 @@ test('R3-04: the session check of the latest refused profile save still signs ou
   render(<AuthApp />);
   const card = await account();
   await ready();
-  await user.click(within(card).getByRole('button', { name: '編輯個人資料' }));
+  await user.click(getRole('button', { name: '編輯個人資料' }, card));
   await user.type(within(card).getByLabelText('顯示名稱'), '!');
-  await user.click(within(card).getByRole('button', { name: '儲存' }));
+  await user.click(getRole('button', { name: '儲存' }, card));
   expect(await screen.findByText('登入已過期，請重新登入。')).toBeInTheDocument();
 });
 

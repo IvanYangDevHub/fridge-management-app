@@ -11,6 +11,7 @@ import AuthApp from './AuthApp';
 import HouseholdApp from './HouseholdApp';
 import { Shell, useLists } from './Shell';
 import styles from './styles.css?raw';
+import { getRole, findRole } from './test/roles';
 
 const inventoryPath = '/api/households/home/inventory';
 const shoppingPath = '/api/households/home/shopping';
@@ -27,8 +28,8 @@ function HouseholdLists() {
 }
 const renderAt = (path: string, ui: ReactNode = <HouseholdLists />) =>
   render(<RouterProvider router={createMemoryRouter([{ path: '*', element: ui }], { initialEntries: [path] })} />);
-const link = (name: string) => within(screen.getByRole('navigation', { name: '主要導覽' })).getByRole('link', { name });
-const heading = (name: string) => screen.getByRole('heading', { level: 1, name });
+const link = (name: string) => getRole('link', { name }, getRole('navigation', { name: '主要導覽' }));
+const heading = (name: string) => getRole('heading', { level: 1, name });
 const addFoodButtons = () => screen.getAllByRole('button', { name: '加入食材' }).filter((button) => !button.hasAttribute('aria-expanded'));
 
 afterEach(() => {
@@ -51,11 +52,11 @@ test.each([
   // in each of those gaps slows that render past `findByRole`'s 1 s on a loaded machine. The title is waited for by its
   // text, then checked to be the heading once.
   const title = await screen.findByText('先連線家庭冰箱', { selector: 'h2' });
-  expect(screen.getByRole('heading', { name: '先連線家庭冰箱' })).toBe(title);
+  expect(getRole('heading', { name: '先連線家庭冰箱' })).toBe(title);
   expect(location.pathname + location.search + location.hash).toBe(landing);
   await waitFor(() => expect(document.title).toBe('今天 · 鮮日子'));
 
-  await userEvent.click(screen.getByRole('link', { name: '前往家庭頁' }));
+  await userEvent.click(getRole('link', { name: '前往家庭頁' }));
   expect(location.pathname).toBe('/household');
   expect(screen.getByLabelText('家庭配對碼')).toBeInTheDocument();
 });
@@ -70,7 +71,7 @@ test('tabs change the address, mark the current page, move focus to its title an
   vi.stubGlobal('fetch', fetcher);
   const user = userEvent.setup();
   render(<AuthApp />);
-  expect(await screen.findByRole('button', { name: '用掉 鮮奶' })).toBeInTheDocument();
+  expect(await findRole('button', { name: '用掉 鮮奶' })).toBeInTheDocument();
   await waitFor(() => expect(document.title).toBe('今天 · 鮮日子'));
   expect(heading('今天')).not.toHaveFocus();
   expect(link('今天')).toHaveAttribute('aria-current', 'page');
@@ -93,7 +94,7 @@ test('tabs change the address, mark the current page, move focus to its title an
   expect(document.title).toBe('採買清單 · 鮮日子');
   await user.click(link('家庭'));
   expect(document.title).toBe('家庭 · 鮮日子');
-  expect(screen.getByRole('link', { name: '家庭冰箱' })).toHaveAttribute('href', '/household');
+  expect(getRole('link', { name: '家庭冰箱' })).toHaveAttribute('href', '/household');
 
   // jsdom fires popstate in a task of its own, outside act(): the address changes first, React renders the page as a
   // transition and focuses its title in an effect after that commit. Each step waits for that focus, the last thing
@@ -119,7 +120,7 @@ test('a shared shopping link opens the shopping list directly', async () => {
     return json(path === '/api/shopping' ? [{ id: 's', name: '蒜頭', completed: false }] : []);
   }));
   render(<AuthApp />);
-  expect(await screen.findByRole('checkbox', { name: '蒜頭' })).toBeInTheDocument();
+  expect(await findRole('checkbox', { name: '蒜頭' })).toBeInTheDocument();
   expect(heading('採買清單')).toBeInTheDocument();
   expect(screen.getByText('1 項待買')).toBeInTheDocument();
   await waitFor(() => expect(document.title).toBe('採買清單 · 鮮日子'));
@@ -139,15 +140,15 @@ test('a save conflict stays visible when the family switches pages until it is d
   }));
   const user = userEvent.setup();
   renderAt('/inventory');
-  await user.click(await screen.findByRole('button', { name: '用掉 白米' }));
-  await user.click(await screen.findByRole('button', { name: '全部用完' }));
+  await user.click(await findRole('button', { name: '用掉 白米' }));
+  await user.click(await findRole('button', { name: '全部用完' }));
   expect((await screen.findAllByRole('alert')).some((a) => a.textContent?.includes('「白米」已經換成最新內容'))).toBe(true);
 
   await user.click(link('採買'));
   expect(screen.getByRole('alert')).toHaveTextContent('家人剛更新了這筆，請重新確認');
   await user.click(link('今天'));
   expect(screen.getByRole('alert')).toHaveTextContent('家人剛更新了這筆，請重新確認');
-  await user.click(screen.getByRole('button', { name: '關閉儲存衝突提示' }));
+  await user.click(getRole('button', { name: '關閉儲存衝突提示' }));
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
 
@@ -166,8 +167,8 @@ test.each([inventoryPath, shoppingPath])('when %s cannot load, retry reads the l
   expect(banner).not.toHaveTextContent('伺服器錯誤');
   expect(screen.queryByRole('button', { name: '加入食材' })).not.toBeInTheDocument();
 
-  await user.click(within(banner).getByRole('button', { name: '重試' }));
-  expect(await screen.findByRole('button', { name: '用掉 鮮奶' })).toBeInTheDocument();
+  await user.click(getRole('button', { name: '重試' }, banner));
+  expect(await findRole('button', { name: '用掉 鮮奶' })).toBeInTheDocument();
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   expect(fetcher.mock.calls.filter(([path]) => path === failing)).toHaveLength(2);
 });
@@ -194,7 +195,7 @@ test('the shopping header only counts items once the lists have loaded', async (
   expect(screen.queryByText('沒有待買項目')).not.toBeInTheDocument();
 
   await act(async () => respond());
-  expect(await screen.findByRole('heading', { name: '採買清單是空的' })).toBeInTheDocument();
+  expect(await findRole('heading', { name: '採買清單是空的' })).toBeInTheDocument();
   expect(screen.getByText('沒有待買項目')).toBeInTheDocument();
 });
 
@@ -217,8 +218,8 @@ test('the inventory page has no inline add form and opens the dialog from its he
   expect(screen.getByText('2026-12-15')).toHaveClass('nowrap');
 
   await user.click(toggle);
-  expect(screen.getByRole('dialog', { name: '加入食材' })).toBeInTheDocument();
-  expect(screen.getByRole('textbox', { name: '食材名稱' })).toBeVisible();
+  expect(getRole('dialog', { name: '加入食材' })).toBeInTheDocument();
+  expect(getRole('textbox', { name: '食材名稱' })).toBeVisible();
 });
 
 test('the stylesheet lets the hidden attribute win over component display rules', () => {
@@ -256,19 +257,19 @@ test('inventory search supports Escape, clear, missing results, location empty s
   }));
   const user = userEvent.setup();
   render(<AuthApp />);
-  const search = await screen.findByRole('searchbox', { name: '搜尋食材' });
-  await user.click(screen.getByRole('button', { name: '常溫' }));
+  const search = await findRole('searchbox', { name: '搜尋食材' });
+  await user.click(getRole('button', { name: '常溫' }));
   expect(screen.getByText('白米', { selector: 'strong' })).toBeInTheDocument();
   await user.type(search, '魚');
   expect(screen.getByText(/常溫裡找不到/)).toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: '看全部位置' }));
+  await user.click(getRole('button', { name: '看全部位置' }));
   expect(screen.getByText('魚', { selector: 'strong' })).toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: '清除搜尋' }));
+  await user.click(getRole('button', { name: '清除搜尋' }));
   expect(search).toHaveValue('');
   await user.type(search, '完全沒有');
-  expect(screen.getByRole('heading', { name: '找不到「完全沒有」' })).toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: '加入「完全沒有」' }));
-  expect(screen.getByRole('dialog', { name: '加入食材' })).toBeInTheDocument();
+  expect(getRole('heading', { name: '找不到「完全沒有」' })).toBeInTheDocument();
+  await user.click(getRole('button', { name: '加入「完全沒有」' }));
+  expect(getRole('dialog', { name: '加入食材' })).toBeInTheDocument();
   expect(screen.getByLabelText('食材名稱')).toHaveValue('完全沒有');
 });
 
@@ -281,18 +282,18 @@ test('inventory search Escape clears the URL query and keyboard menu keys wrap f
   }));
   const user = userEvent.setup();
   render(<AuthApp />);
-  const search = await screen.findByRole('searchbox', { name: '搜尋食材' });
+  const search = await findRole('searchbox', { name: '搜尋食材' });
   expect(search).toHaveValue('白');
   fireEvent.keyDown(search, { key: 'Escape' });
   expect(search).toHaveValue('');
-  const trigger = await screen.findByRole('button', { name: '更多操作：白米' });
+  const trigger = await findRole('button', { name: '更多操作：白米' });
   await user.click(trigger);
-  const edit = screen.getByRole('menuitem', { name: '編輯 白米' });
+  const edit = getRole('menuitem', { name: '編輯 白米' });
   fireEvent.keyDown(edit, { key: 'ArrowUp' });
-  expect(screen.getByRole('menuitem', { name: '刪除 白米' })).toHaveFocus();
-  fireEvent.keyDown(screen.getByRole('menuitem', { name: '刪除 白米' }), { key: 'End' });
-  expect(screen.getByRole('menuitem', { name: '刪除 白米' })).toHaveFocus();
-  fireEvent.keyDown(screen.getByRole('menuitem', { name: '刪除 白米' }), { key: 'Home' });
+  expect(getRole('menuitem', { name: '刪除 白米' })).toHaveFocus();
+  fireEvent.keyDown(getRole('menuitem', { name: '刪除 白米' }), { key: 'End' });
+  expect(getRole('menuitem', { name: '刪除 白米' })).toHaveFocus();
+  fireEvent.keyDown(getRole('menuitem', { name: '刪除 白米' }), { key: 'Home' });
   expect(edit).toHaveFocus();
   fireEvent.keyDown(edit, { key: 'Tab' });
   expect(screen.queryByRole('menu')).not.toBeInTheDocument();
@@ -311,8 +312,8 @@ test('the shopping list adds typed items once, ignores blanks and open duplicate
   vi.stubGlobal('fetch', fetcher);
   const user = userEvent.setup();
   renderAt('/shopping');
-  const field = await screen.findByRole('textbox', { name: '新增採買項目' });
-  const add = screen.getByRole('button', { name: '加入' });
+  const field = await findRole('textbox', { name: '新增採買項目' });
+  const add = getRole('button', { name: '加入' });
   expect(field).toHaveAttribute('placeholder', '要買什麼？');
   expect(field).toHaveAttribute('maxLength', '100');
   expect(add).toBeDisabled();
@@ -342,7 +343,7 @@ test('the shopping list adds typed items once, ignores blanks and open duplicate
   expect(await screen.findByText('伺服器錯誤 503')).toBeInTheDocument();
   expect(field).toHaveValue('雞蛋');
   expect(field).toHaveFocus();
-  await user.click(screen.getByRole('button', { name: '關閉' }));
+  await user.click(getRole('button', { name: '關閉' }));
   expect(screen.queryByText('沒有儲存成功')).not.toBeInTheDocument();
 });
 
@@ -354,12 +355,12 @@ test('an empty shopping list explains how to start and keeps bought items in the
   }));
   const user = userEvent.setup();
   renderAt('/shopping');
-  expect(await screen.findByRole('heading', { name: '採買清單是空的' })).toBeInTheDocument();
+  expect(await findRole('heading', { name: '採買清單是空的' })).toBeInTheDocument();
   expect(screen.getByText('沒有待買項目')).toBeInTheDocument();
-  await user.type(screen.getByRole('textbox', { name: '新增採買項目' }), '蒜頭{Enter}');
-  await user.click(await screen.findByRole('checkbox', { name: '蒜頭' }));
+  await user.type(getRole('textbox', { name: '新增採買項目' }), '蒜頭{Enter}');
+  await user.click(await findRole('checkbox', { name: '蒜頭' }));
   expect(await screen.findByText('已買到 1')).toBeInTheDocument();
-  expect(screen.getByRole('checkbox', { name: '蒜頭' })).toBeChecked();
+  expect(getRole('checkbox', { name: '蒜頭' })).toBeChecked();
   expect(screen.getAllByRole('list')).toHaveLength(1);
   expect(screen.getByText('沒有待買項目')).toBeInTheDocument();
 });
@@ -369,13 +370,13 @@ test('today lists at most five urgent foods and hands the rest to the inventory 
   vi.stubGlobal('fetch', vi.fn(async (path: string) => path === recipesPath ? noRecipes() : json(path === inventoryPath ? urgent : [])));
   const user = userEvent.setup();
   renderAt('/today');
-  expect(await screen.findByRole('button', { name: '用掉 甲' })).toBeInTheDocument();
+  expect(await findRole('button', { name: '用掉 甲' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '用掉 己' })).not.toBeInTheDocument();
   expect(screen.getByText('6', { selector: '.stat.alert strong' })).toBeInTheDocument();
 
-  await user.click(screen.getByRole('link', { name: '還有 1 項，到庫存查看' }));
+  await user.click(getRole('link', { name: '還有 1 項，到庫存查看' }));
   expect(heading('庫存')).toHaveFocus();
-  expect(screen.getByRole('button', { name: '用掉 己' })).toBeInTheDocument();
+  expect(getRole('button', { name: '用掉 己' })).toBeInTheDocument();
 });
 
 test('the add-food button opens the shared panel on the current page', async () => {
@@ -387,27 +388,27 @@ test('the add-food button opens the shared panel on the current page', async () 
   expect(fab).toHaveClass('fab');
   await user.click(fab);
   expect(heading('今天')).toBeInTheDocument();
-  expect(screen.getByRole('dialog', { name: '加入食材' })).toBeInTheDocument();
-  expect(screen.getByRole('textbox', { name: '食材名稱' })).toHaveFocus();
+  expect(getRole('dialog', { name: '加入食材' })).toBeInTheDocument();
+  expect(getRole('textbox', { name: '食材名稱' })).toHaveFocus();
   const [desktopAdd] = addFoodButtons();
   expect(desktopAdd).toHaveClass('desktop-only');
-  await user.click(screen.getByRole('button', { name: '關閉' }));
+  await user.click(getRole('button', { name: '關閉' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   await user.click(desktopAdd);
   expect(heading('今天')).toBeInTheDocument();
-  expect(screen.getByRole('dialog', { name: '加入食材' })).toBeInTheDocument();
-  expect(screen.getByRole('textbox', { name: '食材名稱' })).toHaveFocus();
+  expect(getRole('dialog', { name: '加入食材' })).toBeInTheDocument();
+  expect(getRole('textbox', { name: '食材名稱' })).toHaveFocus();
 });
 
 test.each(['/today', '/inventory'])('an empty fridge on %s offers to add the first food', async (path) => {
   vi.stubGlobal('fetch', vi.fn(async () => json([])));
   const user = userEvent.setup();
   renderAt(path);
-  const empty = (await screen.findByRole('heading', { name: '冰箱還是空的' })).parentElement!;
-  await user.click(within(empty).getByRole('button', { name: '加入食材' }));
+  const empty = (await findRole('heading', { name: '冰箱還是空的' })).parentElement!;
+  await user.click(getRole('button', { name: '加入食材' }, empty));
   expect(heading(path === '/today' ? '今天' : '庫存')).toBeInTheDocument();
-  expect(screen.getByRole('dialog', { name: '加入食材' })).toBeInTheDocument();
-  expect(screen.getByRole('textbox', { name: '食材名稱' })).toHaveFocus();
+  expect(getRole('dialog', { name: '加入食材' })).toBeInTheDocument();
+  expect(getRole('textbox', { name: '食材名稱' })).toHaveFocus();
 });
 
 test('a save failure without a reason still tells the family to try again', async () => {
@@ -418,10 +419,10 @@ test('a save failure without a reason still tells the family to try again', asyn
   }));
   const user = userEvent.setup();
   renderAt('/shopping', <LegacyApp />);
-  await user.type(await screen.findByRole('textbox', { name: '新增採買項目' }), '鹽{Enter}');
+  await user.type(await findRole('textbox', { name: '新增採買項目' }), '鹽{Enter}');
   const banner = await screen.findByRole('alert');
   expect(banner).toHaveTextContent('沒有儲存成功請再試一次。');
-  await user.click(within(banner).getByRole('button', { name: '關閉' }));
+  await user.click(getRole('button', { name: '關閉' }, banner));
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
 
@@ -433,7 +434,7 @@ test('saved toasts disappear after three seconds', async () => {
   }));
   renderAt('/shopping');
   await act(async () => {});
-  const field = screen.getByRole('textbox', { name: '新增採買項目' });
+  const field = getRole('textbox', { name: '新增採買項目' });
   fireEvent.change(field, { target: { value: '鹽' } });
   await act(async () => fireEvent.submit(field.closest('form')!));
   expect(screen.getByRole('status')).toHaveTextContent('採買清單已儲存');
@@ -453,13 +454,13 @@ test('an owner can open the new-household form from the household page', async (
   vi.stubGlobal('fetch', fetcher);
   const user = userEvent.setup();
   renderAt('/household', <HouseholdApp preferredHouseholdId="" />);
-  expect(await screen.findByRole('option', { name: '台中家（成員）' })).toBeInTheDocument();
+  expect(await findRole('option', { name: '台中家（成員）' })).toBeInTheDocument();
   expect(screen.queryByLabelText('家庭名稱')).not.toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: '建立新家庭' }));
+  await user.click(getRole('button', { name: '建立新家庭' }));
   await user.type(screen.getByLabelText('家庭名稱'), '台北家');
-  await user.click(screen.getByRole('button', { name: '建立家庭' }));
-  expect(await screen.findByRole('option', { name: '台北家（擁有者）' })).toBeInTheDocument();
+  await user.click(getRole('button', { name: '建立家庭' }));
+  expect(await findRole('option', { name: '台北家（擁有者）' })).toBeInTheDocument();
   expect(screen.getByLabelText('目前家庭')).toHaveValue('cottage');
   expect(screen.queryByLabelText('家庭名稱')).not.toBeInTheDocument();
-  expect(screen.getByRole('link', { name: '台北家' })).toBeInTheDocument();
+  expect(getRole('link', { name: '台北家' })).toBeInTheDocument();
 });

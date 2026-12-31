@@ -8,6 +8,7 @@ import {
   formatUpdated, isoWithOffset, lockProps, OfflineBar, OfflineRetry, useConnection, useHeightVariable, type Connection,
 } from './offline';
 import { icons } from './ui';
+import { getRole } from './test/roles';
 
 afterEach(() => {
   cleanup();
@@ -296,7 +297,7 @@ test('retrying from the bar keeps the same focused button, announces a repeated 
   vi.useFakeTimers();
   const outcome = { current: deferred() };
   render(<RetryBar outcome={outcome} />);
-  const button = screen.getByRole('button', { name: '重試' });
+  const button = getRole('button', { name: '重試' });
   button.focus();
   fireEvent.click(button);
   expect(button).toHaveTextContent('重試中…');
@@ -305,7 +306,7 @@ test('retrying from the bar keeps the same focused button, announces a repeated 
   expect(bar()).toHaveClass('is-syncing');
   fireEvent.click(button);
   await act(async () => outcome.current.resolve(false));
-  expect(screen.getByRole('button', { name: '重試' })).toBe(button);
+  expect(getRole('button', { name: '重試' })).toBe(button);
   expect(button).toHaveFocus();
   expect(button).not.toHaveAttribute('aria-disabled');
   expect(bar().querySelector('.offline-text')).toBeEmptyDOMElement();
@@ -315,21 +316,21 @@ test('retrying from the bar keeps the same focused button, announces a repeated 
   outcome.current = deferred();
   fireEvent.click(button);
   await act(async () => outcome.current.resolve(true));
-  expect(screen.getByRole('heading', { name: '庫存' })).toHaveFocus();
+  expect(getRole('heading', { name: '庫存' })).toHaveFocus();
   expect(screen.queryByRole('button')).toBeNull();
   expect(bar()).toHaveTextContent('已更新至最新資料');
   act(() => statusSetter('failed'));
   // A retry whose button is no longer focused moves nothing.
   outcome.current = deferred();
-  fireEvent.click(screen.getByRole('button', { name: '重試' }));
+  fireEvent.click(getRole('button', { name: '重試' }));
   await act(async () => outcome.current.resolve(true));
-  expect(screen.getByRole('heading', { name: '庫存' })).toHaveFocus();
+  expect(getRole('heading', { name: '庫存' })).toHaveFocus();
 });
 
 test('the bar ignores retry while an automatic sync is running', () => {
   const reconnect = vi.fn(async () => true);
   const { rerender } = render(<OfflineBar connection={connection('failed', reconnect)} updatedAt={at} silent={false} />);
-  const button = screen.getByRole('button', { name: '重試' });
+  const button = getRole('button', { name: '重試' });
   rerender(<OfflineBar connection={connection('syncing', reconnect)} updatedAt={at} silent={false} />);
   expect(button).not.toBeInTheDocument();
   rerender(<OfflineBar connection={connection('failed', reconnect)} updatedAt={at} silent={false} />);
@@ -342,7 +343,7 @@ test('the offline retry button stays busy for at least 600 ms, announces each fa
   let outcome = deferred();
   const retry = vi.fn(() => outcome.promise);
   render(<OfflineRetry icon={icons.wifiOff} title="目前沒有網路" text="本機還沒有可以瀏覽的清單資料。" retry={retry} hint="提示" />);
-  const button = screen.getByRole('button', { name: '重試' });
+  const button = getRole('button', { name: '重試' });
   const feedback = document.querySelector('.empty-feedback')!;
   expect(feedback).toHaveAttribute('role', 'status');
   expect(feedback).toBeEmptyDOMElement();
@@ -387,26 +388,26 @@ test('when the notice gives way to the content, focus on its button goes to the 
   const retry = async () => true;
   const { rerender } = render(<main><h1 tabIndex={-1}>今天</h1>
     <OfflineRetry icon={icons.wifiOff} title="目前沒有網路" text="說明" retry={retry} /></main>);
-  screen.getByRole('button', { name: '重試' }).focus();
+  getRole('button', { name: '重試' }).focus();
   rerender(<main><h1 tabIndex={-1}>今天</h1></main>);
-  expect(screen.getByRole('heading', { name: '今天' })).toHaveFocus();
+  expect(getRole('heading', { name: '今天' })).toHaveFocus();
 
   rerender(<main><h1 tabIndex={-1}>今天</h1><button>其他</button><OfflineRetry icon={icons.wifiOff} title="目前沒有網路" text="說明" retry={retry} /></main>);
-  screen.getByRole('button', { name: '其他' }).focus();
+  getRole('button', { name: '其他' }).focus();
   rerender(<main><h1 tabIndex={-1}>今天</h1><button>其他</button></main>);
-  expect(screen.getByRole('button', { name: '其他' })).toHaveFocus();
+  expect(getRole('button', { name: '其他' })).toHaveFocus();
 });
 
 test('a notice replacing focused content takes focus on its heading; otherwise focus is left alone', () => {
   const retry = async () => false;
   render(<OfflineRetry icon={icons.household} title="家庭設定需要網路連線" text="說明" retry={retry} takeFocus />);
-  expect(screen.getByRole('heading', { name: '家庭設定需要網路連線' })).toHaveFocus();
-  expect(screen.getByRole('heading', { name: '家庭設定需要網路連線' })).toHaveAttribute('tabindex', '-1');
+  expect(getRole('heading', { name: '家庭設定需要網路連線' })).toHaveFocus();
+  expect(getRole('heading', { name: '家庭設定需要網路連線' })).toHaveAttribute('tabindex', '-1');
   cleanup();
   const { rerender } = render(<button>留著</button>);
-  screen.getByRole('button', { name: '留著' }).focus();
+  getRole('button', { name: '留著' }).focus();
   rerender(<><button>留著</button><OfflineRetry icon={icons.household} title="家庭設定需要網路連線" text="說明" retry={retry} takeFocus /></>);
-  expect(screen.getByRole('button', { name: '留著' })).toHaveFocus();
+  expect(getRole('button', { name: '留著' })).toHaveFocus();
   cleanup();
   render(<OfflineRetry icon={icons.household} title="家庭設定需要網路連線" text="說明" retry={retry} />);
   expect(document.body).toHaveFocus();

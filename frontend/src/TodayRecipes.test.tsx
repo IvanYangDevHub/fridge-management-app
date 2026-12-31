@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { readCachedRecipes, writeCachedList, writeCachedRecipes, writeOfflineHint } from './offlineData';
 import { Shell, useLists } from './Shell';
 import type { ShoppingItem } from './shoppingApi';
+import { getRole } from './test/roles';
 
 // 18:00 on 2026-12-30 in Taipei.
 const NOW = new Date('2026-12-30T10:00:00Z');
@@ -136,11 +137,12 @@ async function poll() {
 }
 const recipeReads = (server: Server) => server.calls.filter((call) => call.includes('/recipes/recommendations')).length;
 const posts = (server: Server) => server.calls.filter((call) => call.startsWith('POST'));
-const section = () => screen.getByRole('region', { name: '今晚吃什麼' });
-const toggle = (title: string) => screen.getByRole('button', { name: new RegExp(`^${title}`) });
+const section = () => getRole('region', { name: '今晚吃什麼' });
+const toggle = (title: string) => getRole('button', { name: new RegExp(`^${title}`) });
 const open = (title: string) => fireEvent.click(toggle(title));
-const detail = (id: string) => within(document.getElementById(`d-${id}`)!);
-const tab = (name: string) => fireEvent.click(within(screen.getByRole('navigation', { name: '主要導覽' })).getByRole('link', { name }));
+const detailElement = (id: string) => document.getElementById(`d-${id}`)!;
+const detail = (id: string) => within(detailElement(id));
+const tab = (name: string) => fireEvent.click(getRole('link', { name }, getRole('navigation', { name: '主要導覽' })));
 async function goOffline(server: Server) {
   server.offline = true;
   act(() => { window.dispatchEvent(new Event('offline')); });
@@ -198,11 +200,11 @@ test('expiring recipes say what they use, how soon it expires, and open into the
   const shown = detail('tomato-egg');
   expect(shown.getAllByRole('listitem').slice(0, 4).map((step) => step.textContent)).toEqual(omelette.steps);
   expect(shown.getByText('今天到期')).toHaveClass('status', 'today');
-  expect(shown.getByRole('group', { name: '缺料（勾選要買的）' })).toBeInTheDocument();
-  expect(shown.getByRole('checkbox', { name: '雞蛋' })).toBeChecked();
-  expect(shown.getByRole('checkbox', { name: '青蔥' })).toBeChecked();
+  expect(getRole('group', { name: '缺料（勾選要買的）' }, detailElement('tomato-egg'))).toBeInTheDocument();
+  expect(getRole('checkbox', { name: '雞蛋' }, detailElement('tomato-egg'))).toBeChecked();
+  expect(getRole('checkbox', { name: '青蔥' }, detailElement('tomato-egg'))).toBeChecked();
   expect(shown.getByText('常備配料（不算缺料）：鹽、糖')).toBeInTheDocument();
-  expect(shown.getByRole('button', { name: '加入採買清單（2 項）' })).toBeEnabled();
+  expect(getRole('button', { name: '加入採買清單（2 項）' }, detailElement('tomato-egg'))).toBeEnabled();
 
   // A recipe that is ready has neither missing ingredients nor an action.
   open('番茄豆腐湯');
@@ -242,7 +244,7 @@ test('nothing to cook searches the most urgent food not expired yet, or home coo
     food('c', '香蕉', '2027-01-02'), food('d', '奇異果', '2026-12-31')];
   server.recipes.home = answer('none', []);
   await renderToday();
-  const search = within(section()).getByRole('link', { name: '用 Google 搜尋「奇異果 食譜」（在新分頁開啟）' });
+  const search = getRole('link', { name: '用 Google 搜尋「奇異果 食譜」（在新分頁開啟）' }, section());
   expect(search).toHaveAttribute('href', `https://www.google.com/search?q=${encodeURIComponent('奇異果 食譜')}`);
   expect(search).toHaveAttribute('target', '_blank');
   expect(search).toHaveAttribute('rel', 'noopener noreferrer');
@@ -251,18 +253,18 @@ test('nothing to cook searches the most urgent food not expired yet, or home coo
 
   // A food deleted a moment ago (still undoable) is not searched for.
   tab('庫存');
-  fireEvent.click(screen.getByRole('button', { name: '更多操作：奇異果' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 奇異果' }), { detail: 1 });
+  fireEvent.click(getRole('button', { name: '更多操作：奇異果' }));
+  fireEvent.click(getRole('menuitem', { name: '刪除 奇異果' }), { detail: 1 });
   tab('今天');
   await settle();
-  expect(within(section()).getByRole('link', { name: /香蕉 食譜/ })).toBeInTheDocument();
+  expect(getRole('link', { name: /香蕉 食譜/ }, section())).toBeInTheDocument();
 
   cleanup();
   const expired = serve();
   expired.inventory.home = [food('a', '鮮奶', '2026-12-27')];
   expired.recipes.home = answer('none', []);
   await renderToday();
-  expect(within(section()).getByRole('link', { name: /家常菜 食譜/ })).toHaveAttribute('href', `https://www.google.com/search?q=${encodeURIComponent('家常菜 食譜')}`);
+  expect(getRole('link', { name: /家常菜 食譜/ }, section())).toHaveAttribute('href', `https://www.google.com/search?q=${encodeURIComponent('家常菜 食譜')}`);
   expect(within(section()).getByText('可以上網找找家常菜的做法。')).toBeInTheDocument();
 });
 
@@ -289,11 +291,11 @@ test.each([
   await renderToday();
   const alert = within(section()).getByRole('alert');
   expect(alert).toHaveTextContent('暫時無法取得推薦其他內容不受影響，可以再試一次。');
-  expect(screen.getByRole('button', { name: '用掉 牛番茄' })).toBeInTheDocument();
+  expect(getRole('button', { name: '用掉 牛番茄' })).toBeInTheDocument();
   // Nothing reads again by itself.
   await poll();
   expect(recipeReads(server)).toBe(1);
-  fireEvent.click(within(alert).getByRole('button', { name: '重試' }));
+  fireEvent.click(getRole('button', { name: '重試' }, alert));
   await settle();
   expect(recipeReads(server)).toBe(2);
   expect(section().querySelector('[aria-busy]')).not.toBeNull();
@@ -319,7 +321,7 @@ test('a refusal drops what was shown and cached, reloads the lists, and only a l
   expect(inventoryReads()).toBe(before + 2);
 
   // Reloading reads the lists and asks again; refused again, it stays as it is.
-  fireEvent.click(screen.getByRole('button', { name: '重新載入' }));
+  fireEvent.click(getRole('button', { name: '重新載入' }));
   await settle();
   expect(recipeReads(server)).toBe(3);
   expect(within(section()).getByRole('alert')).toHaveTextContent('目前無法查看這個家庭的推薦');
@@ -350,7 +352,7 @@ test('an answer to a request already replaced changes nothing, whether it succee
 
   // A late failure does not undo a newer success either.
   server.recipeAnswers = ['hold'];
-  fireEvent.click(screen.getByRole('button', { name: '重新載入' }));
+  fireEvent.click(getRole('button', { name: '重新載入' }));
   await settle();
   server.shopping.home = [...server.shopping.home, { id: 'f2', name: '鹽', completed: false, version: 1 }];
   await poll();
@@ -376,15 +378,15 @@ test('a failed refresh keeps the recipes with a note and a retry, for nothing to
   await poll();
   expect(recipeReads(server)).toBe(2);
   server.recipes.home = answer('none', []);
-  fireEvent.click(within(stale).getByRole('button', { name: '重試' }));
+  fireEvent.click(getRole('button', { name: '重試' }, stale));
   await settle();
   expect(within(section()).queryByRole('status')).not.toBeInTheDocument();
-  expect(within(section()).getByRole('link', { name: /牛番茄 食譜/ })).toBeInTheDocument();
+  expect(getRole('link', { name: /牛番茄 食譜/ }, section())).toBeInTheDocument();
 
   server.recipeAnswers = [503];
   server.shopping.home = [{ id: 'f1', name: '豬肉', completed: false, version: 1 }];
   await poll();
-  expect(within(section()).getByRole('link', { name: /牛番茄 食譜/ })).toBeInTheDocument();
+  expect(getRole('link', { name: /牛番茄 食譜/ }, section())).toBeInTheDocument();
   expect(within(section()).getByRole('status')).toHaveTextContent('推薦沒有更新到最新。');
   expect(recipeReads(server)).toBe(4);
 });
@@ -394,7 +396,7 @@ test('a shopping item added or renamed reads again once; the same list, a deleti
   server.shopping.home = [{ id: 's1', name: '鮮奶', completed: false, version: 1 }, { id: 's2', name: '蔥', completed: false, version: 1 }];
   await renderToday();
   open('番茄炒蛋');
-  fireEvent.click(detail('tomato-egg').getByRole('checkbox', { name: '青蔥' }));
+  fireEvent.click(getRole('checkbox', { name: '青蔥' }, detailElement('tomato-egg')));
   await poll();
   server.shopping.home = [{ ...server.shopping.home[0], completed: true, version: 2 }];
   await poll();
@@ -409,8 +411,8 @@ test('a shopping item added or renamed reads again once; the same list, a deleti
   const listed = detail('greens-pork').getByText('梅花肉片').closest('li')!;
   expect(listed).toHaveClass('missing-listed');
   expect(listed).toHaveTextContent('梅花肉片已在採買清單清單上是「豬肉絲」');
-  expect(detail('greens-pork').getByRole('group', { name: '缺料' })).toBeInTheDocument();
-  expect(detail('tomato-egg').getByRole('checkbox', { name: '青蔥' })).not.toBeChecked();
+  expect(getRole('group', { name: '缺料' }, detailElement('greens-pork'))).toBeInTheDocument();
+  expect(getRole('checkbox', { name: '青蔥' }, detailElement('tomato-egg'))).not.toBeChecked();
   await poll();
   expect(recipeReads(server)).toBe(2);
 
@@ -466,12 +468,12 @@ test('offline, the recipes stay readable while their boxes and buttons are locke
   open('番茄炒蛋');
   await goOffline(server);
   expect(within(section()).getByText(/^離線中，顯示 今天 \d\d:\d\d 的推薦，只能瀏覽。$/)).toHaveClass('recipe-note');
-  const box = detail('tomato-egg').getByRole('checkbox', { name: '雞蛋' });
+  const box = getRole('checkbox', { name: '雞蛋' }, detailElement('tomato-egg'));
   expect(box.closest('label')).toHaveClass('check', 'is-locked');
   expectLocked(box);
   // The click is cancelled (the browser then puts the box back) and nothing is unticked.
   expect(fireEvent.click(box)).toBe(false);
-  const add = detail('tomato-egg').getByRole('button', { name: '加入採買清單（2 項）' });
+  const add = getRole('button', { name: '加入採買清單（2 項）' }, detailElement('tomato-egg'));
   expectLocked(add);
   fireEvent.click(add);
   await settle();
@@ -488,7 +490,7 @@ test('opened offline, the cached recommendations of this account and household a
   expect(within(section()).getByText(/^離線中，顯示 今天 \d\d:\d\d 的推薦，只能瀏覽。$/)).toBeInTheDocument();
   expect(within(section()).getByText('先用快到期的食材')).toBeInTheDocument();
   open('番茄炒蛋');
-  expectLocked(detail('tomato-egg').getByRole('button', { name: '加入採買清單（2 項）' }));
+  expectLocked(getRole('button', { name: '加入採買清單（2 項）' }, detailElement('tomato-egg')));
 });
 
 test('cached recommendations from an earlier day leave out recipes using food expired since', async () => {
@@ -618,7 +620,7 @@ test('adding the ticked ingredients writes them, tells in a toast, reads again o
   const server = serve();
   await renderToday();
   open('番茄炒蛋');
-  const add = detail('tomato-egg').getByRole('button', { name: '加入採買清單（2 項）' });
+  const add = getRole('button', { name: '加入採買清單（2 項）' }, detailElement('tomato-egg'));
   add.focus();
   fireEvent.click(add);
   await settle();
@@ -627,8 +629,8 @@ test('adding the ticked ingredients writes them, tells in a toast, reads again o
   const done = detail('tomato-egg').getByText('缺料都在採買清單了').closest('p')!;
   expect(done).toHaveClass('recipe-done');
   expect(done).toHaveFocus();
-  expect(within(done).getByRole('link', { name: '查看採買清單' })).toHaveAttribute('href', '/shopping');
-  expect(detail('tomato-egg').getByRole('group', { name: '缺料' })).toBeInTheDocument();
+  expect(getRole('link', { name: '查看採買清單' }, done)).toHaveAttribute('href', '/shopping');
+  expect(getRole('group', { name: '缺料' }, detailElement('tomato-egg'))).toBeInTheDocument();
   expect(recipeReads(server)).toBe(2);
   await poll();
   expect(recipeReads(server)).toBe(2);
@@ -638,15 +640,14 @@ test('adding some of a recipe\'s ingredients moves focus from the button left wa
   const server = serve();
   await renderToday();
   open('番茄炒蛋');
-  const shown = detail('tomato-egg');
-  fireEvent.click(shown.getByRole('checkbox', { name: '青蔥' }));
-  const add = shown.getByRole('button', { name: '加入採買清單（1 項）' });
+  fireEvent.click(getRole('checkbox', { name: '青蔥' }, detailElement('tomato-egg')));
+  const add = getRole('button', { name: '加入採買清單（1 項）' }, detailElement('tomato-egg'));
   add.focus();
   fireEvent.click(add);
   await settle();
   expect(server.shopping.home.map((item) => item.name)).toEqual(['雞蛋']);
-  expect(shown.getByRole('button', { name: '加入採買清單' })).toBeDisabled();
-  expect(shown.getByRole('checkbox', { name: '青蔥' })).toHaveFocus();
+  expect(getRole('button', { name: '加入採買清單' }, detailElement('tomato-egg'))).toBeDisabled();
+  expect(getRole('checkbox', { name: '青蔥' }, detailElement('tomato-egg'))).toHaveFocus();
 });
 
 test('adding some of a recipe\'s ingredients brings focus lost with the disabled button back to the box still unticked', async () => {
@@ -654,9 +655,8 @@ test('adding some of a recipe\'s ingredients brings focus lost with the disabled
   server.posts = ['hold'];
   await renderToday();
   open('番茄炒蛋');
-  const shown = detail('tomato-egg');
-  fireEvent.click(shown.getByRole('checkbox', { name: '青蔥' }));
-  const add = shown.getByRole('button', { name: '加入採買清單（1 項）' });
+  fireEvent.click(getRole('checkbox', { name: '青蔥' }, detailElement('tomato-egg')));
+  const add = getRole('button', { name: '加入採買清單（1 項）' }, detailElement('tomato-egg'));
   add.focus();
   fireEvent.click(add);
   await settle();
@@ -669,7 +669,7 @@ test('adding some of a recipe\'s ingredients brings focus lost with the disabled
   await act(async () => server.heldPosts[0]());
   await settle();
   expect(server.shopping.home.map((item) => item.name)).toEqual(['雞蛋']);
-  expect(shown.getByRole('checkbox', { name: '青蔥' })).toHaveFocus();
+  expect(getRole('checkbox', { name: '青蔥' }, detailElement('tomato-egg'))).toHaveFocus();
 });
 
 test('adding some of a recipe\'s ingredients leaves focus that moved on while it was written', async () => {
@@ -677,16 +677,15 @@ test('adding some of a recipe\'s ingredients leaves focus that moved on while it
   server.posts = ['hold'];
   await renderToday();
   open('番茄炒蛋');
-  const shown = detail('tomato-egg');
-  fireEvent.click(shown.getByRole('checkbox', { name: '青蔥' }));
-  const add = shown.getByRole('button', { name: '加入採買清單（1 項）' });
+  fireEvent.click(getRole('checkbox', { name: '青蔥' }, detailElement('tomato-egg')));
+  const add = getRole('button', { name: '加入採買清單（1 項）' }, detailElement('tomato-egg'));
   add.focus();
   fireEvent.click(add);
   await settle();
   toggle('青江菜炒肉絲').focus();
   await act(async () => server.heldPosts[0]());
   await settle();
-  expect(shown.getByRole('button', { name: '加入採買清單' })).toBeDisabled();
+  expect(getRole('button', { name: '加入採買清單' }, detailElement('tomato-egg'))).toBeDisabled();
   expect(toggle('青江菜炒肉絲')).toHaveFocus();
 });
 
@@ -695,12 +694,12 @@ test('unticked ingredients are left out, and with none ticked the button waits',
   await renderToday();
   open('番茄炒蛋');
   const shown = detail('tomato-egg');
-  fireEvent.click(shown.getByRole('checkbox', { name: '雞蛋' }));
-  expect(shown.getByRole('checkbox', { name: '雞蛋' })).not.toBeChecked();
-  fireEvent.click(shown.getByRole('checkbox', { name: '青蔥' }));
-  expect(shown.getByRole('button', { name: '加入採買清單' })).toBeDisabled();
-  fireEvent.click(shown.getByRole('checkbox', { name: '雞蛋' }));
-  fireEvent.click(shown.getByRole('button', { name: '加入採買清單（1 項）' }));
+  fireEvent.click(getRole('checkbox', { name: '雞蛋' }, detailElement('tomato-egg')));
+  expect(getRole('checkbox', { name: '雞蛋' }, detailElement('tomato-egg'))).not.toBeChecked();
+  fireEvent.click(getRole('checkbox', { name: '青蔥' }, detailElement('tomato-egg')));
+  expect(getRole('button', { name: '加入採買清單' }, detailElement('tomato-egg'))).toBeDisabled();
+  fireEvent.click(getRole('checkbox', { name: '雞蛋' }, detailElement('tomato-egg')));
+  fireEvent.click(getRole('button', { name: '加入採買清單（1 項）' }, detailElement('tomato-egg')));
   await settle();
   expect(server.shopping.home.map((item) => item.name)).toEqual(['雞蛋']);
   // The same ingredient in another recipe is on the list now too.
@@ -718,10 +717,10 @@ test('items already listed under a matched or the same name are not added again;
   open('番茄炒蛋');
   expect(detail('tomato-egg').getByText('青蔥').closest('li')).toHaveTextContent('青蔥已在採買清單清單上是「蔥」');
   expect(detail('tomato-egg').getByText('雞蛋').closest('li')).toHaveTextContent(/^雞蛋已在採買清單$/);
-  expect(detail('tomato-egg').getByRole('group', { name: '缺料' })).toBeInTheDocument();
+  expect(getRole('group', { name: '缺料' }, detailElement('tomato-egg'))).toBeInTheDocument();
   expect(detail('tomato-egg').getByText('缺料都在採買清單了')).toBeInTheDocument();
   open('青江菜炒肉絲');
-  expect(detail('greens-pork').getByRole('checkbox', { name: '梅花肉片' })).toBeChecked();
+  expect(getRole('checkbox', { name: '梅花肉片' }, detailElement('greens-pork'))).toBeChecked();
 });
 
 test('while adding, every add button waits and this recipe\'s boxes are disabled', async () => {
@@ -730,12 +729,12 @@ test('while adding, every add button waits and this recipe\'s boxes are disabled
   await renderToday();
   open('番茄炒蛋');
   open('青江菜炒肉絲');
-  fireEvent.click(detail('tomato-egg').getByRole('button', { name: '加入採買清單（2 項）' }));
+  fireEvent.click(getRole('button', { name: '加入採買清單（2 項）' }, detailElement('tomato-egg')));
   await settle();
-  expect(detail('tomato-egg').getByRole('button', { name: '加入中…' })).toBeDisabled();
-  expect(detail('tomato-egg').getByRole('checkbox', { name: '雞蛋' })).toBeDisabled();
-  expect(detail('greens-pork').getByRole('button', { name: '加入採買清單（1 項）' })).toBeDisabled();
-  expect(detail('greens-pork').getByRole('checkbox', { name: '梅花肉片' })).toBeEnabled();
+  expect(getRole('button', { name: '加入中…' }, detailElement('tomato-egg'))).toBeDisabled();
+  expect(getRole('checkbox', { name: '雞蛋' }, detailElement('tomato-egg'))).toBeDisabled();
+  expect(getRole('button', { name: '加入採買清單（1 項）' }, detailElement('greens-pork'))).toBeDisabled();
+  expect(getRole('checkbox', { name: '梅花肉片' }, detailElement('greens-pork'))).toBeEnabled();
   // A family change meanwhile is read once the addition is over, not during it.
   server.inventory.home = [...fridge(), food('i9', '洋蔥', null)];
   await poll();
@@ -751,12 +750,12 @@ test('a partial failure tells what was added and offers the rest; pressing again
   server.posts = [null, 500];
   await renderToday();
   open('番茄炒蛋');
-  fireEvent.click(detail('tomato-egg').getByRole('button', { name: '加入採買清單（2 項）' }));
+  fireEvent.click(getRole('button', { name: '加入採買清單（2 項）' }, detailElement('tomato-egg')));
   await settle();
   const alert = detail('tomato-egg').getByRole('alert');
   expect(alert).toHaveClass('recipe-feedback');
   expect(alert).toHaveTextContent('只加入了 1 項：雞蛋其餘沒有加入，請再試一次。');
-  const rest = detail('tomato-egg').getByRole('button', { name: '加入剩下 1 項' });
+  const rest = getRole('button', { name: '加入剩下 1 項' }, detailElement('tomato-egg'));
   expect(rest).toHaveFocus();
   fireEvent.click(rest);
   await settle();
@@ -769,7 +768,7 @@ test('a recipe gone from a newer answer drops its message; back again, it offers
   server.posts = [null, 500];
   await renderToday();
   open('番茄炒蛋');
-  fireEvent.click(detail('tomato-egg').getByRole('button', { name: '加入採買清單（2 項）' }));
+  fireEvent.click(getRole('button', { name: '加入採買清單（2 項）' }, detailElement('tomato-egg')));
   await settle();
   expect(detail('tomato-egg').getByRole('alert')).toHaveTextContent('只加入了 1 項：雞蛋');
   server.recipes.home = answer('expiring', [soup, greens]);
@@ -781,7 +780,7 @@ test('a recipe gone from a newer answer drops its message; back again, it offers
   await poll();
   open('番茄炒蛋');
   expect(detail('tomato-egg').queryByRole('alert')).not.toBeInTheDocument();
-  expect(detail('tomato-egg').getByRole('button', { name: '加入採買清單（1 項）' })).toBeInTheDocument();
+  expect(getRole('button', { name: '加入採買清單（1 項）' }, detailElement('tomato-egg'))).toBeInTheDocument();
 });
 
 test.each([
@@ -792,10 +791,10 @@ test.each([
   server.posts = [status];
   await renderToday();
   open('青江菜炒肉絲');
-  fireEvent.click(detail('greens-pork').getByRole('button', { name: '加入採買清單（1 項）' }));
+  fireEvent.click(getRole('button', { name: '加入採買清單（1 項）' }, detailElement('greens-pork')));
   await settle();
   expect(detail('greens-pork').getByRole('alert')).toHaveTextContent(`沒有加入採買清單${text}`);
-  expect(detail('greens-pork').getByRole('button', { name: '加入採買清單（1 項）' })).toHaveFocus();
+  expect(getRole('button', { name: '加入採買清單（1 項）' }, detailElement('greens-pork'))).toHaveFocus();
   if (status === 409) expect(screen.getByText('儲存衝突')).toBeInTheDocument();
   open('青江菜炒肉絲');
   open('青江菜炒肉絲');
@@ -807,10 +806,10 @@ test('a write the network dropped may have added part of it; the button is locke
   server.posts = ['network'];
   await renderToday();
   open('青江菜炒肉絲');
-  fireEvent.click(detail('greens-pork').getByRole('button', { name: '加入採買清單（1 項）' }));
+  fireEvent.click(getRole('button', { name: '加入採買清單（1 項）' }, detailElement('greens-pork')));
   await settle();
   expect(detail('greens-pork').getByRole('alert')).toHaveTextContent('網路中斷，可能只加入了一部分連線後會重新整理採買清單，請再確認一次。');
-  expectLocked(detail('greens-pork').getByRole('button', { name: '加入採買清單（1 項）' }));
+  expectLocked(getRole('button', { name: '加入採買清單（1 項）' }, detailElement('greens-pork')));
 });
 
 test('a write whose answer the network dropped after the server took it says only what the reconnect read', async () => {
@@ -818,7 +817,7 @@ test('a write whose answer the network dropped after the server took it says onl
   server.posts = ['network'];
   await renderToday();
   open('青江菜炒肉絲');
-  fireEvent.click(detail('greens-pork').getByRole('button', { name: '加入採買清單（1 項）' }));
+  fireEvent.click(getRole('button', { name: '加入採買清單（1 項）' }, detailElement('greens-pork')));
   await settle();
   expect(detail('greens-pork').getByRole('alert')).toHaveTextContent('網路中斷，可能只加入了一部分');
   server.shopping.home = [{ id: 's9', name: '梅花肉片', completed: false }];
@@ -832,7 +831,7 @@ test('a write whose body was cut off while the app stays writable is confirmed b
   server.posts = ['body'];
   await renderToday();
   open('青江菜炒肉絲');
-  fireEvent.click(detail('greens-pork').getByRole('button', { name: '加入採買清單（1 項）' }));
+  fireEvent.click(getRole('button', { name: '加入採買清單（1 項）' }, detailElement('greens-pork')));
   await settle();
   expect(posts(server)).toHaveLength(1);
   expect(detail('greens-pork').queryByRole('alert')).not.toBeInTheDocument();
@@ -846,7 +845,7 @@ test('a write whose body was cut off and whose list cannot be read is held as un
   await renderToday();
   server.shoppingReadsFailing = 1;
   open('青江菜炒肉絲');
-  fireEvent.click(detail('greens-pork').getByRole('button', { name: '加入採買清單（1 項）' }));
+  fireEvent.click(getRole('button', { name: '加入採買清單（1 項）' }, detailElement('greens-pork')));
   await settle();
   expect(detail('greens-pork').getByRole('alert')).toHaveTextContent('暫時無法確認是否已加入：梅花肉片');
   expect(detail('greens-pork').queryByRole('button', { name: /加入採買清單/ })).not.toBeInTheDocument();
@@ -862,17 +861,17 @@ test('an unconfirmed addition holds every recipe missing those names until a ref
   server.shoppingReadsFailing = 2;
   open('番茄炒蛋');
   open('青江菜蛋花湯');
-  fireEvent.click(detail('tomato-egg').getByRole('button', { name: '加入採買清單（2 項）' }));
+  fireEvent.click(getRole('button', { name: '加入採買清單（2 項）' }, detailElement('tomato-egg')));
   await settle();
-  const refresh = detail('tomato-egg').getByRole('button', { name: '重新整理採買清單' });
+  const refresh = getRole('button', { name: '重新整理採買清單' }, detailElement('tomato-egg'));
   expect(refresh).toHaveFocus();
   expect(detail('tomato-egg').getByRole('alert')).toHaveClass('recipe-feedback', 'is-unknown');
   expect(detail('tomato-egg').getByRole('alert')).toHaveTextContent('暫時無法確認是否已加入：雞蛋、青蔥請重新整理採買清單，確認後再加入。');
   expect(detail('tomato-egg').getByText('雞蛋').closest('li')).toHaveClass('missing-listed', 'is-unknown');
-  expect(detail('tomato-egg').getByRole('group', { name: '缺料' })).toBeInTheDocument();
+  expect(getRole('group', { name: '缺料' }, detailElement('tomato-egg'))).toBeInTheDocument();
   // The other recipe shares "雞蛋": it waits too, and its other box cannot be sent.
   expect(detail('greens-egg-soup').getByText('待確認')).toHaveClass('status', 'unconfirmed');
-  expect(detail('greens-egg-soup').getByRole('checkbox', { name: '鴻喜菇' })).toBeDisabled();
+  expect(getRole('checkbox', { name: '鴻喜菇' }, detailElement('greens-egg-soup'))).toBeDisabled();
   expect(detail('greens-egg-soup').getByRole('alert')).toHaveTextContent('暫時無法確認是否已加入：雞蛋');
 
   // Failing again says so.
@@ -880,17 +879,17 @@ test('an unconfirmed addition holds every recipe missing those names until a ref
   fireEvent.click(refresh);
   await settle();
   expect(detail('tomato-egg').getByRole('alert')).toHaveTextContent('還是無法確認是否已加入：雞蛋、青蔥請稍後再重新整理採買清單。');
-  expect(detail('tomato-egg').getByRole('button', { name: '重新整理採買清單' })).toHaveFocus();
+  expect(getRole('button', { name: '重新整理採買清單' }, detailElement('tomato-egg'))).toHaveFocus();
 
   // A refresh that reads the list settles every batch: only "雞蛋" made it.
   server.posts = ['hold'];
-  fireEvent.click(detail('greens-egg-soup').getByRole('button', { name: '重新整理採買清單' }));
-  expect(detail('greens-egg-soup').getByRole('button', { name: '正在確認採買清單…' })).toBeDisabled();
-  expect(detail('tomato-egg').getByRole('button', { name: '重新整理採買清單' })).toBeDisabled();
+  fireEvent.click(getRole('button', { name: '重新整理採買清單' }, detailElement('greens-egg-soup')));
+  expect(getRole('button', { name: '正在確認採買清單…' }, detailElement('greens-egg-soup'))).toBeDisabled();
+  expect(getRole('button', { name: '重新整理採買清單' }, detailElement('tomato-egg'))).toBeDisabled();
   await settle();
   expect(detail('tomato-egg').getByRole('alert')).toHaveTextContent('只加入了 1 項：雞蛋');
-  expect(detail('greens-egg-soup').getByRole('checkbox', { name: '鴻喜菇' })).toBeEnabled();
-  expect(detail('greens-egg-soup').getByRole('button', { name: '加入採買清單（1 項）' })).toBeInTheDocument();
+  expect(getRole('checkbox', { name: '鴻喜菇' }, detailElement('greens-egg-soup'))).toBeEnabled();
+  expect(getRole('button', { name: '加入採買清單（1 項）' }, detailElement('greens-egg-soup'))).toBeInTheDocument();
 });
 
 test('while the failed save is being confirmed, the button says so', async () => {
@@ -910,9 +909,9 @@ test('while the failed save is being confirmed, the button says so', async () =>
     }
     return original(path, init);
   });
-  fireEvent.click(detail('greens-pork').getByRole('button', { name: '加入採買清單（1 項）' }));
+  fireEvent.click(getRole('button', { name: '加入採買清單（1 項）' }, detailElement('greens-pork')));
   await settle();
-  expect(detail('greens-pork').getByRole('button', { name: '正在確認採買清單…' })).toBeDisabled();
+  expect(getRole('button', { name: '正在確認採買清單…' }, detailElement('greens-pork'))).toBeDisabled();
   await act(async () => release());
   await settle();
   expect(detail('greens-pork').getByRole('alert')).toHaveTextContent('沒有加入採買清單伺服器錯誤 500，請再試一次。');
@@ -927,7 +926,7 @@ test.each([
   server.posts = [...answers];
   await renderToday();
   open('番茄炒蛋');
-  fireEvent.click(detail('tomato-egg').getByRole('button', { name: '加入採買清單（2 項）' }));
+  fireEvent.click(getRole('button', { name: '加入採買清單（2 項）' }, detailElement('tomato-egg')));
   open('番茄炒蛋');
   await settle();
   await act(async () => server.heldPosts.forEach((release) => release()));
@@ -948,7 +947,7 @@ test('an addition that fails after a refresh took its recipe away is told in a t
   server.shopping.home = [{ id: 'f1', name: '豬肉絲', completed: false, version: 1 }];
   await poll();
   open('番茄炒蛋');
-  fireEvent.click(detail('tomato-egg').getByRole('button', { name: '加入採買清單（2 項）' }));
+  fireEvent.click(getRole('button', { name: '加入採買清單（2 項）' }, detailElement('tomato-egg')));
   await settle();
   // That answer no longer has the recipe, and comes while the write is still on its way.
   await act(async () => server.held[0].resolve(json(answer('expiring', [soup, greens]))));
@@ -965,7 +964,7 @@ test('an addition finishing on another page is told in a toast, and the guard is
   server.posts = ['hold'];
   await renderToday();
   open('番茄炒蛋');
-  fireEvent.click(detail('tomato-egg').getByRole('button', { name: '加入採買清單（2 項）' }));
+  fireEvent.click(getRole('button', { name: '加入採買清單（2 項）' }, detailElement('tomato-egg')));
   await settle();
   tab('採買');
   await act(async () => server.heldPosts[0]());
@@ -980,7 +979,7 @@ test('an addition finishing on another page is told in a toast, and the guard is
   tab('今天');
   await settle();
   open('番茄炒蛋');
-  fireEvent.click(detail('tomato-egg').getByRole('button', { name: '加入採買清單（2 項）' }));
+  fireEvent.click(getRole('button', { name: '加入採買清單（2 項）' }, detailElement('tomato-egg')));
   tab('採買');
   await settle();
   expect(document.querySelector('.toast')).toHaveTextContent('無法確認「番茄炒蛋」的缺料是否已加入，請回到「今天」重新整理採買清單');
@@ -988,7 +987,7 @@ test('an addition finishing on another page is told in a toast, and the guard is
   await settle();
   expect(toggle('番茄炒蛋')).toHaveAttribute('aria-expanded', 'false');
   open('番茄炒蛋');
-  expect(detail('tomato-egg').getByRole('button', { name: '重新整理採買清單' })).toBeInTheDocument();
+  expect(getRole('button', { name: '重新整理採買清單' }, detailElement('tomato-egg'))).toBeInTheDocument();
   expect(posts(server)).toHaveLength(3);
 });
 
@@ -1001,7 +1000,7 @@ test('a recipe gone from a newer answer closes, and focus inside it moves to the
   server.recipes.home = answer('expiring', [soup, greens]);
   server.shopping.home = [{ id: 'f1', name: '豬肉絲', completed: false, version: 1 }];
   await poll();
-  expect(screen.getByRole('heading', { level: 2, name: '今晚吃什麼' })).toHaveFocus();
+  expect(getRole('heading', { level: 2, name: '今晚吃什麼' })).toHaveFocus();
   expect(toggle('番茄豆腐湯')).toHaveAttribute('aria-expanded', 'true');
 
   // Focus elsewhere stays there; a recipe coming back starts closed.
@@ -1021,7 +1020,7 @@ test('a button replaced by "缺料都在採買清單了" hands its focus over; f
   await renderToday();
   open('青江菜炒肉絲');
   open('番茄炒蛋');
-  detail('greens-pork').getByRole('button', { name: '加入採買清單（1 項）' }).focus();
+  getRole('button', { name: '加入採買清單（1 項）' }, detailElement('greens-pork')).focus();
   server.shopping.home = [{ id: 'f1', name: '豬肉絲', completed: false, version: 1 }, { id: 'f2', name: '蔥', completed: false, version: 1 }];
   server.recipes.home = answer('expiring', [soup, { ...greens, missing: [missing('pork', '梅花肉片', ['f1'])] },
     { ...omelette, missing: [missing('egg', '雞蛋'), missing('scallion', '青蔥', ['f2'])] }]);
@@ -1050,7 +1049,7 @@ test('an empty fridge keeps its own page and asks for no recommendations', async
   const server = serve();
   server.inventory.home = [food('a', '鮮奶', null, { status: 'consumed' })];
   await renderToday();
-  expect(screen.getByRole('heading', { name: '冰箱還是空的' })).toBeInTheDocument();
+  expect(getRole('heading', { name: '冰箱還是空的' })).toBeInTheDocument();
   expect(recipeReads(server)).toBe(0);
 });
 
@@ -1061,11 +1060,11 @@ test('a refresh finding the whole batch on the list counts as added; one finding
   server.shoppingReadsFailing = 4;
   open('番茄炒蛋');
   open('青江菜炒肉絲');
-  fireEvent.click(detail('tomato-egg').getByRole('checkbox', { name: '青蔥' }));
-  fireEvent.click(detail('tomato-egg').getByRole('button', { name: '加入採買清單（1 項）' }));
+  fireEvent.click(getRole('checkbox', { name: '青蔥' }, detailElement('tomato-egg')));
+  fireEvent.click(getRole('button', { name: '加入採買清單（1 項）' }, detailElement('tomato-egg')));
   await settle();
   // A recipe sharing none of those names can still add: its batch is left unconfirmed too.
-  fireEvent.click(detail('greens-pork').getByRole('button', { name: '加入採買清單（1 項）' }));
+  fireEvent.click(getRole('button', { name: '加入採買清單（1 項）' }, detailElement('greens-pork')));
   await settle();
   expect(posts(server)).toHaveLength(2);
   expect(detail('tomato-egg').getByRole('alert')).toHaveTextContent('暫時無法確認是否已加入：雞蛋');
@@ -1074,21 +1073,21 @@ test('a refresh finding the whole batch on the list counts as added; one finding
   // Offline, the refresh is locked. Reconnecting reads the lists, which settles nothing: "雞蛋" now shows as listed,
   // while "梅花肉片" still waits.
   await goOffline(server);
-  const refresh = detail('greens-pork').getByRole('button', { name: '重新整理採買清單' });
+  const refresh = getRole('button', { name: '重新整理採買清單' }, detailElement('greens-pork'));
   expectLocked(refresh);
   fireEvent.click(refresh);
   await goOnline(server);
   expect(detail('tomato-egg').getByText('雞蛋').closest('li')).toHaveTextContent('雞蛋已在採買清單');
-  expect(detail('greens-pork').getByRole('button', { name: '重新整理採買清單' })).toBeEnabled();
+  expect(getRole('button', { name: '重新整理採買清單' }, detailElement('greens-pork'))).toBeEnabled();
 
   // Pressed (and so focused) here, the refresh brings focus back to this recipe's action, not the other one's.
-  const pressed = detail('greens-pork').getByRole('button', { name: '重新整理採買清單' });
+  const pressed = getRole('button', { name: '重新整理採買清單' }, detailElement('greens-pork'));
   pressed.focus();
   fireEvent.click(pressed);
   await settle();
   expect(document.querySelector('.toast')).toHaveTextContent('已把 1 項加入採買清單');
   expect(detail('greens-pork').getByRole('alert')).toHaveTextContent('沒有加入採買清單重新整理後確認一項都沒有加入，請再試一次。');
-  expect(detail('greens-pork').getByRole('button', { name: '加入採買清單（1 項）' })).toHaveFocus();
+  expect(getRole('button', { name: '加入採買清單（1 項）' }, detailElement('greens-pork'))).toHaveFocus();
 }, 10_000);
 
 test('cached recommendations from an earlier day that still hold say only when they are from', async () => {
@@ -1119,19 +1118,19 @@ test.each([
   }
   render(<RouterProvider router={createMemoryRouter([{ path: '*', element: <Legacy /> }], { initialEntries: ['/today'] })} />);
   await settle();
-  expect(screen.getByRole('heading', { name: '快手蔬菜烘蛋' })).toBeInTheDocument();
+  expect(getRole('heading', { name: '快手蔬菜烘蛋' })).toBeInTheDocument();
   expect(screen.getByText('缺少材料').nextSibling).toHaveTextContent(shown);
   expect(fetcher.mock.calls.some(([path]) => path.includes('recipes'))).toBe(false);
   if (shown === '無') return;
   offline = true;
   act(() => { window.dispatchEvent(new Event('offline')); });
-  fireEvent.click(screen.getByRole('button', { name: '加入採買清單' }));
+  fireEvent.click(getRole('button', { name: '加入採買清單' }));
   await settle();
   expect(saves).toBe(0);
   offline = false;
   act(() => { window.dispatchEvent(new Event('online')); });
   await settle();
-  fireEvent.click(screen.getByRole('button', { name: '加入採買清單' }));
+  fireEvent.click(getRole('button', { name: '加入採買清單' }));
   await settle();
   expect(saves).toBe(1);
   expect(document.querySelector('.toast')).not.toHaveTextContent('已把');
@@ -1150,14 +1149,14 @@ test('a matched shopping item renamed since no longer covers the ingredient, whi
   server.recipeAnswers = ['hold'];
   await poll();
   expect(section().querySelector('[aria-busy]')).toBeNull();
-  expect(detail('greens-pork').getByRole('checkbox', { name: '梅花肉片' })).toBeChecked();
+  expect(getRole('checkbox', { name: '梅花肉片' }, detailElement('greens-pork'))).toBeChecked();
   await act(async () => server.held[0].resolve(json({}, 500)));
   await settle();
   expect(within(section()).getByText('推薦沒有更新到最新。')).toBeInTheDocument();
-  expect(detail('greens-pork').getByRole('checkbox', { name: '梅花肉片' })).toBeChecked();
+  expect(getRole('checkbox', { name: '梅花肉片' }, detailElement('greens-pork'))).toBeChecked();
 
   // Adding it is not held back by the renamed item either.
-  fireEvent.click(detail('greens-pork').getByRole('button', { name: '加入採買清單（1 項）' }));
+  fireEvent.click(getRole('button', { name: '加入採買清單（1 項）' }, detailElement('greens-pork')));
   await settle();
   expect(posts(server)).toHaveLength(1);
   expect(server.shopping.home.map((item) => item.name)).toEqual(['牛奶', '梅花肉片']);
@@ -1184,7 +1183,7 @@ test.each([
   open('青江菜炒肉絲');
   const row = detail('greens-pork').getByText('梅花肉片').closest('li')!;
   if (listed) expect(row).toHaveTextContent('梅花肉片已在採買清單清單上是「豬肉絲」');
-  else expect(within(row).getByRole('checkbox', { name: '梅花肉片' })).toBeInTheDocument();
+  else expect(getRole('checkbox', { name: '梅花肉片' }, row)).toBeInTheDocument();
 });
 
 test('lists that fail to load for a while keep the cached recommendations; refused, they go', async () => {
@@ -1197,7 +1196,7 @@ test('lists that fail to load for a while keep the cached recommendations; refus
   expect(readCachedRecipes(owner)).toEqual({ data: server.recipes.home, fetchedAt: NOW.getTime() });
 
   server.inventoryStatus = 403;
-  fireEvent.click(screen.getByRole('button', { name: '重試' }));
+  fireEvent.click(getRole('button', { name: '重試' }));
   await settle();
   expect(readCachedRecipes(owner)).toBeNull();
 });
@@ -1207,7 +1206,7 @@ test('an addition finishing after focus moved on leaves focus where it is', asyn
   server.posts = ['hold'];
   await renderToday();
   open('青江菜炒肉絲');
-  const add = detail('greens-pork').getByRole('button', { name: '加入採買清單（1 項）' });
+  const add = getRole('button', { name: '加入採買清單（1 項）' }, detailElement('greens-pork'));
   add.focus();
   fireEvent.click(add);
   await settle();
@@ -1272,7 +1271,7 @@ test('focus lost with a control removed inside a recipe is not taken back when t
   const server = serve();
   await renderToday();
   open('青江菜炒肉絲');
-  detail('greens-pork').getByRole('checkbox', { name: '梅花肉片' }).focus();
+  getRole('checkbox', { name: '梅花肉片' }, detailElement('greens-pork')).focus();
   // The family listed it: the box goes, and focus with it.
   server.shopping.home = [{ id: 'f1', name: '梅花肉片', completed: false, version: 1 }];
   await poll();
@@ -1297,7 +1296,7 @@ test('an action replaced by a background refresh takes no focus when it did not 
   expect(document.body).toHaveFocus();
 
   // Focused once, then left for the page: replaced, it takes no focus either.
-  const add = detail('tomato-egg').getByRole('button', { name: '加入採買清單（2 項）' });
+  const add = getRole('button', { name: '加入採買清單（2 項）' }, detailElement('tomato-egg'));
   add.focus();
   act(() => add.blur());
   server.shopping.home = [...server.shopping.home, { id: 'f2', name: '雞蛋', completed: false, version: 1 }, { id: 'f3', name: '青蔥', completed: false, version: 1 }];
@@ -1310,7 +1309,7 @@ test('an action replaced by a background refresh takes no focus when it did not 
   done.focus();
   server.shopping.home = server.shopping.home.filter((item) => item.name !== '雞蛋');
   await poll();
-  expect(detail('tomato-egg').getByRole('button', { name: '加入採買清單（1 項）' })).toHaveFocus();
+  expect(getRole('button', { name: '加入採買清單（1 項）' }, detailElement('tomato-egg'))).toHaveFocus();
 });
 
 test('a list write refused just before the network drops still takes the cached recommendations with it', async () => {
@@ -1320,7 +1319,7 @@ test('a list write refused just before the network drops still takes the cached 
   expect(readCachedRecipes(owner)).not.toBeNull();
   server.posts = ['cut'];
   open('青江菜炒肉絲');
-  fireEvent.click(detail('greens-pork').getByRole('button', { name: '加入採買清單（1 項）' }));
+  fireEvent.click(getRole('button', { name: '加入採買清單（1 項）' }, detailElement('greens-pork')));
   await settle();
   // The reload after the refusal never reached the server.
   expect(server.calls.at(-1)).toMatch(/^GET .*\/shopping/);
@@ -1341,7 +1340,7 @@ test.each([false, true])('a list write refused before the network drops leaves n
   }
   server.posts = ['cut'];
   open('青江菜炒肉絲');
-  fireEvent.click(detail('greens-pork').getByRole('button', { name: '加入採買清單（1 項）' }));
+  fireEvent.click(getRole('button', { name: '加入採買清單（1 項）' }, detailElement('greens-pork')));
   await settle();
   await goOffline(server);
   expect(screen.queryByRole('button', { name: /^番茄炒蛋/ })).not.toBeInTheDocument();
@@ -1363,7 +1362,7 @@ test('a transfer refused for the household takes the cached recommendations with
   expect(readCachedRecipes(owner)).not.toBeNull();
   tab('採買');
   await settle();
-  fireEvent.click(screen.getByRole('button', { name: /轉入庫存（/ }));
+  fireEvent.click(getRole('button', { name: /轉入庫存（/ }));
   await settle();
   server.convertStatus = 403;
   fireEvent.click(document.getElementById('transfer-submit')!);
@@ -1371,7 +1370,7 @@ test('a transfer refused for the household takes the cached recommendations with
   expect(screen.getByText('你已經不是這個家庭的成員')).toBeInTheDocument();
   expect(readCachedRecipes(owner)).toBeNull();
   // Offline before the lists are read again: nothing of the recommendations is shown.
-  fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: '關閉' }));
+  fireEvent.click(getRole('button', { name: '關閉' }, screen.getByRole('alert')));
   await settle();
   await goOffline(server);
   tab('今天');
@@ -1386,7 +1385,7 @@ test('a transfer refused after switching households takes only its own household
   await renderToday({ userId: 'u1' });
   tab('採買');
   await settle();
-  fireEvent.click(screen.getByRole('button', { name: /轉入庫存（/ }));
+  fireEvent.click(getRole('button', { name: /轉入庫存（/ }));
   await settle();
   server.convertStatus = 'hold';
   fireEvent.click(document.getElementById('transfer-submit')!);
@@ -1416,7 +1415,7 @@ test('past midnight, an answer that comes back still dated yesterday with every 
   expect(section().querySelector('[aria-busy]')).toBeNull();
   expect(within(section()).getByRole('alert')).toHaveTextContent('暫時無法取得推薦');
   server.recipes.home = answer('pantry', [cabbage], '2026-12-31');
-  fireEvent.click(within(section()).getByRole('button', { name: '重試' }));
+  fireEvent.click(getRole('button', { name: '重試' }, section()));
   await settle();
   expect(recipeReads(server)).toBe(3);
   expect(within(section()).getByText('用冰箱裡的食材')).toBeInTheDocument();

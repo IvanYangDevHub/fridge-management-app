@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import AuthApp from './AuthApp';
 import { SUMMARY_TIMEOUT } from './HouseholdApp';
 import { NETWORK_ERROR_EVENT, UNAUTHORIZED_EVENT } from './network';
+import { getRole, findRole } from './test/roles';
 
 vi.mock('virtual:pwa-register', () => ({ registerSW: () => vi.fn() }));
 
@@ -83,7 +84,7 @@ function serve() {
 }
 const sent = (server: ReturnType<typeof serve>, method: string, path: string) =>
   server.calls.filter((call) => call.method === method && call.path === path);
-const section = async (title: string) => (await screen.findByRole('heading', { name: title })).closest('section')!;
+const section = async (title: string) => (await findRole('heading', { name: title })).closest('section')!;
 const ready = async () => {
   await screen.findByText('kazu@example.com');
   return section('成員');
@@ -108,7 +109,7 @@ function later() {
 }
 const fire = (type: string) => act(async () => { window.dispatchEvent(new Event(type)); });
 const guide = () => screen.queryByRole('heading', { name: '家庭設定需要網路連線' });
-const account = async () => (await screen.findByRole('heading', { name: '帳號' })).closest('section')!;
+const account = async () => (await findRole('heading', { name: '帳號' })).closest('section')!;
 const writes = (server: ReturnType<typeof serve>) => server.calls.filter((call) => call.method !== 'GET');
 
 beforeEach(() => history.replaceState(null, '', '/household'));
@@ -136,8 +137,8 @@ test('R2-01: while permissions are checked, the account keeps its profile draft 
   const user = userEvent.setup();
   render(<AuthApp />);
   const card = await account();
-  const reload = await screen.findByRole('button', { name: '重新載入成員' });
-  await user.click(within(card).getByRole('button', { name: '編輯個人資料' }));
+  const reload = await findRole('button', { name: '重新載入成員' });
+  await user.click(getRole('button', { name: '編輯個人資料' }, card));
   await user.type(within(card).getByLabelText('顯示名稱'), '!');
   await user.click(reload);
   // The roster refused: the household list is read again behind the check.
@@ -145,18 +146,18 @@ test('R2-01: while permissions are checked, the account keeps its profile draft 
   expect(await screen.findByText('權限已變更，請重新載入家庭。')).toBeInTheDocument();
   const name = within(card).getByLabelText('顯示名稱');
   expect(name).toHaveValue('小葵!');
-  expect(within(card).getByRole('button', { name: '儲存' })).toBeDisabled();
+  expect(getRole('button', { name: '儲存' }, card)).toBeDisabled();
   fireEvent.submit(name.closest('form')!);
-  expect(within(card).getByRole('button', { name: '登出' })).toBeDisabled();
-  expect(within(card).getByRole('button', { name: '刪除個人帳號' })).toBeDisabled();
-  expect(screen.getByRole('button', { name: '認領舊家庭' })).toBeDisabled();
+  expect(getRole('button', { name: '登出' }, card)).toBeDisabled();
+  expect(getRole('button', { name: '刪除個人帳號' }, card)).toBeDisabled();
+  expect(getRole('button', { name: '認領舊家庭' })).toBeDisabled();
   expect(writes(server)).toEqual([]);
 
   // Verified again: the draft is still there and may be saved.
   await act(async () => check!.answer(json(server.households)));
-  await waitFor(() => expect(within(card).getByRole('button', { name: '儲存' })).toBeEnabled());
+  await waitFor(() => expect(getRole('button', { name: '儲存' }, card)).toBeEnabled());
   expect(within(card).getByLabelText('顯示名稱')).toHaveValue('小葵!');
-  expect(within(card).getByRole('button', { name: '登出' })).toBeEnabled();
+  expect(getRole('button', { name: '登出' }, card)).toBeEnabled();
 });
 
 test('R2-01: a sign-out agreed to while the page goes offline is checked again and sends nothing', async () => {
@@ -165,15 +166,15 @@ test('R2-01: a sign-out agreed to while the page goes offline is checked again a
   render(<AuthApp />);
   const card = await account();
   await ready();
-  await user.click(within(card).getByRole('button', { name: '編輯個人資料' }));
+  await user.click(getRole('button', { name: '編輯個人資料' }, card));
   await user.type(within(card).getByLabelText('顯示名稱'), '!');
   vi.spyOn(window, 'confirm').mockImplementation(() => {
     window.dispatchEvent(new Event(NETWORK_ERROR_EVENT));
     return true;
   });
-  await user.click(within(card).getByRole('button', { name: '登出' }));
+  await user.click(getRole('button', { name: '登出' }, card));
   expect(sent(server, 'POST', '/api/auth/logout')).toHaveLength(0);
-  expect(await screen.findByRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
+  expect(await findRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
 });
 
 test('R2-01: "重新載入家庭清單" is announced as unavailable while a write holds the page', async () => {
@@ -189,9 +190,9 @@ test('R2-01: "重新載入家庭清單" is announced as unavailable while a writ
   const reloads = await screen.findAllByRole('button', { name: '重新載入家庭清單' });
   expect(reloads).toHaveLength(2);
   for (const reload of reloads) expect(reload).not.toHaveAttribute('aria-disabled');
-  await user.click(screen.getByRole('button', { name: '編輯家庭名稱' }));
+  await user.click(getRole('button', { name: '編輯家庭名稱' }));
   await user.type(screen.getByLabelText('家庭名稱'), '!');
-  await user.click(screen.getByRole('button', { name: '儲存' }));
+  await user.click(getRole('button', { name: '儲存' }));
   for (const reload of reloads) expect(reload).toHaveAttribute('aria-disabled', 'true');
   await user.click(reloads[0]);
   expect(sent(server, 'GET', '/api/households')).toHaveLength(1);
@@ -291,7 +292,7 @@ test('R2-04: a household list that never answers fails after a while, and the re
   // Opening the app takes no focus.
   expect(document.body).toHaveFocus();
   retry = later();
-  fireEvent.click(screen.getByRole('button', { name: '重試' }));
+  fireEvent.click(getRole('button', { name: '重試' }));
   await waitFor(() => expect(screen.getByText('正在載入家庭…')).toHaveFocus());
   await act(async () => retry!.answer(json(server.households)));
   await waitFor(() => expect(screen.getByLabelText('目前家庭')).toHaveFocus());
@@ -311,11 +312,11 @@ test('R2-04: a reload the family asks for focuses its progress, then the retry w
   const user = userEvent.setup();
   render(<AuthApp />);
   await ready();
-  await user.click(await screen.findByRole('button', { name: '重新載入家庭清單' }));
+  await user.click(await findRole('button', { name: '重新載入家庭清單' }));
   await waitFor(() => expect(screen.getByText('正在載入家庭…')).toHaveFocus());
   await act(async () => reads[0].answer(empty(500)));
-  await waitFor(() => expect(screen.getByRole('button', { name: '重試' })).toHaveFocus());
-  await user.click(screen.getByRole('button', { name: '重試' }));
+  await waitFor(() => expect(getRole('button', { name: '重試' })).toHaveFocus());
+  await user.click(getRole('button', { name: '重試' }));
   await waitFor(() => expect(reads).toHaveLength(2));
   await act(async () => reads[1].answer(json([])));
   await waitFor(() => expect(screen.getByLabelText('家庭名稱')).toHaveFocus());
@@ -331,9 +332,9 @@ test('R2-04: checking permissions again on request focuses its progress, then th
   };
   const user = userEvent.setup();
   render(<AuthApp />);
-  await screen.findByRole('button', { name: '重新驗證權限' });
+  await findRole('button', { name: '重新驗證權限' });
   refuse = false;
-  await user.click(screen.getByRole('button', { name: '重新驗證權限' }));
+  await user.click(getRole('button', { name: '重新驗證權限' }));
   await waitFor(() => expect(screen.getByText('正在載入家庭…')).toHaveFocus());
   await act(async () => check!.answer(json(server.households)));
   await waitFor(() => expect(screen.getByLabelText('目前家庭')).toHaveFocus());
@@ -345,9 +346,9 @@ test('R2-04: a join from another page moves focus to that page\'s heading once t
   serve();
   const user = userEvent.setup();
   render(<AuthApp />);
-  await user.click(await screen.findByRole('button', { name: '接受家庭邀請' }));
+  await user.click(await findRole('button', { name: '接受家庭邀請' }));
   expect(await screen.findByText('已加入台中小屋。')).toBeInTheDocument();
-  await waitFor(() => expect(screen.getByRole('heading', { level: 1, name: '今天' })).toHaveFocus());
+  await waitFor(() => expect(getRole('heading', { level: 1, name: '今天' })).toHaveFocus());
 });
 
 // ── R2-05 ──────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -359,9 +360,9 @@ test('R2-05: joining another household puts the account deletion confirmation aw
   render(<AuthApp />);
   const card = await account();
   await ready();
-  await user.click(within(card).getByRole('button', { name: '刪除個人帳號' }));
-  expect(within(card).getByRole('button', { name: '確認刪除個人帳號' })).toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: '接受家庭邀請' }));
+  await user.click(getRole('button', { name: '刪除個人帳號' }, card));
+  expect(getRole('button', { name: '確認刪除個人帳號' }, card)).toBeInTheDocument();
+  await user.click(getRole('button', { name: '接受家庭邀請' }));
   expect(await screen.findByText('已加入台中小屋。')).toBeInTheDocument();
   await waitFor(() => expect(screen.getByLabelText('目前家庭')).toHaveFocus());
   expect(screen.getByLabelText('目前家庭')).toHaveValue('cottage');
@@ -375,11 +376,11 @@ test('R2-05: a household joined before is not opened again by a claim after swit
   const user = userEvent.setup();
   render(<AuthApp />);
   await ready();
-  await user.click(screen.getByRole('button', { name: '接受家庭邀請' }));
+  await user.click(getRole('button', { name: '接受家庭邀請' }));
   await waitFor(() => expect(screen.getByLabelText('目前家庭')).toHaveValue('cottage'));
   await user.selectOptions(screen.getByLabelText('目前家庭'), 'home');
-  await screen.findByRole('button', { name: '編輯家庭名稱' });
-  await user.click(screen.getByRole('button', { name: '認領舊家庭' }));
+  await findRole('button', { name: '編輯家庭名稱' });
+  await user.click(getRole('button', { name: '認領舊家庭' }));
   expect(await screen.findByText('已認領舊家庭。')).toBeInTheDocument();
   await waitFor(() => expect(screen.getByLabelText('目前家庭')).toHaveFocus());
   expect(screen.getByLabelText('目前家庭')).toHaveValue('home');
@@ -393,12 +394,12 @@ test('R2-05: a join agreed to puts a pending management confirmation away, also 
   const user = userEvent.setup();
   render(<AuthApp />);
   const members = await ready();
-  await user.click(within(members).getByRole('button', { name: '刪除家庭' }));
-  expect(within(members).getByRole('button', { name: '確認刪除家庭' })).toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: '接受家庭邀請' }));
+  await user.click(getRole('button', { name: '刪除家庭' }, members));
+  expect(getRole('button', { name: '確認刪除家庭' }, members)).toBeInTheDocument();
+  await user.click(getRole('button', { name: '接受家庭邀請' }));
   expect(await screen.findByText('無法接受家庭邀請，請確認連結與登入的 Google 帳號。')).toBeInTheDocument();
   expect(within(members).queryByRole('button', { name: '確認刪除家庭' })).toBeNull();
-  expect(within(members).getByRole('button', { name: '刪除家庭' })).toBeEnabled();
+  expect(getRole('button', { name: '刪除家庭' }, members)).toBeEnabled();
 });
 
 // ── R2-06 ──────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -408,9 +409,9 @@ async function saveUnclear(server: ReturnType<typeof serve>, editor: 'rename' | 
   const path = editor === 'rename' ? '/api/households/home' : '/api/households/home/members/me';
   server.handle = (call) => call.method === 'PUT' && call.path === path ? answer() : undefined;
   const user = userEvent.setup();
-  await user.click(screen.getByRole('button', { name: editor === 'rename' ? '編輯家庭名稱' : '編輯角色標籤' }));
+  await user.click(getRole('button', { name: editor === 'rename' ? '編輯家庭名稱' : '編輯角色標籤' }));
   await user.type(screen.getByLabelText(editor === 'rename' ? '家庭名稱' : '我的角色標籤'), '!');
-  await user.click(screen.getByRole('button', { name: '儲存' }));
+  await user.click(getRole('button', { name: '儲存' }));
 }
 /** The reads that check an unknown outcome: the household list or the roster, never cached. */
 const readBacks = (server: ReturnType<typeof serve>) => server.calls.filter((call) => call.init?.cache === 'no-store'
@@ -483,7 +484,7 @@ test('R2-07: a claim answered after signing out neither changes the session nor 
   const user = userEvent.setup();
   render(<AuthApp />);
   await ready();
-  await user.click(screen.getByRole('button', { name: '認領舊家庭' }));
+  await user.click(getRole('button', { name: '認領舊家庭' }));
   expect(await screen.findByText('認領中…')).toBeInTheDocument();
   await fire(UNAUTHORIZED_EVENT);
   expect(await screen.findByText('登入已過期，請重新登入。')).toBeInTheDocument();
@@ -500,14 +501,14 @@ test('R2-07: a claim dropped by going offline leaves the entry and the page as t
   const user = userEvent.setup();
   render(<AuthApp />);
   await ready();
-  await user.click(screen.getByRole('button', { name: '認領舊家庭' }));
+  await user.click(getRole('button', { name: '認領舊家庭' }));
   await fire('offline');
   await fire('online');
   await ready();
-  expect(screen.getByRole('button', { name: '認領舊家庭' })).toBeEnabled();
+  expect(getRole('button', { name: '認領舊家庭' })).toBeEnabled();
   const reads = sent(server, 'GET', '/api/households').length;
   await act(async () => claim.answer(json({ householdId: 'home' }, 201)));
-  expect(screen.getByRole('button', { name: '認領舊家庭' })).toBeEnabled();
+  expect(getRole('button', { name: '認領舊家庭' })).toBeEnabled();
   expect(screen.queryByText('已認領舊家庭。')).toBeNull();
   expect(sent(server, 'GET', '/api/households')).toHaveLength(reads);
 });
@@ -520,9 +521,9 @@ test('R2-07: a profile save answered 401 after going offline and back tells the 
   render(<AuthApp />);
   const card = await account();
   await ready();
-  await user.click(within(card).getByRole('button', { name: '編輯個人資料' }));
+  await user.click(getRole('button', { name: '編輯個人資料' }, card));
   await user.type(within(card).getByLabelText('顯示名稱'), '!');
-  await user.click(within(card).getByRole('button', { name: '儲存' }));
+  await user.click(getRole('button', { name: '儲存' }, card));
   await waitFor(() => expect(sent(server, 'PUT', '/api/auth/profile')).toHaveLength(1));
   await fire('offline');
   await fire('online');
@@ -530,7 +531,7 @@ test('R2-07: a profile save answered 401 after going offline and back tells the 
   const events = countEvents();
   await act(async () => put.answer(empty(401)));
   expect(events).toEqual({ unauthorized: 0, networkError: 0 });
-  expect(screen.getByRole('heading', { name: '帳號' })).toBeInTheDocument();
+  expect(getRole('heading', { name: '帳號' })).toBeInTheDocument();
 });
 
 // ── Codex review round 31 ──────────────────────────────────────────────────────────────────────────────────────────
@@ -550,7 +551,7 @@ test('a start-up product mode answered (phase one) after a reconnect checked the
 
   await act(async () => config.answer(json({ mode: 'phase-one' })));
   expect(screen.getByText('kazu@example.com')).toBeInTheDocument();
-  expect(screen.getByRole('heading', { name: '帳號' })).toBeInTheDocument();
+  expect(getRole('heading', { name: '帳號' })).toBeInTheDocument();
   // Nor does the replaced read go on to read the session.
   expect(server.calls.slice(before).filter((call) => call.path.startsWith('/api/auth'))).toEqual([]);
 });
@@ -562,7 +563,7 @@ test('creating a household the moment a permission check starts, before React dr
   server.handle = (call) => call.method === 'GET' && call.path === '/api/households/home/members' && ++rosters === 1 ? roster.promise : undefined;
   const user = userEvent.setup();
   render(<AuthApp />);
-  await user.click(await screen.findByRole('button', { name: '建立新家庭' }));
+  await user.click(await findRole('button', { name: '建立新家庭' }));
   await user.type(screen.getByLabelText('家庭名稱'), '海邊小屋');
   const form = screen.getByLabelText('家庭名稱').closest('form')!;
   await act(async () => {
@@ -574,9 +575,9 @@ test('creating a household the moment a permission check starts, before React dr
   expect(sent(server, 'POST', '/api/households')).toEqual([]);
 
   // Once the household list is verified again, the name kept may be created.
-  await waitFor(() => expect(screen.getByRole('button', { name: '建立家庭' })).toBeEnabled());
+  await waitFor(() => expect(getRole('button', { name: '建立家庭' })).toBeEnabled());
   expect(screen.getByLabelText('家庭名稱')).toHaveValue('海邊小屋');
-  await user.click(screen.getByRole('button', { name: '建立家庭' }));
+  await user.click(getRole('button', { name: '建立家庭' }));
   await waitFor(() => expect(sent(server, 'POST', '/api/households')).toHaveLength(1));
 });
 
@@ -586,12 +587,12 @@ test('a management confirmation agreed to the moment the page goes offline asks 
   const user = userEvent.setup();
   render(<AuthApp />);
   const members = await ready();
-  await user.click(within(members).getByRole('button', { name: '刪除家庭' }));
+  await user.click(getRole('button', { name: '刪除家庭' }, members));
   // A section's draft, begun while the confirmation is open, that deleting the household would lose.
   const invitations = await section('邀請家人');
-  await user.click(within(invitations).getByRole('button', { name: '管理家庭邀請' }));
+  await user.click(getRole('button', { name: '管理家庭邀請' }, invitations));
   await user.type(await within(invitations).findByLabelText('受邀者的 Google Email'), 'mei@example.com');
-  const agree = within(members).getByRole('button', { name: '確認刪除家庭' });
+  const agree = getRole('button', { name: '確認刪除家庭' }, members);
   await act(async () => {
     window.dispatchEvent(new Event('offline'));
     fireEvent.click(agree);
@@ -605,11 +606,11 @@ test('a household name submitted with Enter while an MCP token is being generate
   const user = userEvent.setup();
   render(<AuthApp />);
   await ready();
-  await user.click(screen.getByRole('button', { name: '編輯家庭名稱' }));
+  await user.click(getRole('button', { name: '編輯家庭名稱' }));
   await user.type(screen.getByLabelText('家庭名稱'), '!');
   const mcp = await section('AI Agent 連線（MCP Token）');
   fireEvent.change(within(mcp).getByLabelText(/名稱/), { target: { value: 'Bot' } });
-  await user.click(within(mcp).getByRole('button', { name: '產生 Token' }));
+  await user.click(getRole('button', { name: '產生 Token' }, mcp));
   await waitFor(() => expect(sent(server, 'POST', '/api/households/home/mcp-tokens')).toHaveLength(1));
   // The save button waits for the token, but Enter still submits the form: the page's lock keeps the name from going.
   fireEvent.submit(screen.getByLabelText('家庭名稱').closest('form')!);
