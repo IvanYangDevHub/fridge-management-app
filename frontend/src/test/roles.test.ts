@@ -3,7 +3,7 @@
 // because Testing Library decides it; the only addition is a pre-filter that leaves out elements that cannot have
 // the name. So every case is checked against `getByRole` itself: same element found, or both fail.
 import { afterEach, describe, expect, it } from 'vitest';
-import { configure, getConfig, screen, within } from '@testing-library/react';
+import { configure, getConfig, queryAllByRole, screen, within } from '@testing-library/react';
 import { findRole, getRole, narrowed, type RoleOptions } from './roles';
 
 function page(html: string) {
@@ -129,7 +129,7 @@ describe('name matchers and the pre-filter', () => {
   });
 
   it('name sources follow aria-labelledby, aria-owns and labels, once each', () => {
-    page('<ul><li value="3" aria-labelledby="l l gone" aria-owns="l">x</li></ul><span id="l">Label</span>'
+    page('<ul><li value="3" aria-labelledby="l l" aria-owns="l">x</li></ul><span id="l">Label</span>'
       + '<label for="c">Cheese</label><input id="c" type="checkbox"><input id="d" type="checkbox" aria-labelledby="c">');
     agrees('listitem', { name: 'Label' });
     agrees('checkbox', { name: 'Cheese' });
@@ -197,6 +197,75 @@ describe('what the pre-filter leaves to Testing Library whole (Codex review 3)',
     expect(getRole('button', { name: 'Save' }, section)).toBe(within(section).getByRole('button', { name: 'Save' }));
     expect(() => getRole('button', { name: 'Load' }, section)).toThrow(/Unable to find/);
     expect(within(section).queryAllByRole('button', { name: 'Load' })).toHaveLength(0);
+  });
+});
+
+describe('what the pre-filter cannot tell, left to Testing Library whole (Codex review 4, P3)', () => {
+  /** `<span id="x">XYZ</span><button aria-labelledby="x"></button>` in a DocumentFragment, inside a <div>. */
+  function fragment() {
+    const content = document.createDocumentFragment();
+    const div = document.createElement('div');
+    div.innerHTML = '<span id="x">XYZ</span><button aria-labelledby="x"></button><button>Other</button>';
+    content.append(div);
+    return { content, div };
+  }
+
+  it('a container in a detached DocumentFragment, button named by aria-labelledby: XYZ is found as getByRole finds it', () => {
+    const { div } = fragment();
+    expect(div.isConnected).toBe(false);
+    const expected = within(div).getByRole('button', { name: 'XYZ' });
+    expect(expected.getAttribute('aria-labelledby')).toBe('x');
+    expect(getRole('button', { name: 'XYZ' }, div)).toBe(expected);
+    expect(narrowed(div, 'XYZ')).toBe(div);
+    expect(within(div).queryAllByRole('button', { name: /^XYZ$/ })).toEqual([expected]);
+    expect(getRole('button', { name: /^XYZ$/ }, div)).toBe(expected);
+    expect(() => getRole('button', { name: 'Gone' }, div)).toThrow(/Unable to find/);
+    expect(within(div).queryAllByRole('button', { name: 'Gone' })).toHaveLength(0);
+  });
+
+  it('the DocumentFragment itself as the container gives what queryAllByRole gives', () => {
+    const { content } = fragment();
+    const container = content as unknown as HTMLElement;
+    const expected = queryAllByRole(container, 'button', { name: 'XYZ' });
+    expect(expected).toHaveLength(1);
+    expect(narrowed(container, 'XYZ')).toBe(container);
+    expect(getRole('button', { name: 'XYZ' }, container)).toBe(expected[0]);
+  });
+
+  it('a detached element whose root is not a document is passed through unfiltered', () => {
+    const detached = document.createElement('section');
+    detached.innerHTML = '<button>Save</button><button>Cancel</button>';
+    expect(detached.getRootNode()).toBe(detached);
+    expect(narrowed(detached, 'Save')).toBe(detached);
+    expect(getRole('button', { name: 'Save' }, detached)).toBe(within(detached).getByRole('button', { name: 'Save' }));
+  });
+
+  it('an aria-labelledby or aria-owns id that names no element leaves every candidate in', () => {
+    page('<button aria-labelledby="gone">Save</button><button>Cancel</button><div role="button" aria-owns="lost">Open</div>');
+    expect([...narrowed(document.body, 'Cancel').querySelectorAll('button, [role="button"]')]).toHaveLength(3);
+    expect(narrowed(document.body, 'Nothing').querySelector('button')!.textContent).toBe('Save');
+    for (const name of ['Save', 'Cancel', 'Open', 'Nothing']) {
+      expect(queryAllByRole(narrowed(document.body, name) as HTMLElement, 'button', { name }))
+        .toEqual(screen.queryAllByRole('button', { name }));
+      agrees('button', { name });
+    }
+  });
+
+  it('an unresolved id deeper in, through a label, or split on tabs (looked up whole, as dom-accessibility-api does) also leaves every candidate in', () => {
+    page('<span id="a">A</span><span id="b">B</span><button aria-labelledby="a\tb">Tab</button><button>Other</button>'
+      + '<button><span aria-owns="lost">Deep</span></button>'
+      + '<label for="c"><span aria-labelledby="lost">Cheese</span></label><input id="c" type="checkbox"><input type="checkbox" aria-label="Ham">');
+    expect(narrowed(document.body, 'Other').querySelectorAll('button')).toHaveLength(3);
+    expect(narrowed(document.body, 'Ham').querySelectorAll('input')).toHaveLength(2);
+    for (const name of ['Tab', 'Other', 'Deep', 'AB']) agrees('button', { name });
+    for (const name of ['Cheese', 'Ham']) agrees('checkbox', { name });
+  });
+
+  it('with every id found, elements that cannot have the name are still left out', () => {
+    page('<span id="a">Fresh</span><button aria-labelledby="a">x</button><button>Cancel</button>');
+    expect([...narrowed(document.body, 'Fresh').querySelectorAll('button')].map((element) => element.textContent))
+      .toEqual(['x']);
+    agrees('button', { name: 'Fresh' });
   });
 });
 

@@ -16,8 +16,9 @@
  * asked for because a character the name needs appears nowhere the name can be built from. Such an element would be
  * dropped by Testing Library's name check anyway, so leaving it out changes no result, only skips computing its name.
  * Whenever that cannot be told without the name algorithm (no name asked for, a function or a regular expression
- * that is not plain text, CSS pseudo-elements that can add text), or the answer could depend on the elements left
- * out or on text outside the light DOM (a sticky or global regular expression, a shadow tree), nothing is left out.
+ * that is not plain text, CSS pseudo-elements that can add text, an `aria-labelledby` or `aria-owns` id that names no
+ * element), or the answer could depend on the elements left out or on text outside the light DOM (a sticky or global
+ * regular expression, a shadow tree, a container that is not in the document), nothing is left out.
  *
  * Use them for an element a test expects to be there. Claims that something is absent (`queryByRole(...)).toBeNull()`)
  * and counts (`getAllByRole`) can use them too, but read more plainly with Testing Library's own queries.
@@ -38,10 +39,15 @@ const builtInNames = ['Submit', 'Reset', 'Submit Query'];
  * value of form controls, and the same for whatever `aria-labelledby`, `aria-owns` or a `<label>` brings in, plus the
  * names dom-accessibility-api makes up. Styles only take text away (hidden parts) or add spaces between blocks, so
  * every character of the name is in here (pseudo-element content aside, see `couldMatch`).
+ *
+ * `undefined` when an id in `aria-labelledby` or `aria-owns` names no element: whatever it was meant to bring in is
+ * not known here, so nothing can be ruled out (Codex review 4, P3). The ids are split on single spaces, as
+ * dom-accessibility-api splits them, so an id it would look up and not find is never missed here either.
  */
-function nameSources(element: Element): string {
+function nameSources(element: Element): string | undefined {
   const parts = [...builtInNames];
   const seen = new Set<Element>();
+  let unresolved = false;
   const visit = (root: Element) => {
     if (seen.has(root)) return;
     seen.add(root);
@@ -50,9 +56,10 @@ function nameSources(element: Element): string {
       for (const attribute of node.attributes) parts.push(attribute.value);
       if ('value' in node && typeof node.value === 'string') parts.push(node.value);
       for (const ref of ['aria-labelledby', 'aria-owns']) {
-        for (const id of (node.getAttribute(ref) ?? '').split(/\s+/).filter(Boolean)) {
+        for (const id of (node.getAttribute(ref) ?? '').split(' ').filter(Boolean)) {
           const target = node.ownerDocument.getElementById(id);
           if (target) visit(target);
+          else unresolved = true;
         }
       }
       const labels = (node as Partial<HTMLInputElement>).labels;
@@ -60,7 +67,7 @@ function nameSources(element: Element): string {
     }
   };
   visit(element);
-  return parts.join(' ');
+  return unresolved ? undefined : parts.join(' ');
 }
 
 /**
@@ -79,9 +86,9 @@ function literals(matcher: NameMatcher): string[] | undefined {
  * character (other than white space, which the name algorithm adds and squashes) that appears nowhere the name can
  * come from. Anything else is left for Testing Library to decide.
  */
-function couldMatch(element: Element, needed: string[]): boolean {
-  const sources = new Set(nameSources(element));
-  return needed.some((literal) => [...literal].every((character) => /\s/.test(character) || sources.has(character)));
+function couldMatch(sources: string, needed: string[]): boolean {
+  const characters = new Set(sources);
+  return needed.some((literal) => [...literal].every((character) => /\s/.test(character) || characters.has(character)));
 }
 
 /**
@@ -99,15 +106,29 @@ const touchesShadowTree = (container: Element) => container.getRootNode() instan
   || container.shadowRoot !== null || [...container.querySelectorAll('*')].some((element) => element.shadowRoot);
 
 /**
+ * Outside the document (a detached element, or one in a `DocumentFragment` or a shadow tree), ids are looked up in
+ * the container's own tree, where `ownerDocument.getElementById` does not look, and `<label>`s are found
+ * differently, so `nameSources` could miss where a name comes from (Codex review 4, P3): nothing is left out.
+ */
+const outsideDocument = (container: Element) =>
+  !container.isConnected || container.getRootNode() !== container.ownerDocument;
+
+/**
  * `container`, as Testing Library's queries see it, with the elements that cannot have the name asked for taken out.
- * Testing Library still applies its own role selector, and every check after it, to what is left.
+ * Testing Library still applies its own role selector, and every check after it, to what is left. An element is only
+ * left out when it certainly cannot have the name; whenever that cannot be told for some element Testing Library
+ * would look at, it gets every element the container itself gives.
  */
 export function narrowed(container: Element, name: NameMatcher): Element {
-  if (keepsState(name) || touchesShadowTree(container)) return container;
+  if (keepsState(name) || touchesShadowTree(container) || outsideDocument(container)) return container;
   const needed = name === undefined || getConfig().computedStyleSupportsPseudoElements ? undefined : literals(name);
   if (!needed) return container; // nothing can be ruled out without computing names
-  const elements = (selector: string) =>
-    [...container.querySelectorAll(selector)].filter((element) => couldMatch(element, needed));
+  const elements = (selector: string) => {
+    const candidates = [...container.querySelectorAll(selector)];
+    const sources = candidates.map(nameSources);
+    if (sources.includes(undefined)) return candidates; // an id names no element: leave every candidate in
+    return candidates.filter((_, index) => couldMatch(sources[index]!, needed));
+  };
   return {
     querySelector: (selector: string) => elements(selector)[0] ?? null,
     querySelectorAll: elements,
