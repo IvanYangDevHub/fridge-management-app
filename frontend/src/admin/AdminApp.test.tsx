@@ -678,7 +678,8 @@ test('未登入與過期、重新檢查登入狀態、非管理員不讀取後�
   click('重試');
   await screen.findByText('沒有系統管理權限');
   expect(fetcher.mock.calls.every(([path]) => !path.startsWith('/api/admin/'))).toBe(true);
-  expect(document.getElementById('gate-title')).toHaveFocus();
+  // The Gate focuses its title in an effect, which can run after the text is found.
+  await waitFor(() => expect(document.getElementById('gate-title')).toHaveFocus());
 });
 test('前台入口、已掛載離線、動作中權限移除清除 modal',async () => {
   auth('/household');
@@ -695,7 +696,7 @@ test('前台入口、已掛載離線、動作中權限移除清除 modal',async 
   ask();send();
   await screen.findByText('沒有系統管理權限');
   expect(document.querySelector('dialog')).toBeNull();
-  expect(document.getElementById('gate-title')).toHaveFocus();
+  await waitFor(() => expect(document.getElementById('gate-title')).toHaveFocus());
   expect(document.body.style.overflow).toBe('');
   click('返回鮮日子');
   await waitFor(() => expect(location.pathname).not.toMatch(/^\/admin/));
