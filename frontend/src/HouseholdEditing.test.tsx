@@ -923,6 +923,9 @@ test('the invite card waits for a current household list and is gone offline, to
   render(<AuthApp />);
   await screen.findByText('正在載入家庭…');
   expect(screen.queryByRole('button', { name: '接受家庭邀請' })).toBeNull();
+  // The list is read from an effect, which may run a task after the loading text is shown.
+  await waitFor(() => expect(finish).toBeDefined());
+  expect(screen.queryByRole('button', { name: '接受家庭邀請' })).toBeNull();
   await act(async () => finish(json(server.households)));
   const accept = await findRole('button', { name: '接受家庭邀請' });
   server.handle = (call) => call.path === '/api/households/invitations/redeem' ? json({}, 404) : undefined;

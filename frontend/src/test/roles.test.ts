@@ -1,203 +1,141 @@
 // @vitest-environment jsdom
-// Tests for the cheap role queries in ./roles: each name source and branch, checked against Testing Library's own
-// `getByRole`, which the helpers claim to agree with.
+// Tests for the cheap role queries in ./roles. They claim to give the answer Testing Library's `getByRole` gives,
+// because Testing Library decides it; the only addition is a pre-filter that leaves out elements that cannot have
+// the name. So every case is checked against `getByRole` itself: same element found, or both fail.
 import { afterEach, describe, expect, it } from 'vitest';
 import { configure, getConfig, screen } from '@testing-library/react';
-import { findRole, getRole } from './roles';
+import { findRole, getRole, narrowed, type RoleOptions } from './roles';
 
 function page(html: string) {
   document.body.innerHTML = html;
 }
 
-/** `getRole` finds the same single element `getByRole` does. */
-function agrees(role: string, options: Parameters<typeof getRole>[1] = {}) {
-  const found = getRole(role, options);
-  expect(found).toBe(screen.getByRole(role, options));
-  return found;
+/** `getRole` and `getByRole` both find the same single element, or both fail. */
+function agrees(role: string, options: RoleOptions = {}) {
+  const expected = screen.queryAllByRole(role, options);
+  if (expected.length === 1) {
+    const found = getRole(role, options);
+    expect(found).toBe(expected[0]);
+    return found;
+  }
+  expect(() => getRole(role, options)).toThrow(expected.length ? `Found ${expected.length} elements` : 'Unable to find');
+  return undefined;
 }
 
 afterEach(() => {
   document.body.innerHTML = '';
 });
 
-describe('names read from the DOM', () => {
-  it('aria-labelledby joins the referenced elements and skips ids that are missing', () => {
-    page('<span id="a">Fresh</span><span id="b">milk</span><button aria-labelledby="a missing b">x</button>');
-    expect(agrees('button', { name: 'Fresh milk' }).textContent).toBe('x');
-  });
-
-  it('aria-labelledby that references nothing falls through to aria-label', () => {
-    page('<button aria-labelledby="missing" aria-label="Save">x</button>');
-    agrees('button', { name: 'Save' });
-  });
-
-  it('aria-label wins over content, and a blank aria-label is ignored', () => {
-    page('<button aria-label="Delete">x</button><button aria-label="  ">Keep</button>');
+describe('names, decided by Testing Library', () => {
+  it('aria-labelledby, aria-label and content', () => {
+    page('<span id="a">Fresh</span><span id="b">milk</span><button aria-labelledby="a missing b">x</button>'
+      + '<button aria-label="Delete">y</button><button aria-label="  ">Keep</button>');
+    expect(agrees('button', { name: 'Fresh milk' })!.textContent).toBe('x');
     agrees('button', { name: 'Delete' });
     agrees('button', { name: 'Keep' });
+    agrees('button', { name: 'y' });
   });
 
-  it('form controls are named by <label>, explicit or wrapping', () => {
+  it('form controls named by <label>, value, alt or title', () => {
     page('<label for="qty">Quantity</label><input id="qty" type="number">'
-      + '<label>Note <textarea></textarea></label>'
-      + '<label for="unit">Unit</label><select id="unit"><option>g</option></select>');
+      + '<label>Note <textarea></textarea></label><input type="submit" value="Send">'
+      + '<input type="image" alt="Go" src="x.png"><input type="text" title="Item"><input type="email" placeholder="Email">');
     agrees('spinbutton', { name: 'Quantity' });
     agrees('textbox', { name: 'Note' });
-    agrees('combobox', { name: 'Unit' });
-  });
-
-  it('input buttons are named by value or alt, other inputs by title', () => {
-    page('<input type="submit" value="Send"><input type="image" alt="Go" src="x.png">'
-      + '<input type="text" title="Item"><input type="url">');
     agrees('button', { name: 'Send' });
     agrees('button', { name: 'Go' });
     agrees('textbox', { name: 'Item' });
-    agrees('textbox', { name: '' });
+    agrees('textbox', { name: 'Email' });
   });
 
-  it('a placeholder read from the DOM is still checked against the accessible name, which leaves it out', () => {
-    page('<input type="email" placeholder="Email">');
-    expect(() => screen.getByRole('textbox', { name: 'Email' })).toThrow();
-    expect(() => getRole('textbox', { name: 'Email' })).toThrow(/toHaveAccessibleName/);
+  it('names dom-accessibility-api makes up count, so duplicates are found (Codex review 2, P2 1)', () => {
+    page('<form><input type="image" src="a.png"><input type="image" src="b.png"><input type="submit"><input type="reset"></form>');
+    expect(screen.getAllByRole('button', { name: 'Submit Query' })).toHaveLength(2);
+    expect(() => getRole('button', { name: 'Submit Query' })).toThrow(/Found 2 elements/);
+    agrees('button', { name: 'Submit' });
+    agrees('button', { name: 'Reset' });
   });
 
-  it('a control without labels (a hidden input) is read by its title, and is still not found', () => {
-    page('<input type="hidden" role="button" title="Secret">');
-    expect(() => screen.getByRole('button', { name: 'Secret' })).toThrow();
-    expect(() => getRole('button', { name: 'Secret' })).toThrow(/Unable to find/);
-  });
-
-  it('images are named by alt, else title', () => {
-    page('<img src="a.png" alt="Apple"><img src="b.png" title="Banana">');
-    agrees('img', { name: 'Apple' });
-    agrees('img', { name: 'Banana' });
-  });
-
-  it('a fieldset is named by its legend; without one, by its title', () => {
-    page('<fieldset><legend>Storage</legend><input></fieldset><fieldset title="Other"><input></fieldset>');
-    agrees('group', { name: 'Storage' });
-    agrees('group', { name: 'Other' });
-  });
-
-  it('a table is named by its caption; without one, by its title', () => {
-    page('<table><caption>Stock</caption><tr><td>1</td></tr></table>'
-      + '<table title="Prices"><tr><td>2</td></tr></table>');
-    agrees('table', { name: 'Stock' });
-    agrees('table', { name: 'Prices' });
-  });
-
-  it('content names only the roles that take a name from content; others fall back to title', () => {
-    page('<nav title="Main menu"><a href="/">Home</a></nav><a href="/b" title="Back"></a>');
-    agrees('navigation', { name: 'Main menu' });
-    agrees('link', { name: 'Home' });
-    agrees('link', { name: 'Back' });
-  });
-
-  it('text inside skips scripts, comments and hidden parts and reads images, aria-label and input buttons', () => {
-    page('<button><script>bad()</script><!-- note --><span aria-hidden="true">x</span><span hidden>y</span>'
-      + '<span style="display: none">z</span><img src="i.png" alt="Eggs"><span aria-label="six">6</span>'
-      + '<span aria-label=" ">!</span><input type="button" value="more"></button>');
-    // The DOM read also takes the input's value, which the accessible name leaves out: Testing Library decides.
-    agrees('button', { name: 'Eggssix!' });
-  });
-
-  it('block elements inside the name are separated by spaces', () => {
-    page('<button><div>Use</div><div>soon</div></button>');
-    agrees('button', { name: 'Use soon' });
-  });
-});
-
-describe('role', () => {
-  it('a role attribute gives the role in its first token only, and overrides the tag', () => {
-    page('<div role="switch checkbox" aria-checked="true">Wifi</div><input type="checkbox" role="switch" aria-label="Bt">');
-    agrees('switch', { name: 'Wifi', checked: true });
-    expect(() => getRole('checkbox')).toThrow(/Unable to find role="checkbox"/);
-  });
-
-  it('a role with no implicit tag is found by its attribute only', () => {
-    page('<div role="alert">Expired</div>');
-    expect(agrees('alert').textContent).toBe('Expired');
-  });
-
-  it('the role attribute is checked once found', () => {
-    page('<div role="dialog" aria-label="Edit"></div>');
-    agrees('dialog', { name: 'Edit' });
-  });
-});
-
-describe('level, pressed and checked', () => {
-  it('level comes from aria-level or the heading tag', () => {
-    page('<h2>Fridge</h2><h3>Freezer</h3><div role="heading" aria-level="4">Pantry</div><div role="heading">Plain</div>');
-    agrees('heading', { level: 2 });
-    agrees('heading', { name: 'Freezer', level: 3 });
-    agrees('heading', { level: 4 });
-    expect(() => getRole('heading', { name: 'Plain', level: 2 })).toThrow(/Unable to find/);
-  });
-
-  it('pressed comes from aria-pressed', () => {
-    page('<button aria-pressed="true">On</button><button aria-pressed="false">Off</button>');
-    agrees('button', { pressed: true });
-    agrees('button', { name: 'Off', pressed: false });
-  });
-
-  it('checked comes from the input or from aria-checked', () => {
-    page('<input type="checkbox" aria-label="A" checked><input type="checkbox" aria-label="B">'
-      + '<div role="radio" aria-checked="true">C</div><div role="radio" aria-checked="false">D</div>');
-    agrees('checkbox', { checked: true });
-    agrees('checkbox', { name: 'B', checked: false });
-    agrees('radio', { checked: true });
-    agrees('radio', { checked: false });
-  });
-});
-
-describe('name matchers', () => {
-  it('matches a regular expression, and a global one more than once', () => {
-    page('<button>Add milk</button><button>Remove</button>');
-    const global = /milk/g;
-    agrees('button', { name: /^Add/ });
-    expect(getRole('button', { name: global })).toBe(getRole('button', { name: global }));
-  });
-
-  it('alternatives with anchors are checked character by character', () => {
-    page('<button>Yes</button><button>No</button>');
-    agrees('button', { name: /^Yes$|^Maybe$/ });
-  });
-});
-
-describe('when the DOM read cannot decide, Testing Library does', () => {
-  it('an element whose DOM read differs but could match goes to the slow path', () => {
-    // Visible text "Ok" plus CSS-free content the DOM read leaves out: the name is computed by Testing Library.
-    page('<button><span style="display:none">x</span>Ok</button><button aria-describedby="d">Ok then</button>'
+  it('hidden parts, blocks and aria-owns are left to the name algorithm', () => {
+    page('<button><span style="display:none">x</span>Ok</button><button><div>Use</div><div>soon</div></button>'
       + '<div role="button" aria-owns="o">Open</div><span id="o">ed</span>');
     agrees('button', { name: 'Ok' });
+    agrees('button', { name: 'Use soon' });
+    agrees('button', { name: 'Opened' });
   });
 
-  it('several elements read as the name: Testing Library counts them and the query fails', () => {
+  it('several elements with the name fail, as getByRole does', () => {
     page('<button>Save</button><button>Save</button>');
     expect(() => getRole('button', { name: 'Save' })).toThrow(/Found 2 elements with role="button" and name "Save"/);
   });
+});
 
-  it('a name with characters nowhere in the element rules it out without the slow path', () => {
-    page('<button>Save</button><button title="t" value="v">Cancel</button>');
-    agrees('button', { name: 'Save' });
+describe('role and states, decided by Testing Library', () => {
+  it('a role attribute gives the role in its first token only', () => {
+    page('<div role="switch checkbox" aria-checked="true">Wifi</div><input type="checkbox" role="switch" aria-label="Bt">');
+    agrees('switch', { name: 'Wifi', checked: true });
+    agrees('checkbox');
+    agrees('checkbox', { queryFallbacks: true });
   });
 
-  it('name sources follow aria-labelledby, aria-owns and labels, once each, and skip non-string values', () => {
-    page('<ul><li value="3" aria-labelledby="l l gone" aria-owns="l">x</li></ul><span id="l">Label</span>'
-      + '<label for="c">Cheese</label><input id="c" type="checkbox"><ol><li>Pick</li></ol>');
-    // The listitem name is not read from content; it could still match, so Testing Library decides.
-    expect(() => getRole('listitem', { name: 'Labe' })).toThrow(/Unable to find/);
-    agrees('checkbox', { name: 'Cheese' });
-    expect(() => getRole('listitem', { name: 'Cheese' })).toThrow(/Unable to find/);
+  it('implicit roles Testing Library tells apart: select and select multiple (Codex review 2, P2 3)', () => {
+    page('<select><option>g</option></select><select multiple><option>kg</option></select>');
+    expect(agrees('combobox')).toBe(document.querySelector('select:not([multiple])'));
+    expect(agrees('listbox')).toBe(document.querySelector('select[multiple]'));
   });
 
-  it('regular expressions with flags or special characters always go to the slow path', () => {
+  it('checked is unknown for missing or mixed aria-checked and an indeterminate checkbox (Codex review 2, P2 2)', () => {
+    page('<div role="checkbox">A</div><div role="checkbox" aria-checked="mixed">B</div>'
+      + '<input type="checkbox" aria-label="C" id="c"><input type="checkbox" aria-label="D">');
+    (document.getElementById('c') as HTMLInputElement).indeterminate = true;
+    expect(agrees('checkbox', { checked: false })!.getAttribute('aria-label')).toBe('D');
+    agrees('checkbox', { name: 'A', checked: false });
+    agrees('checkbox', { name: 'B', checked: false });
+    agrees('checkbox', { name: 'C', checked: false });
+  });
+
+  it('level and pressed', () => {
+    page('<h2>Fridge</h2><h3>Freezer</h3><div role="heading" aria-level="4">Pantry</div>'
+      + '<button aria-pressed="true">On</button><button aria-pressed="mixed">Half</button><button>Off</button>');
+    agrees('heading', { level: 2 });
+    agrees('heading', { name: 'Freezer', level: 3 });
+    agrees('heading', { level: 4 });
+    agrees('button', { pressed: true });
+    agrees('button', { name: 'Half', pressed: false });
+  });
+
+  it('skips elements hidden from assistive technology', () => {
+    page('<div hidden><button>Save</button></div><button>Save</button><div aria-hidden="true"><button>Only</button></div>');
+    expect(agrees('button', { name: 'Save' })!.parentElement).toBe(document.body);
+    agrees('button', { name: 'Only' });
+    agrees('button', { name: 'Only', hidden: true });
+  });
+});
+
+describe('name matchers and the pre-filter', () => {
+  it('plain text and plain regular expressions rule out elements by their characters', () => {
+    page('<button>Add milk</button><button title="t" value="v">Remove</button><button>Yes</button>');
+    const global = /milk/g;
+    agrees('button', { name: /^Add/ });
+    agrees('button', { name: /^Yes$|^Maybe$/ });
+    expect(getRole('button', { name: global })).toBe(getRole('button', { name: global }));
+  });
+
+  it('flags, special characters and functions rule nothing out', () => {
     page('<button>Milk</button><button>Bread</button>');
     agrees('button', { name: /milk/i });
     agrees('button', { name: /Br.ad/ });
+    agrees('button', { name: (name) => name.startsWith('Br') });
   });
 
-  it('with pseudo-element styles, CSS content could add any text', () => {
+  it('name sources follow aria-labelledby, aria-owns and labels, once each', () => {
+    page('<ul><li value="3" aria-labelledby="l l gone" aria-owns="l">x</li></ul><span id="l">Label</span>'
+      + '<label for="c">Cheese</label><input id="c" type="checkbox"><input id="d" type="checkbox" aria-labelledby="c">');
+    agrees('listitem', { name: 'Label' });
+    agrees('checkbox', { name: 'Cheese' });
+  });
+
+  it('with pseudo-element styles, CSS content could add any text, so nothing is ruled out', () => {
     const before = getConfig().computedStyleSupportsPseudoElements;
     configure({ computedStyleSupportsPseudoElements: true });
     try {
@@ -207,25 +145,22 @@ describe('when the DOM read cannot decide, Testing Library does', () => {
       configure({ computedStyleSupportsPseudoElements: before });
     }
   });
+
+  it('the narrowed container leaves out exactly the elements that cannot have the name', () => {
+    page('<button>Save</button><button>Cancel</button>');
+    const container = narrowed(document.body, 'Save');
+    expect([...container.querySelectorAll('button')].map((element) => element.textContent)).toEqual(['Save']);
+    expect(container.querySelector('button')!.textContent).toBe('Save');
+    expect(narrowed(document.body, 'Nothing').querySelector('button')).toBeNull();
+    expect(narrowed(document.body, undefined)).toBe(document.body);
+  });
 });
 
-describe('not found and hidden', () => {
+describe('not found and containers', () => {
   it('reports what it looked for', () => {
-    page('<button>Save</button>');
-    expect(() => getRole('button', { name: 'Load' })).toThrow(/Unable to find role="button" and name "Load"/);
+    page('<button>Save</button><button>Load</button>');
+    expect(() => getRole('button', { name: 'Lost' })).toThrow(/Unable to find role="button" and name "Lost"/);
     expect(() => getRole('link')).toThrow(/Unable to find role="link"/);
-  });
-
-  it('skips elements hidden from assistive technology', () => {
-    page('<div hidden><button>Save</button></div><button>Save</button>');
-    const found = agrees('button', { name: 'Save' });
-    expect(found.parentElement).toBe(document.body);
-    page('<div aria-hidden="true"><button>Only</button></div>');
-    expect(() => getRole('button', { name: 'Only' })).toThrow(/Unable to find/);
-  });
-
-  it('without a name, several matches fail', () => {
-    page('<button>A</button><button>B</button>');
     expect(() => getRole('button')).toThrow(/Found 2 elements with role="button"/);
   });
 
@@ -233,6 +168,7 @@ describe('not found and hidden', () => {
     page('<section id="s"><button>In</button></section><button>Out</button>');
     const container = document.getElementById('s')!;
     expect(getRole('button', {}, container).textContent).toBe('In');
+    expect(getRole('button', { name: 'In' }, container).textContent).toBe('In');
   });
 });
 
