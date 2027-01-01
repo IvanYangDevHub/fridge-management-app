@@ -97,7 +97,8 @@ export function CaptureConfirm({ result, host, progress, denied }: {
         if (controller.signal.aborted || denied(error)) return;
         sending.current = null;
         focus.current = '#cap-error';
-        if (error instanceof RecognitionApiError && error.status >= 400 && error.status < 500) {
+        if (error instanceof RecognitionApiError && error.status >= 400 && error.status < 500 &&
+          (!batch.uncertain || (error.status === 409 && error.code === 'request_conflict'))) {
           batch.uncertain = false;
           setState(error.status === 409 ? 'conflict' : 'failed');
           if (error.index !== undefined) setRejected(remaining[error.index]?.id);

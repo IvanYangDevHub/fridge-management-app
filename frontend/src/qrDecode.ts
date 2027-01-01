@@ -37,7 +37,7 @@ function paintWhite(pixels: QrPixels, box: { x: number; y: number; width: number
 
 /**
  * Reads the e-invoice items off a photo's pixels on the device: one QR code at a time, painting each found code white
- * on a copy of the pixels before looking for the next, until the invoice is complete or {@link MAX_READS} codes were
+ * on a copy of the pixels before looking for the next, until detection fails or {@link MAX_READS} codes were
  * read. The photo's own pixels are left as they are; the copy is wiped before returning.
  */
 export async function readInvoiceQr(image: QrPixels, load: () => Promise<QrDecodeModule> = loadDecoder):
@@ -65,12 +65,11 @@ export async function readInvoiceQr(image: QrPixels, load: () => Promise<QrDecod
       }
       const bytes = toBytes(text);
       if (bytes) codes.push(bytes);
-      const items = parseInvoiceQr(codes);
-      if (items) return { status: 'ok', items };
       if (!found) break;
       paintWhite(pixels, found);
     }
-    return { status: 'unreadable' };
+    const items = parseInvoiceQr(codes);
+    return items ? { status: 'ok', items } : { status: 'unreadable' };
   } finally {
     pixels.data.fill(0);
   }

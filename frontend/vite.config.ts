@@ -17,7 +17,7 @@ export default defineConfig({
       workbox: {
         // App shell only: the built HTML, hashed JS/CSS, the manifest and the four #37 icons.
         // List data is cached by the app itself (src/offlineData.ts), never by the service worker.
-        globIgnores: ["**/AdminApp-*.js", "**/AdminApp-*.css"],
+        globIgnores: ["**/AdminApp-*.js", "**/AdminApp-*.css", "**/decode-*.js"],
         globPatterns: ['**/*.{html,js,css,webmanifest,png}'],
         navigateFallback: '/index.html',
         // API calls (sign-in, session, members, invitations, LINE binding, lists) are never answered from a cache.

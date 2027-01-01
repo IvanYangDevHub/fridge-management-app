@@ -26,7 +26,8 @@ export function CaptureItem({ row, householdId, date, locked, validate, rejected
   const [loading, setLoading] = useState(false);
   const [retry, setRetry] = useState(0);
   const sequence = useRef(0);
-  const stale = !!name && name !== row.suggestedName && !(row.touched.location && row.touched.expiresAt);
+  const stale = !!name && name !== row.suggestedName;
+  const categoryOnly = row.touched.location && row.touched.expiresAt;
   const edit = (patch: Partial<CaptureRow>) => change(current => ({ ...current, ...patch }));
   const focusMain = () => (main.current ?? action.current)!.focus();
   useLayoutEffect(() => {
@@ -64,7 +65,7 @@ export function CaptureItem({ row, householdId, date, locked, validate, rejected
     <button type="button" ref={action} className="btn ghost" aria-label={`復原 ${label}`}
       onClick={() => { focus.current = true; edit({ checked: true, editing: false }); }}>{icons.undo}復原</button></li>;
 
-  const suggestion = loading ? <p className="cap-suggest" role="status"><span className="spinner" aria-hidden="true" />正在依新品名更新建議…</p>
+  const suggestion = categoryOnly ? null : loading ? <p className="cap-suggest" role="status"><span className="spinner" aria-hidden="true" />正在依新品名更新建議…</p>
     : stale ? <div className="cap-suggest-stale">
       <p className="cap-suggest is-failed" id={id+'-sg'} role="status">{icons.alert}
         <span key={String(lock.silent)}>{`${lock.readOnly ? '目前離線，' : ''}建議沒有更新，請自己確認放在哪裡和到期日。`}</span></p>

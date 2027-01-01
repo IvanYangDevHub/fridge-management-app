@@ -461,12 +461,33 @@ test('離線改名與手動位置保留、重查不搶焦點、異步舊建議�
   expect(screen.getByLabelText('到期日期')).toHaveValue('');
   click('冷凍');
   expect(screen.getByLabelText('到期日期')).toHaveValue('2027-02-01');
-  respond(suggested());
+  respond(suggested(), suggested());
   change('品名','飯');
   click('不設效期');
   change('品名','米');
   expect(screen.queryByText(/建議沒有更新/)).toBeNull();
   await flush();
+});
+
+test('手動改過位置與效期後，離線改名不查詢，線上只更新分類', async () => {
+  const { offline } = await review();
+  click('修改');
+  click('常溫');
+  click('不設效期');
+  offline(true);
+  change('品名','菜');
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText(/建議沒有更新/)).toBeNull();
+  offline(false);
+  respond(failure(500), suggested(), saved());
+  change('品名','菜苗');
+  await flush();
+  expect(screen.queryByText(/建議沒有更新|重新取得建議/)).toBeNull();
+  change('品名','豆苗');
+  expect(body().names).toEqual(['豆苗']);
+  await flush();
+  await save();
+  expect(body().items[0]).toMatchObject({ category: 'vegetable', location: 'pantry', expiresAt: null });
 });
 
 test('逾時、舊請求、手動效期與分類', async () => {
@@ -750,10 +771,10 @@ test.each([exhausted, noKey])('錄音途中才收到限制 %s', async status => 
   expect(send).toHaveBeenCalledOnce();
 });
 
-test('入庫中斷線立即鎖定，回線後須手動確認，收到 400 才能改內容換 ID', async () => {
+test('入庫中斷線立即鎖定，回線後須手動確認，重試失敗仍鎖定同一批次', async () => {
   const { offline } = await review();
   const pending = deferred<Response>();
-  respond(pending.promise, failure(400), saved());
+  respond(pending.promise, failure(400), failure(429), failure(409), saved());
   submit();
   offline(true);
   expect(send.mock.calls[2][1]!.signal!.aborted).toBe(true);
@@ -761,13 +782,25 @@ test('入庫中斷線立即鎖定，回線後須手動確認，收到 400 才能
   offline(false);
   await flush();
   expect(get('確認入庫結果')).toBeInTheDocument();
+  const original = body();
+  for (let retry = 0; retry < 3; retry++) {
+    await save();
+    expect(body()).toEqual(original);
+    expect(get(/無法確認是否已入庫/)).toBeVisible();
+    expect(screen.queryByText('修改')).toBeNull();
+    expect(screen.queryByText(/沒有任何一項/)).toBeNull();
+  }
   await save();
-  expect(body()).toEqual(body(-2));
-  click('修改');
-  change('數量','3');
+  expect(body()).toEqual(original);
+});
+
+test('未確認批次收到 request_conflict 時停止重送', async () => {
+  await review();
+  respond(failure(500), failure(409, 'request_conflict'));
   await save();
-  expect(body().requestId).not.toEqual(body(-2).requestId);
-  expect(body().items[0].quantity).toBe(3);
+  await save();
+  expect(get(/這份清單剛才/)).toBeVisible();
+  expect(screen.queryByText('確認入庫結果')).toBeNull();
 });
 
 test('兩批之間斷線，下一批沒有送出，回線不自動送', async () => {

@@ -72,6 +72,16 @@ test('stops when a code is found without a position, so the same code is not rea
   expect(decodeQR).toHaveBeenCalledTimes(1);
 });
 
+test('rejects two invoices even when the first pair is complete', async () => {
+  const codes = [LEFT, RIGHT, LEFT.replace('AB12345678', 'CD87654321'), RIGHT.replace('30', '40')];
+  const decodeQR = vi.fn<QrDecodeModule['decodeQR']>((_, opts) => {
+    opts!.pointsOnDetect!({ boundingBox: box } as never, 'x');
+    return opts!.textDecoder!(new TextEncoder().encode(codes.shift()!), 26);
+  });
+  expect(await readInvoiceQr(image(), async () => ({ decodeQR }))).toEqual({ status: 'unreadable' });
+  expect(decodeQR).toHaveBeenCalledTimes(4);
+});
+
 test('reads at most four codes', async () => {
   const decodeQR = vi.fn<QrDecodeModule['decodeQR']>((_, opts) => {
     opts!.pointsOnDetect!({ boundingBox: box } as never, 'x');
@@ -101,6 +111,6 @@ test('text outside Latin-1 (a kanji segment) is not an invoice code and is skipp
   expect(await readInvoiceQr(image(), async () => ({ decodeQR }))).toEqual({
     status: 'ok', items: [{ name: '鮮奶', quantity: 1, unit: '份' }],
   });
-  expect(calls).toBe(2);
+  expect(calls).toBe(3);
 });
 
