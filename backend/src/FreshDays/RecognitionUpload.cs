@@ -64,13 +64,17 @@ internal static class RecognitionUpload
 
     /// <summary>
     /// A RIFF/WAVE file with exactly one fmt chunk, 16 kHz mono 16-bit PCM, followed by exactly one non-empty data
-    /// chunk of whole samples lasting at most <see cref="MaxVoiceSeconds"/> seconds. Every chunk must lie inside the
-    /// file and the whole file is read, so nothing after the data chunk (a second fmt or data chunk, a chunk running
-    /// past the end, a torn chunk header) slips through to Gemini. Other chunks are skipped.
+    /// chunk of whole samples lasting at most <see cref="MaxVoiceSeconds"/> seconds. The RIFF header's size must
+    /// cover exactly the rest of the file, so no bytes sit outside the declared container. Every chunk must lie inside
+    /// it and the whole file is read, so nothing after the data chunk (a second fmt or data chunk, a chunk running past
+    /// the end, a torn chunk header) slips through to Gemini. The last chunk must end at the container's end, with or
+    /// without the pad byte of an odd-sized chunk: many writers leave out that final pad byte, and it carries no
+    /// data. Other chunks are skipped.
     /// </summary>
     public static UploadCheck Voice(byte[] wav)
     {
-        if (wav is not [(byte)'R', (byte)'I', (byte)'F', (byte)'F', _, _, _, _, (byte)'W', (byte)'A', (byte)'V', (byte)'E', ..])
+        if (wav is not [(byte)'R', (byte)'I', (byte)'F', (byte)'F', _, _, _, _, (byte)'W', (byte)'A', (byte)'V', (byte)'E', ..] ||
+            BinaryPrimitives.ReadUInt32LittleEndian(wav.AsSpan(4, 4)) != wav.Length - 8L)
             return UploadCheck.Invalid;
 
         var fmt = false;
@@ -100,6 +104,7 @@ internal static class RecognitionUpload
 
             at = start + size + size % 2;
         }
+        // Past the end only by the left-out pad byte of an odd-sized last chunk, which is allowed.
         return data is not { } samples || at < wav.Length ? UploadCheck.Invalid
             : samples > MaxVoiceSeconds * VoiceBytesPerSecond ? UploadCheck.AudioTooLong
             : UploadCheck.Valid;

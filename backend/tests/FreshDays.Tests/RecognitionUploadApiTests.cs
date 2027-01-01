@@ -102,11 +102,18 @@ public class RecognitionUploadApiTests
         { "half a sample", Chunks("RIFF", "WAVE", ("fmt ", Pcm), ("data", new byte[3]), ("pad ", [])) },
         { "truncated data", Wav(TimeSpan.FromSeconds(1), dataSize: 40_000) },
         { "streaming size", Wav(TimeSpan.FromSeconds(1), dataSize: -1) },
-        { "truncated chunk header", [.. Chunks("RIFF", "WAVE", ("fmt ", Pcm)), .. "dat"u8] },
+        { "truncated chunk header", Sized([.. Chunks("RIFF", "WAVE", ("fmt ", Pcm)), .. "dat"u8]) },
         // The whole file is read: a short first data chunk cannot hide over 60 seconds in a second one.
         { "second data chunk", Chunks("RIFF", "WAVE", ("fmt ", Pcm), ("data", new byte[2]), ("data", new byte[61 * 32_000])) },
-        { "chunk past the end after data", [.. Chunks("RIFF", "WAVE", ("fmt ", Pcm), ("data", new byte[2])), .. "LIST"u8, 100, 0, 0, 0, 1, 2, 3, 4] },
-        { "torn chunk header after data", [.. Chunks("RIFF", "WAVE", ("fmt ", Pcm), ("data", new byte[2])), .. "LI"u8] },
+        { "chunk past the end after data", Sized([.. Chunks("RIFF", "WAVE", ("fmt ", Pcm), ("data", new byte[2])), .. "LIST"u8, 100, 0, 0, 0, 1, 2, 3, 4]) },
+        { "torn chunk header after data", Sized([.. Chunks("RIFF", "WAVE", ("fmt ", Pcm), ("data", new byte[2])), .. "LI"u8]) },
+        // The RIFF size must cover exactly the rest of the file: here the container ends after fmt, leaving the
+        // data chunk outside it.
+        { "data outside the RIFF container", Declared(Wav(TimeSpan.FromSeconds(1)), 4 + 24) },
+        { "RIFF size short of the file", Declared(Wav(TimeSpan.FromSeconds(1)), 32_000 + 4 + 24 + 8 - 2) },
+        { "RIFF size past the file", Declared(Wav(TimeSpan.FromSeconds(1)), 32_000 + 4 + 24 + 8 + 2) },
+        { "RIFF size of a streaming writer", Declared(Wav(TimeSpan.FromSeconds(1)), uint.MaxValue) },
+        { "bytes after a RIFF container", [.. Wav(TimeSpan.FromSeconds(1)), 0, 0] },
     };
 
     [Theory]
@@ -128,16 +135,19 @@ public class RecognitionUploadApiTests
     {
         await using var kit = await Create();
         var (browser, household) = await kit.Owner();
-        // LIST chunks before fmt, between fmt and data, and after data (odd sized, with and without its pad byte).
+        // LIST chunks before fmt, between fmt and data, and after data (odd sized, with and without its pad byte,
+        // the RIFF size matching either way), and a file ending with the data chunk itself.
         var body = Chunks("RIFF", "WAVE", ("LIST", [1, 2, 3]), ("fmt ", Pcm), ("LIST", [4]), ("data", new byte[32_000]),
             ("LIST", [5, 6, 7]));
-        foreach (var recording in new[] { body, body[..^1] })
+        var recordings = new[] { body, Sized(body[..^1]), Wav(TimeSpan.FromSeconds(1)) };
+        foreach (var recording in recordings)
         {
+            Assert.Equal(recording.Length - 8, BitConverter.ToInt32(recording, 4));
             using var response = await Recognize(browser, household, recording, "audio/wav");
 
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         }
-        Assert.Equal(2, kit.Gemini.Requests.Count);
+        Assert.Equal(3, kit.Gemini.Requests.Count);
     }
 
     [Fact]
@@ -164,7 +174,7 @@ public class RecognitionUploadApiTests
         AssertQuota((await Body(await Status(browser, household))).GetProperty("quota"), 0, "2026-12-22T00:00:00+08:00");
     }
 
-    /// <summary>A RIFF file of the given chunks, each padded to an even size.</summary>
+    /// <summary>A RIFF file of the given chunks, each padded to an even size, whose RIFF size covers the rest of it.</summary>
     private static byte[] Chunks(string riff, string wave, params (string Id, byte[] Body)[] chunks)
     {
         using var stream = new MemoryStream();
@@ -181,6 +191,17 @@ public class RecognitionUploadApiTests
                 writer.Write((byte)0);
         }
         writer.Flush();
-        return stream.ToArray();
+        return Sized(stream.ToArray());
+    }
+
+    /// <summary>The file with its RIFF size set to cover exactly the rest of it.</summary>
+    private static byte[] Sized(byte[] riff) => Declared(riff, (uint)riff.Length - 8);
+
+    /// <summary>A copy of the file whose RIFF header declares <paramref name="size"/>.</summary>
+    private static byte[] Declared(byte[] riff, uint size)
+    {
+        var copy = riff.ToArray();
+        BitConverter.GetBytes(size).CopyTo(copy, 4);
+        return copy;
     }
 }

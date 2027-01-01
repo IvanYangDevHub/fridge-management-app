@@ -330,6 +330,29 @@ public class InventoryRecognitionApiTests
         AssertQuota((await Body(await Status(browser, household))).GetProperty("quota"), 1, "2026-12-22T00:00:00+08:00");
     }
 
+    [Fact]
+    public async Task ARecognitionFinishingAfterTaipeiMidnightReportsTheNewDaysQuota()
+    {
+        await using var kit = await Create();
+        var (browser, household) = await kit.Owner();
+        // 2026-12-21 23:59:59 in Taipei.
+        kit.Clock.Now = new DateTimeOffset(2026, 12, 21, 15, 59, 59, TimeSpan.Zero);
+        var gate = kit.Gemini.Hold();
+
+        var recognition = Photo(browser, household);
+        await gate.Entered;
+        // The recognition counts against the day it started on.
+        AssertQuota((await Body(await Status(browser, household))).GetProperty("quota"), 1, "2026-12-22T00:00:00+08:00");
+        // Gemini answers at 2026-12-22 00:00:01 in Taipei.
+        kit.Clock.Now = new DateTimeOffset(2026, 12, 21, 16, 0, 1, TimeSpan.Zero);
+        gate.Open();
+        using var response = await recognition;
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        AssertQuota((await Body(response)).GetProperty("quota"), 0, "2026-12-23T00:00:00+08:00");
+        AssertQuota((await Body(await Status(browser, household))).GetProperty("quota"), 0, "2026-12-23T00:00:00+08:00");
+    }
+
     internal static void AssertItem(JsonElement item, string name, double quantity, string unit, bool defaulted,
         string location, string locationSource, string category, string? expiresAt, string suggestionSource)
     {

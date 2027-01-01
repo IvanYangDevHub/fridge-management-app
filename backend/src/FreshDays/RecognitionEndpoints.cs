@@ -87,6 +87,7 @@ internal static class RecognitionEndpoints
                 return Error(StatusCodes.Status400BadRequest, "audio_too_long");
         }
 
+        // The quota in a success response is read again below: the recognition may finish after Taipei midnight.
         var (start, quota) = limits.Start(householdId);
         switch (start)
         {
@@ -125,7 +126,8 @@ internal static class RecognitionEndpoints
             recognition, items.Count, elapsed);
         return await Member(context, householdId, source, async (transaction, cancellationToken) =>
             Results.Text((await RecognizedItems.Response(transaction, householdId, recognition, items,
-                InventorySuggestions.Today(clock), quota, cancellationToken)).ToJsonString(), "application/json"));
+                InventorySuggestions.Today(clock), limits.Quota(householdId), cancellationToken)).ToJsonString(),
+                "application/json"));
     }
 
     /// <summary>Suggests locations, categories and dates for items read from a receipt QR code, without Gemini.</summary>
