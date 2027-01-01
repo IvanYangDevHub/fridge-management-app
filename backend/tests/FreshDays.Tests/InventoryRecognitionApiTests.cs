@@ -144,6 +144,43 @@ public class InventoryRecognitionApiTests
         Assert.Equal(0L, await kit.Harness.Scalar<long>("SELECT count(*) FROM inventory_items"));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task NoLockIsHeldWhileAnUploadArrivesAndAMemberRemovedMeanwhileIsNeitherCountedNorSentToGemini(bool valid)
+    {
+        var patience = TimeSpan.FromSeconds(20);
+        await using var kit = await Create();
+        var (owner, household) = await kit.Owner();
+        using var member = await kit.Browser("member");
+        await McpTestHarness.Join(owner, member, household, "member@gmail.com");
+        var memberId = await McpTestHarness.UserId(member);
+        kit.Gemini.Enqueue(Items(new { name = "秘密雞蛋", quantity = 1, unit = "盒" }));
+        var reading = new Gate();
+        kit.BeforeBodyRead = async cancellationToken =>
+        {
+            reading.Enter();
+            await reading.Wait(cancellationToken);
+        };
+
+        // A broken JPEG would be 400 for a member; once removed, the permission error wins.
+        var pending = Recognize(member, household, valid ? Jpeg() : [0xFF, 0xD8, 1, 2, 3], "image/jpeg");
+        await reading.Entered.WaitAsync(patience);
+        kit.BeforeBodyRead = null;
+        // Membership was checked, yet while the upload arrives another connection can lock the household outright,
+        // and the owner can remove the member.
+        Assert.Equal(1, await kit.Harness.Scalar<int>("SELECT 1 FROM households WHERE id = @id FOR UPDATE NOWAIT",
+            ("id", household)));
+        using var removed = await owner.DeleteAsync($"/api/households/{household}/members/{memberId}").WaitAsync(patience);
+        Assert.Equal(HttpStatusCode.NoContent, removed.StatusCode);
+        reading.Open();
+        using var response = await pending.WaitAsync(patience);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Empty(kit.Gemini.Requests);
+        AssertQuota((await Body(await Status(owner, household))).GetProperty("quota"), 0, "2026-12-22T00:00:00+08:00");
+    }
+
     [Fact]
     public async Task APhotoBecomesSuggestedItemsThroughOneGeminiRequest()
     {

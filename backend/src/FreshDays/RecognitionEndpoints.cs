@@ -62,9 +62,10 @@ internal static class RecognitionEndpoints
 
     /// <summary>
     /// Recognizes a JPEG photo or a WAV recording sent as the raw body. Membership is checked in one short
-    /// transaction, Gemini is called with no transaction or lock held, and membership is checked again, in a second
-    /// short transaction that also looks up suggestions, before anything is returned. A recognition is counted just
-    /// before it is sent to Gemini, whatever happens next.
+    /// transaction before the body is read, again in another once the upload has arrived and been checked, and a last
+    /// time, in a short transaction that also looks up suggestions, before anything is returned. No transaction or
+    /// lock is held while the body arrives or Gemini runs. A recognition is counted just before it is sent to Gemini,
+    /// whatever happens next.
     /// </summary>
     private static async Task<IResult> Recognize(HttpContext context, Guid householdId, NpgsqlDataSource source,
         GeminiSettings gemini, GeminiClient client, RecognitionLimits limits, TimeProvider clock,
@@ -75,17 +76,14 @@ internal static class RecognitionEndpoints
         if (!gemini.Available)
             return Error(StatusCodes.Status503ServiceUnavailable, "ai_unavailable");
 
-        if (RecognitionUpload.Kind(context.Request) is not var (recognition, limit, check))
-            return Error(StatusCodes.Status415UnsupportedMediaType, "unsupported_media_type");
-        if (await RecognitionUpload.Read(context.Request, limit, context.RequestAborted) is not { } media)
-            return Error(StatusCodes.Status413PayloadTooLarge, "payload_too_large");
-        switch (check(media))
-        {
-            case UploadCheck.Invalid:
-                return Error(StatusCodes.Status400BadRequest, "invalid_request");
-            case UploadCheck.AudioTooLong:
-                return Error(StatusCodes.Status400BadRequest, "audio_too_long");
-        }
+        // The upload's own error waits for a second membership check, so a member removed while the body arrived gets
+        // 403 rather than an upload error, and is neither counted nor sent to Gemini.
+        var (upload, invalid) = await ReadUpload(context);
+        if (!await IsMember(context, householdId, source))
+            return Results.Forbid();
+        if (invalid is not null)
+            return invalid;
+        var (recognition, media) = upload;
 
         // The quota in a success response is read again below: the recognition may finish after Taipei midnight.
         var (start, quota) = limits.Start(householdId);
@@ -128,6 +126,22 @@ internal static class RecognitionEndpoints
             Results.Text((await RecognizedItems.Response(transaction, householdId, recognition, items,
                 InventorySuggestions.Today(clock), limits.Quota(householdId), cancellationToken)).ToJsonString(),
                 "application/json"));
+    }
+
+    /// <summary>Reads and checks a recognition upload, or returns the contract error for it.</summary>
+    private static async Task<((RecognitionSource Source, byte[] Media) Upload, IResult? Error)> ReadUpload(
+        HttpContext context)
+    {
+        if (RecognitionUpload.Kind(context.Request) is not var (recognition, limit, check))
+            return (default, Error(StatusCodes.Status415UnsupportedMediaType, "unsupported_media_type"));
+        if (await RecognitionUpload.Read(context.Request, limit, context.RequestAborted) is not { } media)
+            return (default, Error(StatusCodes.Status413PayloadTooLarge, "payload_too_large"));
+        return check(media) switch
+        {
+            UploadCheck.Invalid => (default, Error(StatusCodes.Status400BadRequest, "invalid_request")),
+            UploadCheck.AudioTooLong => (default, Error(StatusCodes.Status400BadRequest, "audio_too_long")),
+            _ => ((recognition, media), null),
+        };
     }
 
     /// <summary>Suggests locations, categories and dates for items read from a receipt QR code, without Gemini.</summary>
