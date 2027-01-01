@@ -192,6 +192,8 @@ public class InventoryBatchApiTests
         { 1, """{"quantity": 1, "unit": "盒", "location": "fridge", "category": "protein", "expiresAt": null}""" },
         { 1, """{"name": "  ", "quantity": 1, "unit": "盒", "location": "fridge", "category": "protein", "expiresAt": null}""" },
         { 1, """{"name": "LONG", "quantity": 1, "unit": "盒", "location": "fridge", "category": "protein", "expiresAt": null}""" },
+        // 51 emoji are 102 UTF-16 code units: too long for InventoryRules, so Read rejects them too.
+        { 1, """{"name": "EMOJI", "quantity": 1, "unit": "盒", "location": "fridge", "category": "protein", "expiresAt": null}""" },
         { 1, """{"name": "SURROGATE", "quantity": 1, "unit": "盒", "location": "fridge", "category": "protein", "expiresAt": null}""" },
         { 1, """{"name": "蛋", "unit": "盒", "location": "fridge", "category": "protein", "expiresAt": null}""" },
         { 1, """{"name": "蛋", "quantity": "1", "unit": "盒", "location": "fridge", "category": "protein", "expiresAt": null}""" },
@@ -207,8 +209,22 @@ public class InventoryBatchApiTests
         { 1, """{"name": "蛋", "quantity": 1, "unit": "盒", "location": "garage", "category": "protein", "expiresAt": null}""" },
         { 1, """{"name": "蛋", "quantity": 1, "unit": "盒", "location": "fridge", "category": "protein", "expiresAt": "2027-02-30"}""" },
         { 1, """{"name": "蛋", "quantity": 1, "unit": "盒\u0000", "location": "fridge", "category": "protein", "expiresAt": null}""" },
-        { 1, """{"name": "EMOJI", "quantity": 1, "unit": "盒", "location": "fridge", "category": "protein", "expiresAt": null}""" },
     };
+
+    [Theory]
+    [InlineData(50, true)]
+    [InlineData(51, false)]
+    public void ReadCountsNameLengthInUtf16CodeUnitsLikeInventoryRules(int emoji, bool valid)
+    {
+        var name = string.Concat(Enumerable.Repeat("🥚", emoji));
+        using var item = JsonDocument.Parse(JsonSerializer.Serialize(new
+        {
+            name, quantity = 1, unit = "盒", location = "fridge", category = "protein", expiresAt = (string?)null,
+        }));
+
+        Assert.Equal(valid, InventoryBatch.Read(item.RootElement) is not null);
+        Assert.Equal(valid, InventoryRules.Problem(item.RootElement) is null);
+    }
 
     [Theory]
     [MemberData(nameof(InvalidItems))]
@@ -217,7 +233,7 @@ public class InventoryBatchApiTests
         await using var kit = await Create();
         var (browser, household) = await kit.Owner();
         item = item.Replace("LONG", new string('蛋', 101)).Replace("SURROGATE", "\\ud800")
-            .Replace("EMOJI", string.Concat(Enumerable.Repeat("🥚", 60)));
+            .Replace("EMOJI", string.Concat(Enumerable.Repeat("🥚", 51)));
         var valid = JsonSerializer.Serialize(Eggs);
         var items = index == 0 ? $"[{item}, {valid}]" : $"[{valid}, {item}, {valid}]";
 

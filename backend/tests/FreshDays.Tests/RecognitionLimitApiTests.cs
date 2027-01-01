@@ -29,6 +29,7 @@ public class RecognitionLimitApiTests
         { "mistyped reply", 200, """{"candidates": 5}""" },
         { "lone surrogate", 200, """{"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": "\ud800"}]}}]}""" },
         // Text that is not the requested JSON.
+        { "null part", 200, """{"candidates": [{"finishReason": "STOP", "content": {"parts": [null]}}]}""" },
         { "no text", 200, """{"candidates": [{"finishReason": "STOP", "content": {"parts": [{}]}}]}""" },
         { "prose", 200, Text("雞蛋兩盒") },
         { "array", 200, Text("[]") },
@@ -37,6 +38,8 @@ public class RecognitionLimitApiTests
         { "item not an object", 200, Text("""{"items": [1]}""") },
         { "too many items", 200, Text($$"""{"items": [{{string.Join(",", Enumerable.Repeat("""{"name": "蛋"}""", 201))}}]}""") },
         { "name too long", 200, Text($$"""{"items": [{"name": "{{new string('蛋', 501)}}"}]}""") },
+        // 251 emoji are 502 UTF-16 code units, the unit InventoryRules counts in.
+        { "emoji name too long", 200, Text($$"""{"items": [{"name": "{{string.Concat(Enumerable.Repeat("🥚", 251))}}"}]}""") },
     };
 
     [Theory]

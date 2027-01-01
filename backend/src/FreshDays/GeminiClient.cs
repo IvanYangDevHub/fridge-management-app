@@ -87,9 +87,12 @@ internal sealed class GeminiClient(IHttpClientFactory factory, GeminiSettings se
 
             var reply = await response.Content.ReadFromJsonAsync<Reply>(linked.Token);
             var candidate = reply?.Candidates?.FirstOrDefault();
-            return candidate is { FinishReason: "STOP", Content.Parts: { } parts }
-                ? new GeminiOutcome(string.Concat(parts.Select(part => part.Text)), null)
-                : new GeminiOutcome(null, "blocked");
+            if (candidate is not { FinishReason: "STOP", Content.Parts: { } parts })
+                return new GeminiOutcome(null, "blocked");
+
+            return parts.Any(part => part is null)
+                ? new GeminiOutcome(null, "invalid_response")
+                : new GeminiOutcome(string.Concat(parts.Select(part => part.Text)), null);
         }
         catch (OperationCanceledException) when (timeout.IsCancellationRequested)
         {

@@ -29,7 +29,7 @@ internal static class RecognizedItems
 
     /// <summary>
     /// Reads Gemini's <c>{"items": [...]}</c>, or returns null when it is not a valid reply: not JSON, not that shape,
-    /// more than <see cref="MaxAiItems"/> items or a name over <see cref="MaxAiNameLength"/> characters. Items with a
+    /// more than <see cref="MaxAiItems"/> items or a name over <see cref="MaxAiNameLength"/> UTF-16 code units. Items with a
     /// blank or unstorable name are dropped; a missing or invalid quantity becomes 1 (flagged) and a missing unit
     /// <see cref="DefaultUnit"/>. Only a voice item keeps its location.
     /// </summary>
@@ -46,7 +46,7 @@ internal static class RecognizedItems
             var items = new List<RecognizedItem>();
             foreach (var element in list.EnumerateArray())
             {
-                if (Fields(element) is not { } fields || UnicodeText.Exceeds(fields.Name, MaxAiNameLength))
+                if (Fields(element) is not { } fields || fields.Name.Length > MaxAiNameLength)
                     return null;
                 if (fields.Name.Length == 0)
                     continue;
@@ -72,7 +72,7 @@ internal static class RecognizedItems
         foreach (var element in list.EnumerateArray())
         {
             if (Fields(element) is not { Name.Length: > 0, Quantity: { } quantity, Unit: { } unit } fields ||
-                UnicodeText.Exceeds(fields.Name, MaxAiNameLength))
+                fields.Name.Length > MaxAiNameLength)
                 return null;
             items.Add(new RecognizedItem(fields.Name, quantity, unit, false));
         }
@@ -124,12 +124,12 @@ internal static class RecognizedItems
     /// <summary>
     /// The recognition response: each item with suggestions from the household's history and the preset table,
     /// looked up at most <see cref="InventorySuggestions.MaxNames"/> names at a time and merged back in order. Names
-    /// over <see cref="MaxNameLength"/> characters are not looked up; they get a <see cref="Placeholder"/> and a warning.
+    /// over <see cref="MaxNameLength"/> UTF-16 code units (as the inventory rules count) are not looked up; they get a <see cref="Placeholder"/> and a warning.
     /// </summary>
     public static async Task<JsonObject> Response(NpgsqlTransaction transaction, Guid householdId, RecognitionSource source,
         IReadOnlyList<RecognizedItem> items, DateOnly today, RecognitionQuota quota, CancellationToken cancellationToken)
     {
-        var names = items.Where(item => !UnicodeText.Exceeds(item.Name, MaxNameLength)).Select(item => item.Name).ToArray();
+        var names = items.Where(item => item.Name.Length <= MaxNameLength).Select(item => item.Name).ToArray();
         var suggestions = new Queue<InventorySuggestion>();
         foreach (var chunk in names.Chunk(InventorySuggestions.MaxNames))
             foreach (var suggestion in await InventorySuggestions.Suggest(transaction, householdId, chunk, today, cancellationToken))
@@ -140,7 +140,7 @@ internal static class RecognizedItems
         {
             ["source"] = source.ToString().ToLowerInvariant(),
             ["date"] = Date(today),
-            ["items"] = new JsonArray(items.Select(item => (JsonNode)(UnicodeText.Exceeds(item.Name, MaxNameLength)
+            ["items"] = new JsonArray(items.Select(item => (JsonNode)(item.Name.Length > MaxNameLength
                 ? Item(item with { SpokenLocation = null }, Placeholder(item.Name), today)
                 : Item(item, suggestions.Dequeue(), today))).ToArray()),
             ["warnings"] = tooLong ? new JsonArray("name_too_long") : new JsonArray(),

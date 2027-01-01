@@ -32,12 +32,12 @@ internal static class InventoryBatch
 
     /// <summary>
     /// Reads and validates one item with every field present and correctly typed, or returns null. The trimmed name
-    /// must be 1 to 100 characters; other rules are <see cref="InventoryStore.Add"/>'s.
+    /// must be 1 to 100 UTF-16 code units, counted like the inventory rules; other rules are <see cref="InventoryStore.Add"/>'s.
     /// </summary>
     public static BatchItem? Read(JsonElement item)
     {
         if (item.ValueKind != JsonValueKind.Object ||
-            RecognizedItems.String(item, "name")?.Trim() is not { Length: > 0 } name || UnicodeText.Exceeds(name, RecognizedItems.MaxNameLength) ||
+            RecognizedItems.String(item, "name")?.Trim() is not { Length: > 0 } name || name.Length > RecognizedItems.MaxNameLength ||
             !item.TryGetProperty("quantity", out var quantity) || quantity.ValueKind != JsonValueKind.Number ||
             !double.IsFinite(quantity.GetDouble()) ||
             RecognizedItems.String(item, "unit") is not { } unit || RecognizedItems.String(item, "location") is not { } location ||

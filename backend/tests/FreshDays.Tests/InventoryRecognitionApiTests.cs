@@ -207,7 +207,9 @@ public class InventoryRecognitionApiTests
         await using var kit = await Create();
         var (browser, household) = await kit.Owner();
         var longName = "鮮" + new string('奶', 100);
-        var longest = string.Concat(Enumerable.Repeat("🥚", 500));
+        // Lengths are UTF-16 code units, as InventoryRules counts them: 51 emoji are 102 units, 250 are exactly 500.
+        var emojiName = string.Concat(Enumerable.Repeat("🥚", 51));
+        var longest = string.Concat(Enumerable.Repeat("🥚", 250));
         kit.Gemini.Enqueue(Reply($$"""
             {"items": [
               {"name": "蛋", "quantity": 0, "unit": "  "},
@@ -220,6 +222,7 @@ public class InventoryRecognitionApiTests
               {"quantity": 2},
               {"name": 5},
               {"name": "{{longName}}", "quantity": 1, "unit": "瓶", "location": "freezer"},
+              {"name": "{{emojiName}}", "quantity": 1},
               {"name": "{{longest}}", "quantity": 1},
               {"name": "吐司", "quantity": 1, "unit": "條"}
             ]}
@@ -230,15 +233,16 @@ public class InventoryRecognitionApiTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var body = await Body(response);
         var items = body.GetProperty("items").EnumerateArray().ToArray();
-        Assert.Equal(["蛋", "鮮奶", "豆腐", "優格", longName, longest, "吐司"], items.Select(item => item.GetProperty("name").GetString()));
+        Assert.Equal(["蛋", "鮮奶", "豆腐", "優格", longName, emojiName, longest, "吐司"], items.Select(item => item.GetProperty("name").GetString()));
         AssertItem(items[0], "蛋", 1, "份", true, "fridge", "suggested", "protein", "2027-01-11", "preset");
         AssertItem(items[1], "鮮奶", 1, "份", true, "fridge", "suggested", "dairy", "2026-12-28", "preset");
         AssertItem(items[2], "豆腐", 1, "份", true, "fridge", "suggested", "protein", "2026-12-24", "preset");
         AssertItem(items[3], "優格", 1, "份", true, "fridge", "suggested", "dairy", "2027-01-04", "preset");
-        // Names over 100 characters are kept whole, not looked up, and flagged once.
+        // Names over 100 UTF-16 code units are kept whole, not looked up, and flagged once.
         AssertItem(items[4], longName, 1, "瓶", false, "fridge", "suggested", "other", null, "none");
-        AssertItem(items[5], longest, 1, "份", false, "fridge", "suggested", "other", null, "none");
-        AssertItem(items[6], "吐司", 1, "條", false, "pantry", "suggested", "staple", "2026-12-25", "preset");
+        AssertItem(items[5], emojiName, 1, "份", false, "fridge", "suggested", "other", null, "none");
+        AssertItem(items[6], longest, 1, "份", false, "fridge", "suggested", "other", null, "none");
+        AssertItem(items[7], "吐司", 1, "條", false, "pantry", "suggested", "staple", "2026-12-25", "preset");
         Assert.Equal(["name_too_long"], body.GetProperty("warnings").EnumerateArray().Select(warning => warning.GetString()));
     }
 
