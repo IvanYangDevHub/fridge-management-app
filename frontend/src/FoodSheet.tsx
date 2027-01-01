@@ -1,3 +1,5 @@
+import { CaptureEntry } from './CaptureEntry';
+import type { Availability } from './captureDraft';
 import { flushSync } from 'react-dom';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import type { AddQueue, QueuedFood } from './addQueue';
@@ -86,7 +88,8 @@ const Spinner = () => <span className="spinner" aria-hidden="true" />;
  * Adds food (one queued POST per item, the panel stays open) or edits one item.
  * `close` leaves the panel's history entry; `guard` lets the Shell ask before the back button closes it.
  */
-export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
+export function FoodSheet({ request, lists, queue, moreOpen, guard, close, capture, status = {} }: {
+  capture?: () => void; status?: Availability;
   request: SheetRequest; lists: Lists; queue: AddQueue; moreOpen: RefObject<boolean>;
   guard: RefObject<() => boolean>; close: () => void;
 }) {
@@ -97,6 +100,7 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
     : rename(blank(request.location), request.name ?? '', today));
   const [more, setMore] = useState(editing ? true : moreOpen.current);
   const [nameError, setNameError] = useState(false);
+  const [switching, setSwitching] = useState(false);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [replacing, setReplacing] = useState<QueuedFood | null>(null);
   const [saving, setSaving] = useState(false);
@@ -140,6 +144,7 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
   }
   /** Asks first when closing would throw away food that was not added. */
   function holdOpen() {
+    setSwitching(false);
     const question = leaving();
     setConfirming(question);
     return question !== null;
@@ -397,6 +402,12 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
   return <Sheet title={editing ? '編輯食材' : '加入食材'} className={editing ? 'edit' : 'add'} onClose={requestClose}>
     <form className="sheet-form" onSubmit={(event) => void submit(event)} noValidate>
       <div className="sheet-body">
+        {!editing && lists.scope?.householdId && <CaptureEntry status={status} open={() => {
+          const question = leaving() || ((amountChanged || Object.values(form.sources).includes('user')) && '剛剛輸入的內容還沒加入，要放棄嗎？');
+          if (!question) { capture!(); return; }
+          setSwitching(true);
+          setConfirming(question);
+        }} />}
         {editConflict && <div className="edit-conflict" role="alert"><strong>家人剛更新了這筆，請重新確認</strong><p>你的修改還沒有存。家人改過的地方：</p>
           <table><thead><tr><th>欄位</th><th>家人的版本</th><th>你的修改</th></tr></thead><tbody>{comparisonRows(editConflict).map(([label, family, mine]) => <tr key={label}><th>{label}</th><td>{family}</td><td>{mine}</td></tr>)}</tbody></table>
           <div className="sheet-error-actions"><button type="button" className="btn secondary" onClick={() => acceptFamilyVersion(editConflict)}>改用家人的版本</button><button type="button" className="btn primary" {...lockProps(lock)} onClick={() => resaveMyVersion(editConflict)}>用我的修改再存一次</button></div>
@@ -516,7 +527,11 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
         {confirming ? <div className="sheet-confirm" role="alert">
           <p>{confirming}</p>
           <div className="sheet-foot-actions">
-            <button type="button" className="btn danger" onClick={() => { queue.discardFailed(); close(); }}>放棄並關閉</button>
+            <button type="button" className="btn danger" {...(switching && lockProps(lock))} onClick={() => {
+              if (switching && lock.block()) return;
+              queue.discardFailed();
+              if (switching) capture!(); else close();
+            }}>放棄並關閉</button>
             <button type="button" className="btn primary" onClick={() => { setConfirming(null); nameField.current!.focus(); }}>留下</button>
           </div>
         </div> : editing ? <div className="sheet-foot-actions">

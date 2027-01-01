@@ -82,21 +82,24 @@ export function blankRow(item: ShoppingItem): DraftRow {
   };
 }
 
+export type FoodDraft = Pick<DraftRow, 'name' | 'quantity' | 'unit' | 'location' | 'category' | 'expiresAt' |
+  'badDate' | 'suggested' | 'touched' | 'pick' | 'source' | 'checked'>;
+
 /**
  * Fills a row from its suggestion; `undefined` means suggestions could not be read. Fields the family already
  * changed stay as they are. `none` (and no suggestion at all) is the fridge, "other" and no date.
  */
-export function prefill(row: DraftRow, suggestion: InventorySuggestion | undefined, baseDate: string): DraftRow {
+export function prefill<T extends FoodDraft>(row: T, suggestion: InventorySuggestion | undefined, baseDate: string): T {
   const known = suggestion && suggestion.source !== 'none' ? suggestion : null;
   const suggested = { location: known?.location ?? 'fridge', expiresAt: known?.expiresAt ?? '' };
-  const next: DraftRow = { ...row, suggested, source: suggestion?.source ?? 'unavailable' };
+  const next: T = { ...row, suggested, source: suggestion?.source ?? 'unavailable' };
   if (!row.touched.location) next.location = suggested.location;
   if (!row.touched.category) next.category = knownCategory(known?.category ?? 'other');
   return row.touched.expiresAt ? next : withSuggestedDate(next, baseDate);
 }
 
 /** An expiry the family did not choose: the suggested date where the suggestion puts the food, no date elsewhere. */
-function withSuggestedDate(row: DraftRow, baseDate: string): DraftRow {
+function withSuggestedDate<T extends FoodDraft>(row: T, baseDate: string): T {
   const expiresAt = row.location === row.suggested.location ? row.suggested.expiresAt : '';
   return { ...row, expiresAt, pick: expiryPickFor(expiresAt, baseDate), badDate: false };
 }
@@ -105,8 +108,8 @@ function withSuggestedDate(row: DraftRow, baseDate: string): DraftRow {
  * The family puts the row somewhere else. A date they chose stays; the suggested date only holds where the suggestion
  * puts the food, so elsewhere the row has no date yet (the chips fill it) and moving back brings the suggestion back.
  */
-export function moveRow(row: DraftRow, location: Location, baseDate: string): DraftRow {
-  const next: DraftRow = { ...row, location, touched: { ...row.touched, location: true } };
+export function moveRow<T extends FoodDraft>(row: T, location: Location, baseDate: string): T {
+  const next: T = { ...row, location, touched: { ...row.touched, location: true } };
   return row.touched.expiresAt ? next : withSuggestedDate(next, baseDate);
 }
 
@@ -129,7 +132,7 @@ export const amountOf = (quantity: string) => quantity.trim() === '' ? NaN : Num
 export type RowErrors = Partial<Record<'name' | 'quantity' | 'expiresAt', string>>;
 
 /** What has to be fixed before a checked row can be sent; unchecked rows are never checked. */
-export function rowErrors(row: DraftRow): RowErrors {
+export function rowErrors(row: FoodDraft): RowErrors {
   const errors: RowErrors = {};
   if (!row.checked) return errors;
   if (!row.name.trim()) errors.name = '請輸入品名';
