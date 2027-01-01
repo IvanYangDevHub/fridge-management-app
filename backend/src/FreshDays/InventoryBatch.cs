@@ -43,10 +43,11 @@ internal static class InventoryBatch
             RecognizedItems.String(item, "unit") is not { } unit || RecognizedItems.String(item, "location") is not { } location ||
             RecognizedItems.String(item, "category") is not { } category ||
             !item.TryGetProperty("expiresAt", out var expiresAt) ||
-            expiresAt.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
+            (expiresAt.ValueKind != JsonValueKind.Null && RecognizedItems.String(item, "expiresAt") is null))
             return null;
 
-        return new BatchItem(name, quantity.GetDouble(), unit, location, category, expiresAt.GetString());
+        return new BatchItem(name, quantity.GetDouble(), unit, location, category,
+            RecognizedItems.String(item, "expiresAt"));
     }
 
     /// <summary>
@@ -108,7 +109,7 @@ internal static class InventoryBatch
         string requestId, CancellationToken cancellationToken)
     {
         await using var command = Command(transaction, householdId, $"""
-            SELECT extra->'batchSave'->>'hash', (({InventoryStore.ItemJson}) - 'batchSave')::text
+            SELECT extra->'batchSave'->>'hash', ({InventoryStore.ItemJson})::text
             FROM inventory_items
             WHERE household_id = @household AND extra->'batchSave'->>'requestId' = @request
             ORDER BY (extra->'batchSave'->>'index')::int;

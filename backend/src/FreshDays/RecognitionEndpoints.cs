@@ -162,8 +162,7 @@ internal static class RecognitionEndpoints
 
                 using var document = body!;
                 if (document.RootElement is not { ValueKind: JsonValueKind.Object } root ||
-                    !root.TryGetProperty("requestId", out var requestValue) || requestValue.ValueKind != JsonValueKind.String ||
-                    !Guid.TryParseExact(requestValue.GetString(), "D", out var requestId) ||
+                    !Guid.TryParseExact(RecognizedItems.String(root, "requestId"), "D", out var requestId) ||
                     !root.TryGetProperty("items", out var list) || list.ValueKind != JsonValueKind.Array ||
                     list.GetArrayLength() is 0 or > InventoryBatch.MaxItems)
                     return Error(StatusCodes.Status400BadRequest, "invalid_request");

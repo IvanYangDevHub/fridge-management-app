@@ -121,6 +121,55 @@ public class InventoryBatchApiTests
     }
 
     [Fact]
+    public async Task OrdinaryWritesCannotForgeOrEraseTheBatchRecord()
+    {
+        await using var kit = await Create();
+        var (browser, household) = await kit.Owner();
+        var requestId = Guid.NewGuid();
+        var forged = new { requestId, index = 0, hash = "forged" };
+
+        // A plain create carrying batchSave stores and returns none, so the batch below is new rather than a replay.
+        using var plain = await browser.PostAsJsonAsync(Path(household),
+            new { name = "牛奶", quantity = 1, unit = "瓶", batchSave = forged });
+        Assert.Equal(HttpStatusCode.Created, plain.StatusCode);
+        Assert.False((await Body(plain)).TryGetProperty("batchSave", out _));
+        Assert.Equal(0L, await kit.Harness.Scalar<long>("SELECT count(*) FROM inventory_items WHERE extra ? 'batchSave'"));
+
+        var request = new { requestId, items = new[] { Eggs, Bananas } };
+        using var first = await Batch(browser, household, request);
+        Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+        var created = (await Body(first)).GetProperty("createdInventoryItems").EnumerateArray().ToArray();
+        Assert.Equal(2, created.Length);
+
+        // Plain updates that clear or replace batchSave leave the record intact and never show it.
+        foreach (var (item, batchSave) in new[] { (created[0], (object?)null), (created[1], new { requestId = Guid.NewGuid(), index = 9, hash = "x" }) })
+        {
+            using var edited = await browser.PutAsJsonAsync(Path(household, $"/item?id={item.GetProperty("id").GetString()}"),
+                new { name = item.GetProperty("name").GetString(), version = 1, batchSave });
+            Assert.Equal(HttpStatusCode.OK, edited.StatusCode);
+            Assert.False((await Body(edited)).TryGetProperty("batchSave", out _));
+        }
+        Assert.Equal(2L, await kit.Harness.Scalar<long>(
+            $"SELECT count(*) FROM inventory_items WHERE extra->'batchSave'->>'requestId' = '{requestId:D}'"));
+
+        using var list = await browser.GetAsync(Path(household));
+        var listed = (await Body(list)).EnumerateArray().ToArray();
+        Assert.Equal(3, listed.Length);
+        Assert.All(listed, item => Assert.False(item.TryGetProperty("batchSave", out _)));
+
+        using var retry = await Batch(browser, household, request);
+        Assert.Equal(HttpStatusCode.OK, retry.StatusCode);
+        var replayed = (await Body(retry)).GetProperty("createdInventoryItems").EnumerateArray().ToArray();
+        Assert.Equal(created.Select(item => item.GetProperty("id").GetString()), replayed.Select(item => item.GetProperty("id").GetString()));
+        Assert.All(replayed, item => Assert.Equal(2, item.GetProperty("version").GetInt64()));
+        Assert.All(replayed, item => Assert.False(item.TryGetProperty("batchSave", out _)));
+
+        using var conflict = await Batch(browser, household, new { requestId, items = new[] { Bananas } });
+        await AssertError(conflict, HttpStatusCode.Conflict, "request_conflict");
+        Assert.Equal(3L, await kit.Harness.Scalar<long>("SELECT count(*) FROM inventory_items"));
+    }
+
+    [Fact]
     public async Task ConcurrentRetriesSaveOnce()
     {
         await using var kit = await Create();
@@ -152,6 +201,7 @@ public class InventoryBatchApiTests
         { 1, """{"name": "蛋", "quantity": 1, "unit": "盒", "location": "fridge", "expiresAt": null}""" },
         { 1, """{"name": "蛋", "quantity": 1, "unit": "盒", "location": "fridge", "category": "protein"}""" },
         { 1, """{"name": "蛋", "quantity": 1, "unit": "盒", "location": "fridge", "category": "protein", "expiresAt": 20270101}""" },
+        { 1, """{"name": "蛋", "quantity": 1, "unit": "盒", "location": "fridge", "category": "protein", "expiresAt": "SURROGATE"}""" },
         // Rules of InventoryStore.Add, checked while saving; the items before it are rolled back.
         { 1, """{"name": "蛋", "quantity": 0, "unit": "盒", "location": "fridge", "category": "protein", "expiresAt": null}""" },
         { 1, """{"name": "蛋", "quantity": 1, "unit": "盒", "location": "garage", "category": "protein", "expiresAt": null}""" },
@@ -185,6 +235,7 @@ public class InventoryBatchApiTests
     [InlineData("""{"items": [ITEM]}""")]
     [InlineData("""{"requestId": 5, "items": [ITEM]}""")]
     [InlineData("""{"requestId": "not-a-uuid", "items": [ITEM]}""")]
+    [InlineData("""{"requestId": "\ud800", "items": [ITEM]}""")]
     [InlineData("""{"requestId": "{8f0c2a8e-3d4b-4c55-9a61-2f7d8b9e6c10}", "items": [ITEM]}""")]
     [InlineData("""{"requestId": "8f0c2a8e-3d4b-4c55-9a61-2f7d8b9e6c10"}""")]
     [InlineData("""{"requestId": "8f0c2a8e-3d4b-4c55-9a61-2f7d8b9e6c10", "items": {}}""")]

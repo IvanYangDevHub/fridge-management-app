@@ -13,8 +13,12 @@ namespace FreshDays;
 internal sealed class InventoryStore(NpgsqlTransaction transaction, Guid householdId, DateTimeOffset now,
     CancellationToken cancellationToken)
 {
+    /// <summary>
+    /// An item as the API returns it. The internal <c>batchSave</c> record (see <see cref="InventoryBatch"/>) is never
+    /// returned, and <see cref="Create"/> and <see cref="Update"/> never accept it from input.
+    /// </summary>
     internal const string ItemJson = """
-        extra || jsonb_build_object('id', id, 'name', name, 'version', version) ||
+        (extra - 'batchSave') || jsonb_build_object('id', id, 'name', name, 'version', version) ||
         CASE WHEN expires_at IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('expiresAt', expires_at) END
         """;
 
@@ -67,7 +71,7 @@ internal sealed class InventoryStore(NpgsqlTransaction transaction, Guid househo
             WITH input AS (SELECT @item::jsonb AS data)
             INSERT INTO inventory_items (household_id, id, name, position, expires_at, extra, created_at, updated_at)
             SELECT @household, @id, data->>'name', -1, data->'expiresAt',
-                   data - 'id' - 'name' - 'expiresAt' - 'version', @now, @now
+                   data - 'id' - 'name' - 'expiresAt' - 'version' - 'batchSave', @now, @now
             FROM input
             RETURNING ({ItemJson})::text;
             """);
@@ -86,7 +90,7 @@ internal sealed class InventoryStore(NpgsqlTransaction transaction, Guid househo
             UPDATE inventory_items
             SET name = data->>'name',
                 expires_at = COALESCE(data->'expiresAt', expires_at),
-                extra = extra || (data - 'id' - 'name' - 'expiresAt' - 'version'),
+                extra = extra || (data - 'id' - 'name' - 'expiresAt' - 'version' - 'batchSave'),
                 version = version + 1,
                 updated_at = @now
             FROM input
