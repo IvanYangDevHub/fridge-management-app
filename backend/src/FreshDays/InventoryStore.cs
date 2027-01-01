@@ -13,7 +13,7 @@ namespace FreshDays;
 internal sealed class InventoryStore(NpgsqlTransaction transaction, Guid householdId, DateTimeOffset now,
     CancellationToken cancellationToken)
 {
-    private const string ItemJson = """
+    internal const string ItemJson = """
         extra || jsonb_build_object('id', id, 'name', name, 'version', version) ||
         CASE WHEN expires_at IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('expiresAt', expires_at) END
         """;

@@ -14,6 +14,8 @@ services:
       Auth__LegacyOwnerEmail: ${Auth__LegacyOwnerEmail:-}
       ADMIN_EMAILS: ${ADMIN_EMAILS:-}
       CredentialCleanup__Enabled: ${CredentialCleanup__Enabled:-true}
+      Gemini__ApiKey: ${Gemini__ApiKey:-}
+      Gemini__Model: ${Gemini__Model:-gemini-3.8-flash}
     volumes:
       - ./certs:/etc/freshdays/certs:ro
 
