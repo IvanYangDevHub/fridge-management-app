@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text;
 using System.Text.Json;
 using Xunit;
 using static FreshDays.Tests.RecognitionTestKit;
@@ -134,6 +135,63 @@ public class InventoryRecognitionApiTests
         // the owner can remove the member.
         Assert.Equal(1, await kit.Harness.Scalar<int>("SELECT 1 FROM households WHERE id = @id FOR UPDATE NOWAIT",
             ("id", household)));
+        using var removed = await owner.DeleteAsync($"/api/households/{household}/members/{memberId}").WaitAsync(patience);
+        Assert.Equal(HttpStatusCode.NoContent, removed.StatusCode);
+        reading.Open();
+        using var response = await pending.WaitAsync(patience);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.DoesNotContain("秘密雞蛋", await response.Content.ReadAsStringAsync());
+        Assert.Equal(0L, await kit.Harness.Scalar<long>("SELECT count(*) FROM inventory_items"));
+    }
+
+    [Theory]
+    [InlineData("/recognition/qr", "malformed")]
+    [InlineData("/recognition/qr", "shape")]
+    [InlineData("/recognition/qr", "item")]
+    [InlineData("/recognition/qr", "large")]
+    [InlineData("/batch", "malformed")]
+    [InlineData("/batch", "shape")]
+    [InlineData("/batch", "item")]
+    [InlineData("/batch", "stored")]
+    [InlineData("/batch", "large")]
+    public async Task AMemberRemovedWhileAJsonBodyArrivesGetsForbiddenRatherThanABodyError(string endpoint, string body)
+    {
+        var patience = TimeSpan.FromSeconds(20);
+        await using var kit = await Create();
+        var (owner, household) = await kit.Owner();
+        using var member = await kit.Browser("member");
+        await McpTestHarness.Join(owner, member, household, "member@gmail.com");
+        var memberId = await McpTestHarness.UserId(member);
+        var batch = endpoint == "/batch";
+        var good = new { name = "秘密雞蛋", quantity = 1, unit = "盒", location = "fridge", category = "protein", expiresAt = (string?)null };
+        // Each would be a body error for a member: 400, 422, 413, or a failing item (400 with its index).
+        object? items = body switch
+        {
+            "shape" => 5,
+            "item" => new object[] { good, new { name = "" } },
+            "stored" => new object[] { good, good with { location = "attic" } },
+            _ => new object[] { good },
+        };
+        var json = body switch
+        {
+            "malformed" => "{\"items\": [",
+            "large" => new string(' ', batch ? FreshDays.RecognitionEndpoints.MaxBatchBytes : FreshDays.RecognitionEndpoints.MaxQrBytes) + "{}",
+            _ => batch
+                ? JsonSerializer.Serialize(new { requestId = Guid.NewGuid(), items })
+                : JsonSerializer.Serialize(new { items }),
+        };
+        var reading = new Gate();
+        kit.BeforeBodyRead = async cancellationToken =>
+        {
+            reading.Enter();
+            await reading.Wait(cancellationToken);
+        };
+
+        // Chunked, so even the oversized body is only found too large by reading it.
+        var pending = Send(member, Path(household, endpoint), Encoding.UTF8.GetBytes(json), "application/json", chunked: true);
+        await reading.Entered.WaitAsync(patience);
+        kit.BeforeBodyRead = null;
         using var removed = await owner.DeleteAsync($"/api/households/{household}/members/{memberId}").WaitAsync(patience);
         Assert.Equal(HttpStatusCode.NoContent, removed.StatusCode);
         reading.Open();

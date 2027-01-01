@@ -256,6 +256,40 @@ public class RecognitionLimitApiTests
         AssertQuota((await Body(await Status(owner, household))).GetProperty("quota"), 1, "2026-12-22T00:00:00+08:00");
     }
 
+    [Theory]
+    [InlineData("error")]
+    [InlineData("timeout")]
+    [InlineData("invalid")]
+    public async Task AMemberRemovedWhileGeminiFailsGetsForbiddenButIsStillCounted(string failure)
+    {
+        var clock = new TimeoutClock();
+        await using var kit = await Create(clock: clock);
+        clock.Time = kit.Clock;
+        var (owner, household) = await kit.Owner();
+        using var member = await kit.Browser("member");
+        await McpTestHarness.Join(owner, member, household, "member@gmail.com");
+        var memberId = await McpTestHarness.UserId(member);
+        var gate = kit.Gemini.Hold(failure == "error"
+            ? () => new HttpResponseMessage(HttpStatusCode.InternalServerError)
+            : () => Reply("not json"));
+
+        var pending = Photo(member, household);
+        await gate.Entered.WaitAsync(Patience);
+        using var removed = await owner.DeleteAsync($"/api/households/{household}/members/{memberId}").WaitAsync(Patience);
+        Assert.Equal(HttpStatusCode.NoContent, removed.StatusCode);
+        if (failure == "timeout")
+            (await clock.Armed.Task.WaitAsync(Patience))();
+        else
+            gate.Open();
+        using var response = await pending.WaitAsync(Patience);
+
+        // A member would get 502 ai_failed or 504 ai_timeout; once removed, the permission error wins.
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.DoesNotContain("ai_", await response.Content.ReadAsStringAsync());
+        Assert.Single(kit.Gemini.Requests);
+        AssertQuota((await Body(await Status(owner, household))).GetProperty("quota"), 1, "2026-12-22T00:00:00+08:00");
+    }
+
     [Fact]
     public void CountingIsAtomicUnderConcurrency()
     {

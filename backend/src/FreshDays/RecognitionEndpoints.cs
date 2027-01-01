@@ -63,8 +63,8 @@ internal static class RecognitionEndpoints
     /// <summary>
     /// Recognizes a JPEG photo or a WAV recording sent as the raw body. Membership is checked in one short
     /// transaction before the body is read, again in another once the upload has arrived and been checked, and a last
-    /// time, in a short transaction that also looks up suggestions, before anything is returned. No transaction or
-    /// lock is held while the body arrives or Gemini runs. A recognition is counted just before it is sent to Gemini,
+    /// time, in a short transaction that also looks up suggestions, before anything is returned, AI errors included.
+    /// No transaction or lock is held while the body arrives or Gemini runs. A recognition is counted just before it is sent to Gemini,
     /// whatever happens next.
     /// </summary>
     private static async Task<IResult> Recognize(HttpContext context, Guid householdId, NpgsqlDataSource source,
@@ -115,6 +115,9 @@ internal static class RecognitionEndpoints
         {
             var error = outcome.Error ?? "invalid_response";
             logger.LogWarning("AI recognition failed: source {Source}, error {Error}, {ElapsedMs} ms", recognition, error, elapsed);
+            // Still counted, but a member removed while Gemini ran gets 403 rather than the AI error.
+            if (!await IsMember(context, householdId, source))
+                return Results.Forbid();
             return error == "timeout"
                 ? Error(StatusCodes.Status504GatewayTimeout, "ai_timeout")
                 : Error(StatusCodes.Status502BadGateway, "ai_failed");
@@ -206,9 +209,11 @@ internal static class RecognitionEndpoints
 
     /// <summary>
     /// Handles a JSON request without holding a transaction or lock while the body arrives: membership is checked in
-    /// one short transaction first, so 401 and 403 still win over every body error; the body is then read and checked
-    /// by <paramref name="check"/>, which returns either an error or the database work; and that work runs in a second
-    /// short transaction that checks membership again, so a member removed meanwhile gets 403 and nothing is written.
+    /// one short transaction first, so 401 and 403 still win over every body error; the body is then read outside any
+    /// transaction; and a second short transaction checks membership again before anything else, so a member removed
+    /// meanwhile gets 403, not a body error, and nothing is written. Inside it <paramref name="check"/> validates the
+    /// body and returns either an error or the database work, which runs in that same transaction. An exception
+    /// thrown by either rolls the transaction back.
     /// </summary>
     private static async Task<IResult> MemberWithJson(HttpContext context, Guid householdId, NpgsqlDataSource source,
         int limit, Func<JsonElement, (IResult? Error, Func<NpgsqlTransaction, CancellationToken, Task<IResult>>? Work)> check)
@@ -217,12 +222,14 @@ internal static class RecognitionEndpoints
             return Results.Forbid();
 
         var (body, error) = await ReadJson(context, limit, context.RequestAborted);
-        if (error is not null)
-            return error;
-
-        using var document = body!;
-        var (invalid, work) = check(document.RootElement);
-        return invalid ?? await Member(context, householdId, source, work!);
+        using var document = body;
+        return await Member(context, householdId, source, async (transaction, cancellationToken) =>
+        {
+            if (error is not null)
+                return error;
+            var (invalid, work) = check(document!.RootElement);
+            return invalid ?? await work!(transaction, cancellationToken);
+        });
     }
 
     /// <summary>Reads a JSON body of at most <paramref name="limit"/> bytes, or returns the contract error for it.</summary>
