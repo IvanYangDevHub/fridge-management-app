@@ -13,6 +13,9 @@ public class RecognitionUploadApiTests
     /// <summary>The fmt chunk body of 16 kHz mono 16-bit PCM.</summary>
     private static readonly byte[] Pcm = [1, 0, 1, 0, 0x80, 0x3E, 0, 0, 0x00, 0x7D, 0, 0, 2, 0, 16, 0];
 
+    /// <summary>The fmt chunk body of 16 kHz stereo 16-bit PCM.</summary>
+    private static readonly byte[] Stereo = [1, 0, 2, 0, 0x80, 0x3E, 0, 0, 0x00, 0xFA, 0, 0, 4, 0, 16, 0];
+
     [Theory]
     [InlineData("image/png")]
     [InlineData("audio/mpeg")]
@@ -88,6 +91,12 @@ public class RecognitionUploadApiTests
         { "8-bit", Wav(TimeSpan.FromSeconds(1), bits: 8) },
         { "short fmt", Chunks("RIFF", "WAVE", ("fmt ", Pcm[..14]), ("data", new byte[2])) },
         { "data before fmt", Chunks("RIFF", "WAVE", ("data", new byte[2]), ("fmt ", Pcm)) },
+        // Exactly one fmt chunk, before data: a later fmt cannot change the format the samples were checked against.
+        { "second fmt", Chunks("RIFF", "WAVE", ("fmt ", Pcm), ("fmt ", Pcm), ("data", new byte[2])) },
+        { "stereo fmt after data", Chunks("RIFF", "WAVE", ("fmt ", Pcm), ("data", new byte[2]), ("fmt ", Stereo)) },
+        { "same fmt after data", Chunks("RIFF", "WAVE", ("fmt ", Pcm), ("data", new byte[2]), ("fmt ", Pcm)) },
+        { "stereo fmt then PCM fmt", Chunks("RIFF", "WAVE", ("fmt ", Stereo), ("fmt ", Pcm), ("data", new byte[2])) },
+        { "data without fmt", Chunks("RIFF", "WAVE", ("LIST", [1, 2]), ("data", new byte[2])) },
         { "no data", Chunks("RIFF", "WAVE", ("fmt ", Pcm)) },
         { "empty data", Chunks("RIFF", "WAVE", ("fmt ", Pcm), ("data", [])) },
         { "half a sample", Chunks("RIFF", "WAVE", ("fmt ", Pcm), ("data", new byte[3]), ("pad ", [])) },

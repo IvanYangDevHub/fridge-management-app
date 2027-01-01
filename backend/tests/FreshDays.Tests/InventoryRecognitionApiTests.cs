@@ -85,8 +85,17 @@ public class InventoryRecognitionApiTests
             Assert.Equal(status, (await Recognize(client, target, new byte[3 * 1024 * 1024 + 1], "image/jpeg")).StatusCode);
             Assert.Equal(status, (await Qr(client, target, qr)).StatusCode);
             Assert.Equal(status, (await Json(client, Path(target, "/recognition/qr"), "{", "text/plain")).StatusCode);
+            Assert.Equal(status, (await Json(client, Path(target, "/recognition/qr"), "{")).StatusCode);
+            Assert.Equal(status, (await Qr(client, target, new { items = new[] { new { name = "" } } })).StatusCode);
+            Assert.Equal(status, (await Send(client, Path(target, "/recognition/qr"), new byte[64 * 1024 + 1],
+                "application/json", chunked: true)).StatusCode);
             Assert.Equal(status, (await Batch(client, target, batch)).StatusCode);
             Assert.Equal(status, (await Json(client, Path(target, "/batch"), "[]")).StatusCode);
+            Assert.Equal(status, (await Json(client, Path(target, "/batch"), "{", "text/plain")).StatusCode);
+            Assert.Equal(status, (await Json(client, Path(target, "/batch"), "{")).StatusCode);
+            Assert.Equal(status, (await Batch(client, target, new { requestId = Guid.NewGuid(), items = new[] { new { name = "" } } })).StatusCode);
+            Assert.Equal(status, (await Send(client, Path(target, "/batch"), new byte[1024 * 1024 + 1],
+                "application/json", chunked: false)).StatusCode);
         }
 
         Assert.Empty(kit.Gemini.Requests);
@@ -94,6 +103,45 @@ public class InventoryRecognitionApiTests
         using var allowed = await Photo(member, household);
         Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
         Assert.Single(kit.Gemini.Requests);
+    }
+
+    [Theory]
+    [InlineData("/recognition/qr")]
+    [InlineData("/batch")]
+    public async Task NoLockIsHeldWhileAJsonBodyArrivesAndAMemberRemovedMeanwhileGetsForbidden(string endpoint)
+    {
+        var patience = TimeSpan.FromSeconds(20);
+        await using var kit = await Create();
+        var (owner, household) = await kit.Owner();
+        using var member = await kit.Browser("member");
+        await McpTestHarness.Join(owner, member, household, "member@gmail.com");
+        var memberId = await McpTestHarness.UserId(member);
+        var item = new { name = "秘密雞蛋", quantity = 1, unit = "盒", location = "fridge", category = "protein", expiresAt = (string?)null };
+        var json = endpoint == "/batch"
+            ? JsonSerializer.Serialize(new { requestId = Guid.NewGuid(), items = new[] { item } })
+            : JsonSerializer.Serialize(new { items = new[] { item } });
+        var reading = new Gate();
+        kit.BeforeBodyRead = async cancellationToken =>
+        {
+            reading.Enter();
+            await reading.Wait(cancellationToken);
+        };
+
+        var pending = Json(member, Path(household, endpoint), json);
+        await reading.Entered.WaitAsync(patience);
+        kit.BeforeBodyRead = null;
+        // Membership was checked, yet while the body arrives another connection can lock the household outright, and
+        // the owner can remove the member.
+        Assert.Equal(1, await kit.Harness.Scalar<int>("SELECT 1 FROM households WHERE id = @id FOR UPDATE NOWAIT",
+            ("id", household)));
+        using var removed = await owner.DeleteAsync($"/api/households/{household}/members/{memberId}").WaitAsync(patience);
+        Assert.Equal(HttpStatusCode.NoContent, removed.StatusCode);
+        reading.Open();
+        using var response = await pending.WaitAsync(patience);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.DoesNotContain("秘密雞蛋", await response.Content.ReadAsStringAsync());
+        Assert.Equal(0L, await kit.Harness.Scalar<long>("SELECT count(*) FROM inventory_items"));
     }
 
     [Fact]

@@ -4,6 +4,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -34,6 +35,12 @@ internal sealed class RecognitionTestKit : IAsyncDisposable
     public McpTestHarness.ManualTime Clock => Harness.Clock;
 
     /// <summary>
+    /// When set, a request's first read of its body waits for this first, so a test can hold a request while its body
+    /// is still arriving. Requests that started before it was set are not affected.
+    /// </summary>
+    public Func<CancellationToken, Task>? BeforeBodyRead { get; set; }
+
+    /// <summary>
     /// Starts the app. <paramref name="apiKey"/> and <paramref name="model"/> become the Gemini settings when not null;
     /// <paramref name="clock"/> replaces the harness clock, for tests that control the 30-second timeout.
     /// </summary>
@@ -53,6 +60,7 @@ internal sealed class RecognitionTestKit : IAsyncDisposable
             .ConfigureTestServices(services =>
             {
                 services.AddHttpClient("Gemini").ConfigurePrimaryHttpMessageHandler(() => kit.Gemini);
+                services.AddSingleton<IStartupFilter>(new BodyReadHook(() => kit.BeforeBodyRead));
                 if (clock is not null)
                     services.AddSingleton(clock);
             }));
@@ -266,6 +274,47 @@ internal sealed class RecognitionTestKit : IAsyncDisposable
                 JsonDocument.Parse(await request.Content.ReadAsStringAsync(cancellationToken)).RootElement.Clone()));
             return replies.TryDequeue(out var reply) ? await reply(cancellationToken) : Items();
         }
+    }
+
+    /// <summary>Wraps every request body so its first read runs the kit's <see cref="BeforeBodyRead"/>, if any.</summary>
+    private sealed class BodyReadHook(Func<Func<CancellationToken, Task>?> hook) : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use((context, nextMiddleware) =>
+            {
+                if (hook() is { } wait)
+                    context.Request.Body = new HookedStream(context.Request.Body, wait);
+                return nextMiddleware(context);
+            });
+            next(app);
+        };
+    }
+
+    private sealed class HookedStream(Stream inner, Func<CancellationToken, Task> wait) : Stream
+    {
+        private Func<CancellationToken, Task>? pending = wait;
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (Interlocked.Exchange(ref pending, null) is { } first)
+                await first(cancellationToken);
+            return await inner.ReadAsync(buffer, cancellationToken);
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
     internal sealed record Recorded(HttpMethod Method, Uri Uri, Dictionary<string, string> Headers, string? ContentType,
