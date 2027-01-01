@@ -6,7 +6,7 @@ import { getRole } from './test/roles';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { CaptureSheet } from './CaptureSheet';
-import { limit, unavailable, type Availability } from './captureDraft';
+import { aiBlock, limit, unavailable, type Availability } from './captureDraft';
 import { Shell, useLists } from './Shell';
 import { OfflineContext } from './offline';
 import { readInvoiceQr } from './qrDecode';
@@ -19,7 +19,7 @@ vi.mock('./voiceRecorder', async importOriginal => ({
   ...await importOriginal<typeof import('./voiceRecorder')>(), createVoiceRecorder: vi.fn(), isVoiceRecordingSupported: vi.fn(),
 }));
 
-const quota = { remaining: 27, used: 3, limit: 30, resetsAt: '2027-01-03' };
+const quota = { remaining: 27, used: 3, limit: 30, resetsAt: new Date(Date.now() + 86400000).toISOString() };
 const available = { quota, aiAvailable: true };
 const exhausted = { quota: { ...quota, remaining: 0 }, aiAvailable: true };
 const noKey = { quota, aiAvailable: false };
@@ -120,6 +120,63 @@ test('選圖、取消、離線鎖、無錄音支援與狀態取得失敗', async
   expect(read).not.toHaveBeenCalled();
   click('改用手動新增');
   expect(manual).toHaveBeenCalled();
+});
+
+function resetting(remaining: number, delay = 1000) {
+  return { aiAvailable: true, quota: { ...quota, remaining, resetsAt: new Date(Date.now() + delay).toISOString() } };
+}
+
+test('重設當下舊上限失效，過期餘額不顯示', async () => {
+  vi.useFakeTimers();
+  const cached = resetting(0);
+  expect(aiBlock(cached)).toBe(limit);
+  vi.advanceTimersByTime(1000);
+  expect(aiBlock(cached)).toBe('');
+  await open(json(resetting(12, 0)));
+  expect(screen.queryByText(/今天還能/)).toBeNull();
+});
+
+test('跨日立即開放語音，刷新後可從 QR 回退到 AI', async () => {
+  vi.useFakeTimers();
+  await open(json(resetting(0)));
+  expect(get(limit)).toBeVisible();
+  const refresh = deferred<Response>();
+  respond(refresh.promise);
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(send.mock.calls[1][0]).toEqual(send.mock.calls[0][0]);
+  click('用說的');
+  expect(button('按一下開始說')).toBeEnabled();
+  click('取消');
+  refresh.resolve(json(available));
+  await flush();
+  expect(get('27')).toBeVisible();
+  read.mockResolvedValueOnce(unreadable);
+  respond(json(result()));
+  await pick();
+  expect(preparePhotoJpeg).toHaveBeenCalled();
+});
+
+test('離線跨日清除上限提示', async () => {
+  vi.useFakeTimers();
+  const { offline } = await open(json(resetting(0)));
+  read.mockResolvedValueOnce(unreadable);
+  await pick();
+  expect(get(limit)).toBeVisible();
+  offline(true);
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+  offline(false);
+  expect(screen.queryByText(limit)).toBeNull();
+  expect(get('用說的')).toBeVisible();
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+test.each(['unmount', 'switchHome'] as const)('%s 清除額度刷新計時器', async action => {
+  vi.useFakeTimers();
+  const view = await open(json(resetting(12)));
+  view[action]();
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+  expect(send).toHaveBeenCalledTimes(1);
 });
 
 test.each([[noKey, unavailable], [exhausted, limit]] as const)('AI 受限仍可讀碼 %s', async (status, text) => {
@@ -321,16 +378,26 @@ test('錄音取消、斷線、沒有聲音、找不到麥克風、卸載都不�
   expect(send).toHaveBeenCalledTimes(1);
 });
 
-test.each(['Safari','PWA','Chrome'])('拒絕權限 %s', async browser => {
-  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(browser === 'Chrome' ? 'Android' : 'iPhone');
-  vi.stubGlobal('matchMedia', () => ({ matches: browser === 'PWA' }));
+test.each([
+  ['iPhone', false, /在 Safari/],
+  ['iPhone', true, /從主畫面/],
+  ['Macintosh', true, /從主畫面/],
+  ['Android', false, /瀏覽器網址列的權限設定允許麥克風，再回來按「再試一次」。/],
+  ['Android', true, /瀏覽器網址列的權限設定允許麥克風，再回來按「再試一次」。/],
+] as const)('拒絕權限 %s standalone=%s', async (ua, standalone, steps) => {
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(ua);
+  if (ua === 'Macintosh') {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+    vi.stubGlobal('navigator', Object.create(navigator, { maxTouchPoints: { value: 5 } }));
+  }
+  vi.stubGlobal('matchMedia', () => ({ matches: standalone }));
   await open();
   click('用說的');
   press('按一下開始說');
   for (let i = 0; i < 2; i++) {
     sound.reject(new VoiceRecorderError('NotAllowedError'));
     await flush();
-    expect(get(browser === 'Chrome' ? /瀏覽器網址列/ : browser === 'Safari' ? /在 Safari/ : /從主畫面/)).toBeVisible();
+    expect(get(steps)).toBeVisible();
     if (!i) click('再試一次');
   }
   expect(get('還是沒有麥克風權限')).toBeVisible();

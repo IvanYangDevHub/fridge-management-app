@@ -4,7 +4,11 @@ import { expiryPickFor, rowErrors, type FoodDraft } from './transferDraft';
 export type Availability = Partial<RecognitionStatus>;
 export const limit = '今天的辨識次數已用完，請明天再用。';
 export const unavailable = 'AI 辨識暫時無法使用，可改用手動新增。';
-export const aiBlock = (status: Availability) => status.aiAvailable === false ? unavailable : status.quota?.remaining === 0 ? limit : '';
+export function currentQuota({ quota }: Availability) {
+  return quota && Date.parse(quota.resetsAt) > Date.now() ? quota : undefined;
+}
+
+export const aiBlock = (status: Availability) => status.aiAvailable === false ? unavailable : currentQuota(status)?.remaining === 0 ? limit : '';
 
 export type CaptureRow = FoodDraft & {
   id: number;

@@ -69,6 +69,14 @@ export function createVoiceRecorder(onSeconds?: (seconds: number) => void) {
   let recorder: MediaRecorder | undefined;
   let result: Promise<ArrayBuffer | null> | undefined;
 
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  let timer: ReturnType<typeof setInterval> | undefined;
+
+  function clearTimers() {
+    clearTimeout(deadline);
+    clearInterval(timer);
+  }
+
   function stop() {
     if (recorder?.state === 'recording') recorder.stop();
     return result;
@@ -77,8 +85,6 @@ export function createVoiceRecorder(onSeconds?: (seconds: number) => void) {
   async function record() {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     const chunks: Blob[] = [];
-    let deadline: ReturnType<typeof setTimeout> | undefined;
-    let timer: ReturnType<typeof setInterval> | undefined;
     try {
       if (cancelled) return null;
       await new Promise<void>((resolve, reject) => {
@@ -97,8 +103,7 @@ export function createVoiceRecorder(onSeconds?: (seconds: number) => void) {
         onSeconds?.(0);
       });
     } finally {
-      clearTimeout(deadline);
-      clearInterval(timer);
+      clearTimers();
       stream.getTracks().forEach(track => track.stop());
       recorder = undefined;
     }
@@ -135,6 +140,7 @@ export function createVoiceRecorder(onSeconds?: (seconds: number) => void) {
     stop,
     cancel() {
       cancelled = true;
+      clearTimers();
       stop();
     },
   };

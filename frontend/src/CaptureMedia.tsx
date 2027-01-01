@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from 'react';
-import { aiBlock, limit, unavailable, type Availability } from './captureDraft';
+import { aiBlock, currentQuota, limit, unavailable, type Availability } from './captureDraft';
 import { lockProps, type WriteLock } from './offline';
 import { icons } from './ui';
 import { isVoiceRecordingSupported } from './voiceRecorder';
@@ -9,6 +9,7 @@ type Actions = {
 };
 
 export function CaptureOptions({ lock, status, photo, ready }: Actions) {
+  const quota = currentQuota(status);
   const block = aiBlock(status);
   const voice = block || (!isVoiceRecordingSupported() && '這個瀏覽器不能錄音，可以改拍發票或手動新增。');
   const qr = block === limit ? '今天只能讀電子發票 QR 碼；讀不到時需要明天再用。' : block && '目前只能讀電子發票 QR 碼。';
@@ -30,7 +31,7 @@ export function CaptureOptions({ lock, status, photo, ready }: Actions) {
       {option('photo', '拍發票／收據', '用相機拍，或從相簿選一張', photo)}
       {option('voice', '用說的', '按一下開始，再按一下停止，最長 60 秒', ready)}
     </div>
-    {!lock.readOnly && !block && status.quota && <p className="capture-note">{icons.clock}<span>今天還能用 AI 辨識 <strong>{status.quota.remaining}</strong> 次。讀到電子發票 QR 碼不算次數。</span></p>}
+    {!lock.readOnly && !block && quota && <p className="capture-note">{icons.clock}<span>今天還能用 AI 辨識 <strong>{quota.remaining}</strong> 次。讀到電子發票 QR 碼不算次數。</span></p>}
     <p className="cap-privacy">{icons.lock}<span>照片和錄音只用來辨識，伺服器不保存；需要 AI 時會傳給 Google Gemini。</span></p>
   </>;
 }
@@ -92,11 +93,12 @@ function isStandalone() {
 }
 
 function MicSteps() {
-  const standalone = isStandalone();
-  if (!standalone && !/iPhone|iPad|iPod/.test(navigator.userAgent)) return <p>請在瀏覽器網址列的權限設定允許麥克風</p>;
-  return standalone ? <>
+  const ios = /iPad|iPhone|iPod/i.test(navigator.userAgent)
+    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (!ios) return <p>請在瀏覽器網址列的權限設定允許麥克風，再回來按「再試一次」。</p>;
+  return isStandalone() ? <>
     <p className="cap-steps-title">從主畫面開啟時這樣開：</p><ol className="cap-steps">
-      <li>打開 iPhone 的<strong>「設定」</strong></li><li>找到<strong>「Safari」</strong>（新版 iOS 在「App」裡）</li>
+      <li>打開裝置的<strong>「設定」</strong></li><li>找到<strong>「Safari」</strong>（新版 iOS 在「App」裡）</li>
       <li>點<strong>「麥克風」</strong>，選<strong>「允許」</strong></li><li>回到鮮日子，按<strong>「再試一次」</strong></li>
     </ol></> : <>
     <p className="cap-steps-title">在 Safari 裡這樣開：</p><ol className="cap-steps">

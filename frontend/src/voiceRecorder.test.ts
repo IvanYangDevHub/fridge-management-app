@@ -58,7 +58,7 @@ function microphone() {
     }
   }
   vi.stubGlobal('MediaRecorder', Recorder);
-  return { Context, getUserMedia, stream, stop, close, decode, started, fail: () => recorder.onerror() };
+  return { Recorder, Context, getUserMedia, stream, stop, close, decode, started, fail: () => recorder.onerror() };
 }
 
 it('checks capture, decoding (including WebKit) and recording support', () => {
@@ -161,4 +161,23 @@ it('signals permission granted immediately and enforces a deadline independent o
   vi.advanceTimersByTime(60000);
   expect(tick).toHaveBeenLastCalledWith(60);
   expect(await pending).toHaveProperty('byteLength', 32044);
+});
+
+it('clears both timers synchronously while cancellation awaits onstop', async () => {
+  const { Recorder } = microphone();
+  let finish!: () => void;
+  const stop = vi.spyOn(Recorder.prototype, 'stop').mockImplementation(function (this: InstanceType<typeof Recorder>) {
+    finish = this.onstop;
+  });
+  const tick = vi.fn();
+  const recorder = voice.createVoiceRecorder(tick);
+  const pending = recorder.start();
+  await Promise.resolve();
+  recorder.cancel();
+  expect(vi.getTimerCount()).toBe(0);
+  vi.advanceTimersByTime(61000);
+  expect(tick.mock.calls).toEqual([[0]]);
+  expect(stop).toHaveBeenCalledTimes(1);
+  finish();
+  expect(await pending).toBeNull();
 });

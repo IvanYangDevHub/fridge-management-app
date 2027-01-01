@@ -72,15 +72,20 @@ export function CaptureSheet({ host, householdName, manual, status, cache }: Pro
     return true;
   }
 
-  useLayoutEffect(() => {
-    guard.current = Boolean;
+  function refreshStatus() {
+    statusRequest.current?.abort();
     const request = new AbortController();
     statusRequest.current = request;
     loaded.current = getRecognitionStatus(home.id, request.signal).then(remember, error => {
       if (!request.signal.aborted && !denied(error)) remember({});
     });
+  }
+
+  useLayoutEffect(() => {
+    guard.current = Boolean;
+    refreshStatus();
     return () => {
-      request.abort();
+      statusRequest.current!.abort();
       clearMedia();
       guard.current = Boolean;
     };
@@ -96,6 +101,18 @@ export function CaptureSheet({ host, householdName, manual, status, cache }: Pro
       close();
     } else if (lists.refused !== home.refused) forbidden();
   }, [changed, lists.refused]);
+
+  useLayoutEffect(() => {
+    if (changed || !status.quota) return;
+    const delay = Date.parse(status.quota.resetsAt) - Date.now();
+    if (!(delay > 0)) return;
+    const timer = setTimeout(() => {
+      remember({ ...availability.current, quota: undefined });
+      setPhase(current => current === 'limit' ? 'choose' : current);
+      if (!lock.readOnly) refreshStatus();
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [changed, status.quota, lock.readOnly]);
 
   function show(next: Phase) {
     clearMedia();
