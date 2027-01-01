@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, expect, test, vi } from 'vitest';
 import { AdminEntry, Gate } from './adminEntry';
 import { UpdateContext } from './UpdatePrompt';
+import { getRole } from './test/roles';
 
 const download = vi.hoisted(() => vi.fn());
 vi.mock('./admin/AdminApp', () => {
@@ -48,7 +49,7 @@ test.each([
     <Gate kind="chunk"/>
   </UpdateContext.Provider></MemoryRouter>);
 
-  fireEvent.click(screen.getByRole('button', { name: '重新載入' }));
+  fireEvent.click(getRole('button', { name: '重新載入' }));
   await Promise.resolve();
   expect(apply).toHaveBeenCalledTimes(available ? 1 : 0);
   expect(reload).toHaveBeenCalledTimes(reloads);

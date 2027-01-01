@@ -8,6 +8,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { Shell, useLists } from './Shell';
 import styles from './styles.css?raw';
 import type { FoodItem } from './inventoryApi';
+import { getRole, findRole } from './test/roles';
 
 const inventory = '/api/households/home/inventory';
 const shopping = '/api/households/home/shopping';
@@ -51,25 +52,25 @@ afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstub
 
 test('search and location filters combine, and clearing search restores matching rows', async () => {
   renderInventory();
-  const search = await screen.findByRole('searchbox', { name: '搜尋食材' });
+  const search = await findRole('searchbox', { name: '搜尋食材' });
   fireEvent.change(search, { target: { value: '米' } });
   expect(screen.getByText('白米', { selector: 'strong' })).toBeInTheDocument();
   expect(screen.queryByText('鮮奶', { selector: 'strong' })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '冷藏' }));
+  fireEvent.click(getRole('button', { name: '冷藏' }));
   expect(screen.getByText('冷藏裡找不到「米」')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '看全部位置' }));
-  fireEvent.click(screen.getByRole('button', { name: '清除搜尋' }));
+  fireEvent.click(getRole('button', { name: '看全部位置' }));
+  fireEvent.click(getRole('button', { name: '清除搜尋' }));
   expect(screen.getByText('鮮奶', { selector: 'strong' })).toBeInTheDocument();
 });
 
 test('search offers a quick add for missing foods and Escape clears the query', async () => {
   renderInventory();
-  const search = await screen.findByRole('searchbox', { name: '搜尋食材' });
+  const search = await findRole('searchbox', { name: '搜尋食材' });
   fireEvent.change(search, { target: { value: '豆腐' } });
   expect(screen.getByText('找不到「豆腐」')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '加入「豆腐」' }));
+  fireEvent.click(getRole('button', { name: '加入「豆腐」' }));
   expect(await screen.findByLabelText('食材名稱')).toHaveValue('豆腐');
-  fireEvent.click(screen.getByRole('button', { name: '關閉' }));
+  fireEvent.click(getRole('button', { name: '關閉' }));
   fireEvent.keyDown(search, { key: 'Escape' });
   expect(search).toHaveValue('');
 });
@@ -78,7 +79,7 @@ test('search result count appears after the debounce delay', async () => {
   vi.useFakeTimers();
   renderInventory();
   await act(async () => {});
-  fireEvent.change(screen.getByRole('searchbox', { name: '搜尋食材' }), { target: { value: '米' } });
+  fireEvent.change(getRole('searchbox', { name: '搜尋食材' }), { target: { value: '米' } });
   expect(document.querySelector('.search-count')).toHaveTextContent('');
   await act(async () => vi.advanceTimersByTimeAsync(500));
   expect(document.querySelector('.search-count')).toHaveTextContent('找到 1 項');
@@ -88,8 +89,8 @@ test('a whitespace q parameter keeps the search controls available when inventor
   vi.stubGlobal('fetch', vi.fn(async (path: string) => path === inventory ? json([]) : path === shopping ? json([]) : json(null)));
   function App() { return <Shell lists={useLists({ householdId: 'home', code: '' })} householdName="家" unset={null} household={null} />; }
   render(<RouterProvider router={createMemoryRouter([{ path: '*', element: <App /> }], { initialEntries: ['/inventory?q=%20'] })} />);
-  expect(await screen.findByRole('searchbox', { name: '搜尋食材' })).toHaveValue(' ');
-  expect(screen.getByRole('button', { name: '清除搜尋' })).toBeInTheDocument();
+  expect(await findRole('searchbox', { name: '搜尋食材' })).toHaveValue(' ');
+  expect(getRole('button', { name: '清除搜尋' })).toBeInTheDocument();
 });
 
 test('switching back to a household after flushing its delayed delete reloads its inventory', async () => {
@@ -112,13 +113,13 @@ test('switching back to a household after flushing its delayed delete reloads it
       <Shell lists={useLists({ householdId: household, code: '' })} householdName={household} unset={null} household={null} /></>;
   }
   render(<RouterProvider router={createMemoryRouter([{ path: '*', element: <App /> }], { initialEntries: ['/inventory'] })} />);
-  await screen.findByRole('button', { name: '更多操作：鮮奶' });
-  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
-  fireEvent.click(screen.getByRole('button', { name: '切換家庭' }));
+  await findRole('button', { name: '更多操作：鮮奶' });
+  fireEvent.click(getRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(getRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
+  fireEvent.click(getRole('button', { name: '切換家庭' }));
   await act(async () => {});
   expect(fetcher.mock.calls.some(([path, options]) => path.includes('/households/home/inventory/item?id=milk') && (options as RequestInit | undefined)?.method === 'DELETE')).toBe(true);
-  fireEvent.click(screen.getByRole('button', { name: '切換家庭' }));
+  fireEvent.click(getRole('button', { name: '切換家庭' }));
   await act(async () => {});
   expect(await screen.findByText('白米', { selector: 'strong' })).toBeInTheDocument();
   expect(screen.queryByText('鮮奶', { selector: 'strong' })).not.toBeInTheDocument();
@@ -151,14 +152,14 @@ test('a delete response arriving after switching back reloads the original house
       <Shell lists={useLists({ householdId: scope, code: '' })} householdName={scope} unset={null} household={null} /></>;
   }
   render(<RouterProvider router={createMemoryRouter([{ path: '*', element: <App /> }], { initialEntries: ['/inventory'] })} />);
-  await screen.findByRole('button', { name: '更多操作：鮮奶' });
-  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }));
-  fireEvent.click(screen.getByRole('button', { name: '切換家庭' }));
+  await findRole('button', { name: '更多操作：鮮奶' });
+  fireEvent.click(getRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(getRole('menuitem', { name: '刪除 鮮奶' }));
+  fireEvent.click(getRole('button', { name: '切換家庭' }));
   await started;
-  fireEvent.click(screen.getByRole('button', { name: '切換家庭' }));
+  fireEvent.click(getRole('button', { name: '切換家庭' }));
   await act(async () => { releaseDelete(); await Promise.resolve(); });
-  expect(await screen.findByRole('button', { name: '更多操作：白米' })).toBeInTheDocument();
+  expect(await findRole('button', { name: '更多操作：白米' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '更多操作：鮮奶' })).not.toBeInTheDocument();
   expect(fetcher.mock.calls.filter(([path]) => path.endsWith('/inventory'))).toHaveLength(4);
 });
@@ -181,10 +182,10 @@ test.each([true, false])('a changed pairing code deletes with the original code 
       <Shell lists={useLists({ code })} householdName="家" unset={null} household={null} /></>;
   }
   render(<RouterProvider router={createMemoryRouter([{ path: '*', element: <App /> }], { initialEntries: ['/inventory'] })} />);
-  await screen.findByRole('button', { name: '更多操作：鮮奶' });
-  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }));
-  fireEvent.click(screen.getByRole('button', { name: '切換配對碼' }));
+  await findRole('button', { name: '更多操作：鮮奶' });
+  fireEvent.click(getRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(getRole('menuitem', { name: '刪除 鮮奶' }));
+  fireEvent.click(getRole('button', { name: '切換配對碼' }));
   await waitFor(() => expect(fetcher.mock.calls.some(([path, options]) => path === deletePath && (options as RequestInit | undefined)?.method === 'DELETE')).toBe(true));
   const deletion = fetcher.mock.calls.find(([path, options]) => path === deletePath && (options as RequestInit | undefined)?.method === 'DELETE');
   expect(new Headers(deletion?.[1]?.headers).get('x-household-code')).toBe('123456');
@@ -204,30 +205,30 @@ test.each([[409, '被家人改過'], [500, '沒有刪除成功']])('switching ho
       <Shell lists={useLists({ householdId: household, code: '' })} householdName={household} unset={null} household={null} /></>;
   }
   render(<RouterProvider router={createMemoryRouter([{ path: '*', element: <App /> }], { initialEntries: ['/inventory'] })} />);
-  await screen.findByRole('button', { name: '更多操作：鮮奶' });
-  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }));
-  fireEvent.click(screen.getByRole('button', { name: '切換家庭' }));
+  await findRole('button', { name: '更多操作：鮮奶' });
+  fireEvent.click(getRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(getRole('menuitem', { name: '刪除 鮮奶' }));
+  fireEvent.click(getRole('button', { name: '切換家庭' }));
   expect((await screen.findByRole('alert')).textContent).toContain(message);
   expect(fetcher.mock.calls.some(([path, options]) => path.includes('id=milk') && (options as RequestInit | undefined)?.method === 'DELETE')).toBe(true);
 });
 
 test('partial use updates quantity, with zero treated as fully consumed', async () => {
   renderInventory();
-  fireEvent.click(await screen.findByRole('button', { name: '用掉 鮮奶' }));
-  fireEvent.click(screen.getByRole('button', { name: '用掉一部分' }));
+  fireEvent.click(await findRole('button', { name: '用掉 鮮奶' }));
+  fireEvent.click(getRole('button', { name: '用掉一部分' }));
   expect(screen.getByLabelText('剩下多少？')).toHaveValue(1);
   fireEvent.change(screen.getByLabelText('剩下多少？'), { target: { value: '0' } });
-  fireEvent.click(screen.getByRole('button', { name: '全部用完' }));
+  fireEvent.click(getRole('button', { name: '全部用完' }));
   expect(await screen.findByText('鮮奶 已用完')).toBeInTheDocument();
 });
 
 test('partial use keeps a positive remaining quantity and reports it in the toast', async () => {
   renderInventory();
-  fireEvent.click(await screen.findByRole('button', { name: '用掉 鮮奶' }));
-  fireEvent.click(screen.getByRole('button', { name: '用掉一部分' }));
+  fireEvent.click(await findRole('button', { name: '用掉 鮮奶' }));
+  fireEvent.click(getRole('button', { name: '用掉一部分' }));
   expect(screen.getByLabelText('剩下多少？')).toHaveValue(1);
-  fireEvent.click(screen.getByRole('button', { name: '更新為 1 瓶' }));
+  fireEvent.click(getRole('button', { name: '更新為 1 瓶' }));
   expect(await screen.findByText('鮮奶 剩 1 瓶')).toBeInTheDocument();
 });
 
@@ -235,10 +236,10 @@ test('using a different food flushes an already pending deletion', async () => {
   vi.useFakeTimers();
   const fetcher = renderInventory();
   await act(async () => {});
-  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
-  fireEvent.click(screen.getByRole('button', { name: '用掉 白米' }));
-  fireEvent.click(screen.getByRole('button', { name: '全部用完' }));
+  fireEvent.click(getRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(getRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
+  fireEvent.click(getRole('button', { name: '用掉 白米' }));
+  fireEvent.click(getRole('button', { name: '全部用完' }));
   await act(async () => {});
   expect(fetcher.mock.calls.some(([, options]) => (options as RequestInit | undefined)?.method === 'DELETE')).toBe(true);
   expect(screen.getByText('白米 已用完')).toBeInTheDocument();
@@ -249,9 +250,9 @@ test('today lets the user consume an urgent food directly from its row', async (
   vi.setSystemTime(new Date('2026-12-17T04:00:00Z'));
   const fetcher = renderInventory('/today', [{ ...foods[0], expiresAt: '2026-12-17' }]);
   await act(async () => {});
-  expect(screen.getByRole('heading', { name: '需要優先處理' })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '用掉 鮮奶' }));
-  fireEvent.click(screen.getByRole('button', { name: '全部用完' }));
+  expect(getRole('heading', { name: '需要優先處理' })).toBeInTheDocument();
+  fireEvent.click(getRole('button', { name: '用掉 鮮奶' }));
+  fireEvent.click(getRole('button', { name: '全部用完' }));
   await act(async () => {});
   expect(screen.getByText('鮮奶 已用完')).toBeInTheDocument();
   expect(fetcher.mock.calls.some(([, options]) => (options as RequestInit | undefined)?.method === 'PUT')).toBe(true);
@@ -262,8 +263,8 @@ test('today identifies a food changed by a family member after a failed use acti
   vi.setSystemTime(new Date('2026-12-17T04:00:00Z'));
   const fetcher = renderInventory('/today', [{ ...foods[0], expiresAt: '2026-12-17' }], true);
   await act(async () => {});
-  fireEvent.click(screen.getByRole('button', { name: '用掉 鮮奶' }));
-  fireEvent.click(screen.getByRole('button', { name: '全部用完' }));
+  fireEvent.click(getRole('button', { name: '用掉 鮮奶' }));
+  fireEvent.click(getRole('button', { name: '全部用完' }));
   await act(async () => {});
   expect(screen.getAllByRole('alert').some((alert) => alert.textContent?.includes('家人剛更新了這筆'))).toBe(true);
   expect(fetcher.mock.calls.some(([, options]) => (options as RequestInit | undefined)?.method === 'PUT')).toBe(true);
@@ -278,8 +279,8 @@ test.each(['/today', '/inventory'])('the conflict row on %s wraps its message on
   try {
     renderInventory(path, [{ ...foods[0], expiresAt: '2026-12-17' }], true);
     await act(async () => {});
-    fireEvent.click(screen.getByRole('button', { name: '用掉 鮮奶' }));
-    fireEvent.click(screen.getByRole('button', { name: '全部用完' }));
+    fireEvent.click(getRole('button', { name: '用掉 鮮奶' }));
+    fireEvent.click(getRole('button', { name: '全部用完' }));
     await act(async () => {});
     const row = document.querySelector<HTMLElement>('.food-conflict')!;
     // The message takes a whole line (flex-basis 100%), so a row that does not wrap squeezes the name and overflows the page.
@@ -299,11 +300,11 @@ test.each(['/today', '/inventory'])('on %s the conflict notice\'s "知道了" st
   try {
     renderInventory(path, [{ ...foods[0], expiresAt: '2026-12-17' }], true);
     await act(async () => {});
-    fireEvent.click(screen.getByRole('button', { name: '用掉 鮮奶' }));
-    fireEvent.click(screen.getByRole('button', { name: '全部用完' }));
+    fireEvent.click(getRole('button', { name: '用掉 鮮奶' }));
+    fireEvent.click(getRole('button', { name: '全部用完' }));
     await act(async () => {});
     // At 320px "知道了" broke into "知道／了"; the button must neither wrap nor shrink.
-    const ok = getComputedStyle(screen.getByRole('button', { name: '知道了' }));
+    const ok = getComputedStyle(getRole('button', { name: '知道了' }));
     expect(ok.whiteSpace).toBe('nowrap');
     expect(ok.flexShrink).toBe('0');
   } finally { sheet.remove(); }
@@ -314,14 +315,14 @@ test('the "+" steps aside while a row\'s more menu is open, so it cannot cover t
   const fab = () => document.querySelector<HTMLButtonElement>('.fab')!;
   await screen.findByText('鮮奶', { selector: 'strong' });
   expect(fab()).not.toHaveAttribute('hidden');
-  fireEvent.click(screen.getByRole('button', { name: '更多操作：白米' }));
+  fireEvent.click(getRole('button', { name: '更多操作：白米' }));
   expect(fab()).toHaveAttribute('hidden');
   fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
   expect(fab()).not.toHaveAttribute('hidden');
   // Leaving the page with the menu open brings the "+" back on the next page.
-  fireEvent.click(screen.getByRole('button', { name: '更多操作：白米' }));
-  fireEvent.click(screen.getByRole('link', { name: '今天' }));
-  await screen.findByRole('heading', { name: '今天' });
+  fireEvent.click(getRole('button', { name: '更多操作：白米' }));
+  fireEvent.click(getRole('link', { name: '今天' }));
+  await findRole('heading', { name: '今天' });
   expect(fab()).not.toHaveAttribute('hidden');
 });
 
@@ -329,7 +330,7 @@ test('pressing outside the more menu closes it, brings the "+" back and returns 
   renderInventory();
   const fab = () => document.querySelector<HTMLButtonElement>('.fab')!;
   await screen.findByText('鮮奶', { selector: 'strong' });
-  const more = screen.getByRole('button', { name: '更多操作：白米' });
+  const more = getRole('button', { name: '更多操作：白米' });
   fireEvent.click(more);
   expect(screen.getByRole('menu')).toBeInTheDocument();
 
@@ -346,26 +347,26 @@ test('a press outside the more menu still acts on what it lands on, including an
   renderInventory();
   const user = userEvent.setup();
   await screen.findByText('鮮奶', { selector: 'strong' });
-  await user.click(screen.getByRole('button', { name: '更多操作：白米' }));
+  await user.click(getRole('button', { name: '更多操作：白米' }));
   expect(screen.getByRole('menu')).toBeInTheDocument();
 
-  await user.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
+  await user.click(getRole('button', { name: '更多操作：鮮奶' }));
   expect(screen.getAllByRole('menu')).toHaveLength(1);
-  expect(screen.getByRole('menuitem', { name: '編輯 鮮奶' })).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: '更多操作：白米' })).toHaveAttribute('aria-expanded', 'false');
+  expect(getRole('menuitem', { name: '編輯 鮮奶' })).toBeInTheDocument();
+  expect(getRole('button', { name: '更多操作：白米' })).toHaveAttribute('aria-expanded', 'false');
 
-  await user.click(screen.getByRole('button', { name: '用掉 白米' }));
+  await user.click(getRole('button', { name: '用掉 白米' }));
   expect(screen.queryByRole('menu')).not.toBeInTheDocument();
-  expect(screen.getByRole('dialog', { name: '用掉 白米' })).toBeInTheDocument();
+  expect(getRole('dialog', { name: '用掉 白米' })).toBeInTheDocument();
 });
 
 test('scrolling the page closes the more menu and puts focus back on its "⋯"', async () => {
   renderInventory();
   const fab = () => document.querySelector<HTMLButtonElement>('.fab')!;
   await screen.findByText('鮮奶', { selector: 'strong' });
-  const more = screen.getByRole('button', { name: '更多操作：白米' });
+  const more = getRole('button', { name: '更多操作：白米' });
   fireEvent.click(more);
-  expect(screen.getByRole('menuitem', { name: '編輯 白米' })).toHaveFocus();
+  expect(getRole('menuitem', { name: '編輯 白米' })).toHaveFocus();
 
   fireEvent.scroll(window);
 
@@ -377,8 +378,8 @@ test('scrolling the page closes the more menu and puts focus back on its "⋯"',
 test('scrolling while focus has already left the more menu closes it but leaves focus where it is', async () => {
   renderInventory();
   await screen.findByText('鮮奶', { selector: 'strong' });
-  fireEvent.click(screen.getByRole('button', { name: '更多操作：白米' }));
-  const searchField = screen.getByRole('searchbox', { name: '搜尋食材' });
+  fireEvent.click(getRole('button', { name: '更多操作：白米' }));
+  const searchField = getRole('searchbox', { name: '搜尋食材' });
   searchField.focus();
 
   fireEvent.scroll(window);
@@ -390,10 +391,10 @@ test('scrolling while focus has already left the more menu closes it but leaves 
 test('a consumed food can be restored from the success toast', async () => {
   const fetcher = renderInventory();
   await act(async () => {});
-  fireEvent.click(await screen.findByRole('button', { name: '用掉 鮮奶' }));
-  fireEvent.click(screen.getByRole('button', { name: '全部用完' }));
+  fireEvent.click(await findRole('button', { name: '用掉 鮮奶' }));
+  fireEvent.click(getRole('button', { name: '全部用完' }));
   await act(async () => {});
-  fireEvent.click(screen.getByRole('button', { name: '復原' }));
+  fireEvent.click(getRole('button', { name: '復原' }));
   await act(async () => {});
   expect(screen.getByText('已復原 鮮奶')).toBeInTheDocument();
   expect(fetcher.mock.calls.filter(([, options]) => (options as RequestInit | undefined)?.method === 'PUT')).toHaveLength(2);
@@ -402,10 +403,10 @@ test('a consumed food can be restored from the success toast', async () => {
 test('a failed request to restore consumed food reports an error', async () => {
   const fetcher = renderInventory('/inventory', foods, false, [], null, [2]);
   await act(async () => {});
-  fireEvent.click(await screen.findByRole('button', { name: '用掉 鮮奶' }));
-  fireEvent.click(screen.getByRole('button', { name: '全部用完' }));
+  fireEvent.click(await findRole('button', { name: '用掉 鮮奶' }));
+  fireEvent.click(getRole('button', { name: '全部用完' }));
   await act(async () => {});
-  fireEvent.click(screen.getByRole('button', { name: '復原' }));
+  fireEvent.click(getRole('button', { name: '復原' }));
   await act(async () => {});
   expect(screen.getByText('沒有復原成功，請再試一次。')).toBeInTheDocument();
   expect(fetcher.mock.calls.filter(([, options]) => (options as RequestInit | undefined)?.method === 'PUT')).toHaveLength(2);
@@ -414,8 +415,8 @@ test('a failed request to restore consumed food reports an error', async () => {
 test.each([[false, '家人剛更新了這筆'], [true, '已經被家人刪除了']])('undoing a consumed food handles a conflict after reload (deleted=%s)', async (deleted, message) => {
   const fetcher = renderInventory('/inventory', foods, false, [2]);
   await act(async () => {});
-  fireEvent.click(await screen.findByRole('button', { name: '用掉 鮮奶' }));
-  fireEvent.click(screen.getByRole('button', { name: '全部用完' }));
+  fireEvent.click(await findRole('button', { name: '用掉 鮮奶' }));
+  fireEvent.click(getRole('button', { name: '全部用完' }));
   await act(async () => {});
   if (deleted) {
     // The next conflict reload sees the item missing from the family list.
@@ -426,7 +427,7 @@ test.each([[false, '家人剛更新了這筆'], [true, '已經被家人刪除了
       throw new Error(path);
     });
   }
-  fireEvent.click(screen.getByRole('button', { name: '復原' }));
+  fireEvent.click(getRole('button', { name: '復原' }));
   await act(async () => {});
   expect(document.body).toHaveTextContent(message);
   // Food the family deleted gets only its toast, never the general conflict notice (§5.7).
@@ -436,40 +437,40 @@ test.each([[false, '家人剛更新了這筆'], [true, '已經被家人刪除了
 
 test('closing the use panel returns to the same inventory location', async () => {
   renderInventory();
-  fireEvent.click(await screen.findByRole('button', { name: '用掉 鮮奶' }));
-  expect(screen.getByRole('dialog', { name: '用掉 鮮奶' })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '取消' }));
-  expect(await screen.findByRole('button', { name: '用掉 鮮奶' })).toBeInTheDocument();
+  fireEvent.click(await findRole('button', { name: '用掉 鮮奶' }));
+  expect(getRole('dialog', { name: '用掉 鮮奶' })).toBeInTheDocument();
+  fireEvent.click(getRole('button', { name: '取消' }));
+  expect(await findRole('button', { name: '用掉 鮮奶' })).toBeInTheDocument();
   expect(screen.getByTestId('route')).toHaveTextContent('/inventory');
 });
 
 test('closing an edit after its trigger disconnects skips restoring focus to it', async () => {
   renderInventory();
-  const trigger = await screen.findByRole('button', { name: '更多操作：鮮奶' });
+  const trigger = await findRole('button', { name: '更多操作：鮮奶' });
   fireEvent.click(trigger);
-  fireEvent.click(screen.getByRole('menuitem', { name: '編輯 鮮奶' }));
+  fireEvent.click(getRole('menuitem', { name: '編輯 鮮奶' }));
   trigger.remove();
-  fireEvent.click(screen.getByRole('button', { name: '取消編輯' }));
-  expect(await screen.findByRole('button', { name: '更多操作：白米' })).toBeInTheDocument();
+  fireEvent.click(getRole('button', { name: '取消編輯' }));
+  expect(await findRole('button', { name: '更多操作：白米' })).toBeInTheDocument();
 });
 
 test('closing a use sheet after its trigger disconnects skips focus restoration', async () => {
   renderInventory();
-  const trigger = await screen.findByRole('button', { name: '用掉 鮮奶' });
+  const trigger = await findRole('button', { name: '用掉 鮮奶' });
   fireEvent.click(trigger);
   trigger.remove();
-  fireEvent.click(screen.getByRole('button', { name: '取消' }));
-  expect(await screen.findByRole('button', { name: '用掉 白米' })).toBeInTheDocument();
+  fireEvent.click(getRole('button', { name: '取消' }));
+  expect(await findRole('button', { name: '用掉 白米' })).toBeInTheDocument();
 });
 
 test('deleting a row can be undone within five seconds without sending a request', async () => {
   vi.useFakeTimers();
   const fetcher = renderInventory();
   await act(async () => {});
-  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }));
+  fireEvent.click(getRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(getRole('menuitem', { name: '刪除 鮮奶' }));
   expect(screen.queryByText('鮮奶', { selector: 'strong' })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '復原' }));
+  fireEvent.click(getRole('button', { name: '復原' }));
   await act(async () => vi.advanceTimersByTimeAsync(5000));
   expect(fetcher.mock.calls.some(([, options]) => (options as RequestInit | undefined)?.method === 'DELETE')).toBe(false);
   expect(screen.getByText('鮮奶', { selector: 'strong' })).toBeInTheDocument();
@@ -477,18 +478,18 @@ test('deleting a row can be undone within five seconds without sending a request
 
 test('the more menu opens with ArrowDown and Escape restores focus to its trigger', async () => {
   renderInventory();
-  const trigger = await screen.findByRole('button', { name: '更多操作：鮮奶' });
+  const trigger = await findRole('button', { name: '更多操作：鮮奶' });
   trigger.focus();
   fireEvent.keyDown(trigger, { key: 'ArrowDown' });
-  expect(screen.getByRole('menuitem', { name: '編輯 鮮奶' })).toHaveFocus();
-  fireEvent.keyDown(screen.getByRole('menuitem', { name: '編輯 鮮奶' }), { key: 'Escape' });
+  expect(getRole('menuitem', { name: '編輯 鮮奶' })).toHaveFocus();
+  fireEvent.keyDown(getRole('menuitem', { name: '編輯 鮮奶' }), { key: 'Escape' });
   expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   expect(trigger).toHaveFocus();
 });
 
 test('clicking an open more-menu trigger closes it', async () => {
   renderInventory();
-  const trigger = await screen.findByRole('button', { name: '更多操作：鮮奶' });
+  const trigger = await findRole('button', { name: '更多操作：鮮奶' });
   fireEvent.click(trigger);
   expect(trigger).toHaveAttribute('aria-expanded', 'true');
   fireEvent.click(trigger);
@@ -498,7 +499,7 @@ test('clicking an open more-menu trigger closes it', async () => {
 
 test('a non-arrow key on the more trigger leaves its menu closed', async () => {
   renderInventory();
-  const trigger = await screen.findByRole('button', { name: '更多操作：鮮奶' });
+  const trigger = await findRole('button', { name: '更多操作：鮮奶' });
   fireEvent.keyDown(trigger, { key: 'Enter' });
   expect(screen.queryByRole('menu')).not.toBeInTheDocument();
 });
@@ -511,8 +512,8 @@ test('moving focus between toast actions keeps focus inside the toast', async ()
     return <Shell lists={lists} householdName="家" unset={null} household={null} />;
   }
   render(<RouterProvider router={createMemoryRouter([{ path: '*', element: <App /> }], { initialEntries: ['/inventory'] })} />);
-  const first = await screen.findByRole('button', { name: '第一個動作' });
-  const second = screen.getByRole('button', { name: '第二個動作' });
+  const first = await findRole('button', { name: '第一個動作' });
+  const second = getRole('button', { name: '第二個動作' });
   first.focus();
   second.focus();
   expect(second).toHaveFocus();
@@ -521,7 +522,7 @@ test('moving focus between toast actions keeps focus inside the toast', async ()
 
 test('hovering the empty toast does not create toast state', async () => {
   renderInventory();
-  await screen.findByRole('searchbox', { name: '搜尋食材' });
+  await findRole('searchbox', { name: '搜尋食材' });
   const toast = screen.getByRole('status');
   expect(toast).toBeEmptyDOMElement();
   fireEvent.mouseEnter(toast);
@@ -532,10 +533,10 @@ test('hovering the empty toast does not create toast state', async () => {
 
 test('the more menu supports ArrowUp, Home, End and closes on Tab', async () => {
   renderInventory();
-  const trigger = await screen.findByRole('button', { name: '更多操作：鮮奶' });
+  const trigger = await findRole('button', { name: '更多操作：鮮奶' });
   fireEvent.click(trigger);
-  const edit = screen.getByRole('menuitem', { name: '編輯 鮮奶' });
-  const remove = screen.getByRole('menuitem', { name: '刪除 鮮奶' });
+  const edit = getRole('menuitem', { name: '編輯 鮮奶' });
+  const remove = getRole('menuitem', { name: '刪除 鮮奶' });
   fireEvent.keyDown(edit, { key: 'Enter' });
   expect(screen.getByRole('menu')).toBeInTheDocument();
   fireEvent.keyDown(edit, { key: 'End' });
@@ -552,9 +553,9 @@ test('the more menu supports ArrowUp, Home, End and closes on Tab', async () => 
 
 test('ArrowDown inside the more menu moves to the next item and wraps to the first', async () => {
   renderInventory();
-  fireEvent.click(await screen.findByRole('button', { name: '更多操作：鮮奶' }));
-  const edit = screen.getByRole('menuitem', { name: '編輯 鮮奶' });
-  const remove = screen.getByRole('menuitem', { name: '刪除 鮮奶' });
+  fireEvent.click(await findRole('button', { name: '更多操作：鮮奶' }));
+  const edit = getRole('menuitem', { name: '編輯 鮮奶' });
+  const remove = getRole('menuitem', { name: '刪除 鮮奶' });
   edit.focus();
   fireEvent.keyDown(edit, { key: 'ArrowDown' });
   expect(remove).toHaveFocus();
@@ -565,27 +566,27 @@ test('ArrowDown inside the more menu moves to the next item and wraps to the fir
 
 test('an empty location filter explains that other locations still have items', async () => {
   renderInventory();
-  await screen.findByRole('searchbox', { name: '搜尋食材' });
-  fireEvent.click(screen.getByRole('button', { name: '冷凍' }));
+  await findRole('searchbox', { name: '搜尋食材' });
+  fireEvent.click(getRole('button', { name: '冷凍' }));
   expect(screen.getByText('冷凍裡沒有食材。')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '看全部' }));
+  fireEvent.click(getRole('button', { name: '看全部' }));
   expect(screen.getByText('鮮奶', { selector: 'strong' })).toBeInTheDocument();
 });
 
 test('quick add inherits the selected inventory location and defaults to fridge on Today', async () => {
   renderInventory();
-  await screen.findByRole('searchbox', { name: '搜尋食材' });
-  fireEvent.click(screen.getByRole('button', { name: '常溫' }));
+  await findRole('searchbox', { name: '搜尋食材' });
+  fireEvent.click(getRole('button', { name: '常溫' }));
   fireEvent.click(document.querySelector('.fab')!);
-  fireEvent.click(screen.getByRole('button', { name: /更多欄位/ }));
-  expect(screen.getByRole('radio', { name: '常溫' })).toBeChecked();
+  fireEvent.click(getRole('button', { name: /更多欄位/ }));
+  expect(getRole('radio', { name: '常溫' })).toBeChecked();
   cleanup();
 
   renderInventory('/today');
   await act(async () => {});
   fireEvent.click(document.querySelector('.fab')!);
-  fireEvent.click(screen.getByRole('button', { name: /更多欄位/ }));
-  expect(screen.getByRole('radio', { name: '冷藏' })).toBeChecked();
+  fireEvent.click(getRole('button', { name: /更多欄位/ }));
+  expect(getRole('radio', { name: '冷藏' })).toBeChecked();
 });
 
 test.each([[375, 667, 339, 630, 8, 41], [320, 700, 282, 640, 10, 64]])(
@@ -593,7 +594,7 @@ test.each([[375, 667, 339, 630, 8, 41], [320, 700, 282, 640, 10, 64]])(
   vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(width);
   vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(height);
   renderInventory();
-  const trigger = await screen.findByRole('button', { name: '更多操作：鮮奶' });
+  const trigger = await findRole('button', { name: '更多操作：鮮奶' });
   vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue({
     x, y, top: y, right: x + 28, bottom: y + 28, left: x, width: 28, height: 28,
     toJSON: () => ({}),
@@ -627,7 +628,7 @@ test.each([
   vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(width);
   vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(height);
   renderInventory();
-  const trigger = await screen.findByRole('button', { name: '更多操作：鮮奶' });
+  const trigger = await findRole('button', { name: '更多操作：鮮奶' });
   vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue({
     x, y, top: y, right: x + 28, bottom: y + 28, left: x, width: 28, height: 28,
     toJSON: () => ({}),
@@ -644,20 +645,20 @@ test('starting a second delayed deletion immediately sends the first one', async
   vi.useFakeTimers();
   const fetcher = renderInventory();
   await act(async () => {});
-  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }));
-  fireEvent.click(screen.getByRole('button', { name: '更多操作：白米' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 白米' }));
+  fireEvent.click(getRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(getRole('menuitem', { name: '刪除 鮮奶' }));
+  fireEvent.click(getRole('button', { name: '更多操作：白米' }));
+  fireEvent.click(getRole('menuitem', { name: '刪除 白米' }));
   expect(fetcher.mock.calls.some(([path, options]) => path.includes('id=milk') && (options as RequestInit | undefined)?.method === 'DELETE')).toBe(true);
-  expect(screen.getByRole('button', { name: '復原' })).toBeInTheDocument();
+  expect(getRole('button', { name: '復原' })).toBeInTheDocument();
 });
 
 test('delayed deletion reports a conflict when the refreshed item still exists', async () => {
   vi.useFakeTimers();
   const fetcher = renderInventory('/inventory', foods, false, [], 'keep');
   await act(async () => {});
-  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
+  fireEvent.click(getRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(getRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
   await act(async () => vi.advanceTimersByTimeAsync(5000));
   await act(async () => {});
   expect(document.body).toHaveTextContent('被家人改過');
@@ -668,8 +669,8 @@ test('a failed delayed deletion shows an error and restores the row', async () =
   vi.useFakeTimers();
   const fetcher = renderInventory('/inventory', foods, false, [], null, [], true);
   await act(async () => {});
-  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
+  fireEvent.click(getRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(getRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
   await act(async () => vi.advanceTimersByTimeAsync(5000));
   await act(async () => {});
   expect(screen.getByRole('alert')).toHaveTextContent('沒有刪除成功，請再試一次。');
@@ -682,8 +683,8 @@ test('hovering over the delete toast pauses its five second countdown', async ()
   vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 0);
   const fetcher = renderInventory();
   await act(async () => {});
-  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }));
+  fireEvent.click(getRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(getRole('menuitem', { name: '刪除 鮮奶' }));
   const toast = screen.getByRole('status');
   fireEvent.mouseEnter(toast);
   await act(async () => vi.advanceTimersByTimeAsync(6000));
@@ -697,9 +698,9 @@ test('focusing the delete undo action pauses the delayed request until focus lea
   vi.useFakeTimers();
   const fetcher = renderInventory();
   await act(async () => {});
-  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }));
-  const undo = screen.getByRole('button', { name: '復原' });
+  fireEvent.click(getRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(getRole('menuitem', { name: '刪除 鮮奶' }));
+  const undo = getRole('button', { name: '復原' });
   undo.focus();
   await act(async () => vi.advanceTimersByTimeAsync(6000));
   expect(fetcher.mock.calls.some(([, options]) => (options as RequestInit | undefined)?.method === 'DELETE')).toBe(false);
@@ -712,8 +713,8 @@ test('deletion sends DELETE after five seconds when the toast is not hovered or 
   vi.useFakeTimers();
   const fetcher = renderInventory();
   await act(async () => {});
-  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
+  fireEvent.click(getRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(getRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
   await act(async () => vi.advanceTimersByTimeAsync(4999));
   expect(fetcher.mock.calls.some(([path, options]) => path.includes('id=milk') && (options as RequestInit | undefined)?.method === 'DELETE')).toBe(false);
   await act(async () => vi.advanceTimersByTimeAsync(1));
@@ -726,9 +727,9 @@ test('a focused undo button removed from the toast cannot leave deletion paused 
   vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => { callback(0); return 0; });
   const fetcher = renderInventory();
   await act(async () => {});
-  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }));
-  const undo = screen.getByRole('button', { name: '復原' });
+  fireEvent.click(getRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(getRole('menuitem', { name: '刪除 鮮奶' }));
+  const undo = getRole('button', { name: '復原' });
   undo.focus();
   undo.remove(); // React removing a focused descendant does not emit blur in jsdom or browsers.
   await act(async () => { await Promise.resolve(); });
@@ -741,10 +742,10 @@ test('leaving the delete toast hover does not resume its timer while focus remai
   vi.useFakeTimers();
   const fetcher = renderInventory();
   await act(async () => {});
-  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }));
+  fireEvent.click(getRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(getRole('menuitem', { name: '刪除 鮮奶' }));
   const toast = screen.getByText('已刪除 鮮奶').parentElement!;
-  const undo = screen.getByRole('button', { name: '復原' });
+  const undo = getRole('button', { name: '復原' });
   await act(async () => vi.advanceTimersByTimeAsync(16));
   fireEvent.mouseEnter(toast);
   undo.focus();
@@ -766,8 +767,8 @@ test('a delayed deletion of food the family already deleted says so instead of r
     return server(path, options);
   });
   await act(async () => {});
-  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
+  fireEvent.click(getRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(getRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
   await act(async () => vi.advanceTimersByTimeAsync(5000));
   await act(async () => vi.advanceTimersByTimeAsync(100));
   expect(fetcher.mock.calls.some(([path, options]) => path.includes('id=milk') && (options as RequestInit | undefined)?.method === 'DELETE')).toBe(true);
@@ -782,11 +783,11 @@ test('undo still restores a row whose delayed deletion was abandoned when the pa
   vi.useFakeTimers();
   const fetcher = renderInventory();
   await act(async () => {});
-  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
+  fireEvent.click(getRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(getRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
   // Leaving the page drops the pending deletion; a back-forward cache restore shows the same toast again.
   fireEvent(window, new Event('pagehide'));
-  fireEvent.click(screen.getByRole('button', { name: '復原' }));
+  fireEvent.click(getRole('button', { name: '復原' }));
   expect(screen.getByText('已復原 鮮奶')).toBeInTheDocument();
   expect(screen.getByText('鮮奶', { selector: 'strong' })).toBeInTheDocument();
   await act(async () => vi.advanceTimersByTimeAsync(6000));
@@ -797,7 +798,7 @@ test.each([['全部用完', false], ['用掉一部分', true]])('%s on food a fa
   vi.useFakeTimers();
   const fetcher = renderInventory();
   await act(async () => {});
-  fireEvent.click(screen.getByRole('button', { name: '用掉 鮮奶' }));
+  fireEvent.click(getRole('button', { name: '用掉 鮮奶' }));
   fetcher.mockImplementation(async (path: string) => {
     if (path === inventory) return json([foods[1]]);
     if (path === shopping) return json([]);
@@ -805,11 +806,11 @@ test.each([['全部用完', false], ['用掉一部分', true]])('%s on food a fa
   });
   await act(async () => vi.advanceTimersByTimeAsync(15_000));
   expect(screen.queryByText('鮮奶', { selector: 'strong' })).not.toBeInTheDocument();
-  expect(screen.getByRole('dialog', { name: '用掉 鮮奶' })).toBeInTheDocument();
+  expect(getRole('dialog', { name: '用掉 鮮奶' })).toBeInTheDocument();
   if (partial) {
-    fireEvent.click(screen.getByRole('button', { name: '用掉一部分' }));
-    fireEvent.click(screen.getByRole('button', { name: '更新為 1 瓶' }));
-  } else fireEvent.click(screen.getByRole('button', { name: '全部用完' }));
+    fireEvent.click(getRole('button', { name: '用掉一部分' }));
+    fireEvent.click(getRole('button', { name: '更新為 1 瓶' }));
+  } else fireEvent.click(getRole('button', { name: '全部用完' }));
   await act(async () => {});
   expect(fetcher.mock.calls.some(([, options]) => ['PUT', 'DELETE', 'POST'].includes((options as RequestInit | undefined)?.method ?? ''))).toBe(false);
   expect(screen.getByText('「鮮奶」已經被家人刪除了')).toBeInTheDocument();
@@ -823,14 +824,14 @@ test.each([['全部用完', false], ['用掉一部分', true]])('%s on food a fa
 
 test('using up food that the family deleted before the save reports the deletion, not a conflict', async () => {
   const fetcher = renderInventory();
-  fireEvent.click(await screen.findByRole('button', { name: '用掉 鮮奶' }));
+  fireEvent.click(await findRole('button', { name: '用掉 鮮奶' }));
   fetcher.mockImplementation(async (path: string, options?: RequestInit) => {
     if (path.startsWith(inventory) && options?.method === 'PUT') return json({}, 409);
     if (path === inventory) return json([foods[1]]);
     if (path === shopping) return json([]);
     throw new Error(path);
   });
-  fireEvent.click(screen.getByRole('button', { name: '全部用完' }));
+  fireEvent.click(getRole('button', { name: '全部用完' }));
   await act(async () => {});
   expect(screen.getByText('「鮮奶」已經被家人刪除了')).toBeInTheDocument();
   expect(screen.queryByText('家人剛更新了這筆，請重新確認')).not.toBeInTheDocument();
@@ -845,15 +846,15 @@ test('choosing edit while the non-modal add panel is open shows that food and sa
   await screen.findByText('鮮奶', { selector: 'strong' });
   // jsdom has no showModal, so the panel opens without making the list inert, as in older browsers.
   fireEvent.click(document.querySelector<HTMLButtonElement>('.fab')!);
-  expect(screen.getByRole('dialog', { name: '加入食材' })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: '編輯 鮮奶' }));
+  expect(getRole('dialog', { name: '加入食材' })).toBeInTheDocument();
+  fireEvent.click(getRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(getRole('menuitem', { name: '編輯 鮮奶' }));
 
-  expect(screen.getByRole('dialog', { name: '編輯食材' })).toBeInTheDocument();
+  expect(getRole('dialog', { name: '編輯食材' })).toBeInTheDocument();
   expect(screen.getByLabelText('食材名稱')).toHaveValue('鮮奶');
   expect(screen.getByLabelText('數量')).toHaveValue(2);
-  fireEvent.click(screen.getByRole('button', { name: '增加數量' }));
-  fireEvent.click(screen.getByRole('button', { name: '儲存變更' }));
+  fireEvent.click(getRole('button', { name: '增加數量' }));
+  fireEvent.click(getRole('button', { name: '儲存變更' }));
   await screen.findByText('庫存已儲存');
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   const put = fetcher.mock.calls.find(([path, options]) => path.startsWith(inventory) && (options as RequestInit | undefined)?.method === 'PUT')!;
@@ -876,10 +877,10 @@ test('switching household sends the pending deletion and takes its undo away', a
       <Shell lists={useLists({ householdId: household, code: '' })} householdName={household} unset={null} household={null} /></>;
   }
   render(<RouterProvider router={createMemoryRouter([{ path: '*', element: <App /> }], { initialEntries: ['/inventory'] })} />);
-  fireEvent.click(await screen.findByRole('button', { name: '更多操作：鮮奶' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
-  expect(screen.getByRole('button', { name: '復原' })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '切換家庭' }));
+  fireEvent.click(await findRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(getRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
+  expect(getRole('button', { name: '復原' })).toBeInTheDocument();
+  fireEvent.click(getRole('button', { name: '切換家庭' }));
   await act(async () => {});
   expect(deleteSent(fetcher)).toBe(true);
   expect(screen.queryByText('已刪除 鮮奶')).not.toBeInTheDocument();
@@ -891,10 +892,10 @@ test('a failed use of another food sends the pending deletion and takes its undo
   vi.useFakeTimers();
   const fetcher = renderInventory('/inventory', foods, false, [], null, [1]);
   await act(async () => {});
-  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
-  fireEvent.click(screen.getByRole('button', { name: '用掉 白米' }));
-  fireEvent.click(screen.getByRole('button', { name: '全部用完' }));
+  fireEvent.click(getRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(getRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
+  fireEvent.click(getRole('button', { name: '用掉 白米' }));
+  fireEvent.click(getRole('button', { name: '全部用完' }));
   await act(async () => {});
   expect(deleteSent(fetcher)).toBe(true);
   expect(screen.getAllByText('沒有儲存成功，請再試一次。').length).toBeGreaterThan(0);
@@ -907,8 +908,8 @@ test('a delete toast that was hovered disappears when its deletion is sent, not 
   vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 0);
   const fetcher = renderInventory();
   await act(async () => {});
-  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
+  fireEvent.click(getRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(getRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
   const toast = screen.getByRole('status');
   await act(async () => vi.advanceTimersByTimeAsync(2000));
   fireEvent.mouseEnter(toast);
@@ -923,38 +924,38 @@ test('opening use over the non-modal add panel replaces it, and one close leaves
   renderInventory();
   await screen.findByText('鮮奶', { selector: 'strong' });
   fireEvent.click(document.querySelector<HTMLButtonElement>('.fab')!);
-  expect(screen.getByRole('dialog', { name: '加入食材' })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '用掉 鮮奶' }));
+  expect(getRole('dialog', { name: '加入食材' })).toBeInTheDocument();
+  fireEvent.click(getRole('button', { name: '用掉 鮮奶' }));
   await act(async () => {});
   expect(screen.getAllByRole('dialog')).toHaveLength(1);
-  expect(screen.getByRole('dialog', { name: '用掉 鮮奶' })).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: '全部用完' })).toHaveFocus();
-  fireEvent.click(screen.getByRole('button', { name: '取消' }));
+  expect(getRole('dialog', { name: '用掉 鮮奶' })).toBeInTheDocument();
+  expect(getRole('button', { name: '全部用完' })).toHaveFocus();
+  fireEvent.click(getRole('button', { name: '取消' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   expect(screen.getByTestId('route')).toHaveTextContent('/inventory');
 });
 
 test.each([['加入食材', () => fireEvent.click(document.querySelector<HTMLButtonElement>('.fab')!)], ['編輯食材', () => {
-  fireEvent.click(screen.getByRole('button', { name: '更多操作：白米' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: '編輯 白米' }));
+  fireEvent.click(getRole('button', { name: '更多操作：白米' }));
+  fireEvent.click(getRole('menuitem', { name: '編輯 白米' }));
 }]])('opening %s over the non-modal use panel replaces it', async (title, open) => {
   vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => { callback(0); return 0; });
   renderInventory();
   await screen.findByText('鮮奶', { selector: 'strong' });
-  fireEvent.click(screen.getByRole('button', { name: '用掉 鮮奶' }));
-  expect(screen.getByRole('dialog', { name: '用掉 鮮奶' })).toBeInTheDocument();
+  fireEvent.click(getRole('button', { name: '用掉 鮮奶' }));
+  expect(getRole('dialog', { name: '用掉 鮮奶' })).toBeInTheDocument();
   open();
   await act(async () => {});
   expect(screen.getAllByRole('dialog')).toHaveLength(1);
-  expect(screen.getByRole('dialog', { name: title })).toBeInTheDocument();
+  expect(getRole('dialog', { name: title })).toBeInTheDocument();
   expect(screen.getByLabelText('食材名稱')).toHaveFocus();
-  fireEvent.click(screen.getByRole('button', { name: '關閉' }));
+  fireEvent.click(getRole('button', { name: '關閉' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 });
 
-test.each([['用掉', () => fireEvent.click(screen.getByRole('button', { name: '用掉 鮮奶' }))], ['編輯', () => {
-  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: '編輯 鮮奶' }));
+test.each([['用掉', () => fireEvent.click(getRole('button', { name: '用掉 鮮奶' }))], ['編輯', () => {
+  fireEvent.click(getRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(getRole('menuitem', { name: '編輯 鮮奶' }));
 }]])('%s over an add panel with an unsent name asks before throwing the name away', async (_label, open) => {
   renderInventory();
   await screen.findByText('鮮奶', { selector: 'strong' });
@@ -964,10 +965,10 @@ test.each([['用掉', () => fireEvent.click(screen.getByRole('button', { name: '
   await act(async () => {});
   expect(screen.getAllByRole('dialog')).toHaveLength(1);
   expect(screen.getByText('剛剛輸入的「豆腐」還沒加入，要放棄嗎？')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '留下' }));
+  fireEvent.click(getRole('button', { name: '留下' }));
   expect(screen.getByLabelText('食材名稱')).toHaveValue('豆腐');
   open();
-  fireEvent.click(screen.getByRole('button', { name: '放棄並關閉' }));
+  fireEvent.click(getRole('button', { name: '放棄並關閉' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   expect(screen.getByTestId('route')).toHaveTextContent('/inventory');
 });
@@ -976,13 +977,13 @@ test('sending a pending deletion leaves a newer, unrelated toast in place', asyn
   vi.useFakeTimers();
   const fetcher = renderInventory();
   await act(async () => {});
-  fireEvent.click(screen.getByRole('button', { name: '更多操作：鮮奶' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
+  fireEvent.click(getRole('button', { name: '更多操作：鮮奶' }));
+  fireEvent.click(getRole('menuitem', { name: '刪除 鮮奶' }), { detail: 1 });
   await act(async () => vi.advanceTimersByTimeAsync(3000));
-  fireEvent.click(screen.getByRole('button', { name: '更多操作：白米' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: '編輯 白米' }));
-  fireEvent.click(screen.getByRole('button', { name: '增加數量' }));
-  fireEvent.click(screen.getByRole('button', { name: '儲存變更' }));
+  fireEvent.click(getRole('button', { name: '更多操作：白米' }));
+  fireEvent.click(getRole('menuitem', { name: '編輯 白米' }));
+  fireEvent.click(getRole('button', { name: '增加數量' }));
+  fireEvent.click(getRole('button', { name: '儲存變更' }));
   await act(async () => {});
   expect(screen.getByText('庫存已儲存')).toBeInTheDocument();
   await act(async () => vi.advanceTimersByTimeAsync(2000));
@@ -1007,7 +1008,7 @@ test('the compact inventory row rules only reach the inventory page\'s .row.stac
   expect(rows).toHaveLength(1);
   expect(rows[0].querySelector(':scope > .body > .name')).not.toBeNull();
   expect(rows[0].querySelector(':scope > .body > .meta')).not.toBeNull();
-  expect(rows[0].querySelector(':scope > .actions')).toContainElement(screen.getByRole('button', { name: '更多操作：鮮奶' }));
+  expect(rows[0].querySelector(':scope > .actions')).toContainElement(getRole('button', { name: '更多操作：鮮奶' }));
   cleanup();
 
   renderInventory('/today', [{ ...foods[0], expiresAt: '2026-12-17' }]);

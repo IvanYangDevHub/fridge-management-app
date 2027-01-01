@@ -6,6 +6,7 @@ import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, expect, test, vi } from 'vitest';
 import { Shell, useLists } from './Shell';
 import styles from './styles.css?raw';
+import { getRole } from './test/roles';
 
 const inventory = '/api/households/home/inventory';
 const shopping = '/api/households/home/shopping';
@@ -23,7 +24,7 @@ function renderAt(path: string) {
   return router;
 }
 const fab = () => document.querySelector<HTMLButtonElement>('.fab')!;
-const panel = () => screen.getByRole('dialog', { name: '加入食材' });
+const panel = () => getRole('dialog', { name: '加入食材' });
 const nameField = () => screen.getByLabelText('食材名稱');
 const posts = (fetcher: ReturnType<typeof vi.fn>) =>
   fetcher.mock.calls.filter(([path, options]) => path === inventory && (options as RequestInit | undefined)?.method === 'POST');
@@ -65,10 +66,10 @@ test('the "+" opens the add panel on the current page and closing it returns foc
   expect(router.state.location.state).toEqual({ sheet: 'add' });
   expect(panel()).toBeInTheDocument();
   expect(nameField()).toHaveFocus();
-  expect(screen.getByRole('button', { name: '加入清單' })).toBeDisabled();
+  expect(getRole('button', { name: '加入清單' })).toBeDisabled();
   expect(fab()).toHaveAttribute('hidden');
 
-  await user.click(within(panel()).getByRole('button', { name: '關閉' }));
+  await user.click(getRole('button', { name: '關閉' }, panel()));
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   expect(router.state.location.state).toBeNull();
   expect(fab()).toHaveFocus();
@@ -81,8 +82,8 @@ test('a matching name fills suggestions and a manually picked date survives late
   await screen.findByText('今天沒有快到期的食材。');
   await user.click(fab());
   await user.type(nameField(), '鮮奶');
-  await user.click(screen.getByRole('button', { name: /更多欄位/ }));
-  expect(screen.getByRole('radio', { name: '冷藏' })).toBeChecked();
+  await user.click(getRole('button', { name: /更多欄位/ }));
+  expect(getRole('radio', { name: '冷藏' })).toBeChecked();
   expect(screen.getByLabelText('分類')).toHaveValue('dairy');
   const date = screen.getByLabelText('到期日', { selector: 'input' });
   const manualDate = '2027-01-03';
@@ -101,11 +102,11 @@ test('quick date chips calculate Taiwan calendar dates, including one month afte
   await screen.findByText('今天沒有快到期的食材。');
   await user.click(fab());
   const date = screen.getByLabelText('到期日', { selector: 'input' });
-  await user.click(screen.getByRole('button', { name: '3 天' }));
+  await user.click(getRole('button', { name: '3 天' }));
   expect(date).toHaveValue('2027-02-03');
-  await user.click(screen.getByRole('button', { name: '1 個月' }));
+  await user.click(getRole('button', { name: '1 個月' }));
   expect(date).toHaveValue('2027-02-28');
-  await user.click(screen.getByRole('button', { name: '不設定' }));
+  await user.click(getRole('button', { name: '不設定' }));
   expect(date).toHaveValue('');
 });
 
@@ -116,10 +117,10 @@ test('quantity stepper changes by one and disables decrement at one', async () =
   await screen.findByText('今天沒有快到期的食材。');
   await user.click(fab());
   const quantity = screen.getByLabelText('數量');
-  const decrement = screen.getByRole('button', { name: '減少數量' });
+  const decrement = getRole('button', { name: '減少數量' });
   expect(quantity).toHaveValue(1);
   expect(decrement).toBeDisabled();
-  await user.click(screen.getByRole('button', { name: '增加數量' }));
+  await user.click(getRole('button', { name: '增加數量' }));
   expect(quantity).toHaveValue(2);
   await user.click(decrement);
   expect(quantity).toHaveValue(1);
@@ -139,10 +140,10 @@ test('consecutive additions are posted one at a time in entry order', async () =
   await screen.findByText('今天沒有快到期的食材。');
   await user.click(fab());
   await user.type(nameField(), '第一筆');
-  await user.click(screen.getByRole('button', { name: '加入清單' }));
+  await user.click(getRole('button', { name: '加入清單' }));
   await didStart;
   await user.type(nameField(), '第二筆');
-  await user.click(screen.getByRole('button', { name: '加入清單' }));
+  await user.click(getRole('button', { name: '加入清單' }));
   expect(posts(fetcher)).toHaveLength(1);
   release();
   await waitFor(() => expect(posts(fetcher)).toHaveLength(2));
@@ -157,10 +158,10 @@ test('a failed addition keeps its values and can be retried', async () => {
   await screen.findByText('今天沒有快到期的食材。');
   await user.click(fab());
   await user.type(nameField(), '青江菜');
-  await user.click(screen.getByRole('button', { name: '加入清單' }));
+  await user.click(getRole('button', { name: '加入清單' }));
   expect(await screen.findByText('「青江菜」沒有加入')).toBeInTheDocument();
   expect(nameField()).toHaveValue('');
-  await user.click(screen.getByRole('button', { name: '再試一次' }));
+  await user.click(getRole('button', { name: '再試一次' }));
   await waitFor(() => expect(within(panel()).getByText('青江菜')).toBeInTheDocument());
   expect(attempts).toBe(2);
 });
@@ -181,12 +182,12 @@ test('retry reloads inventory and does not post again when the first response wa
   const add = async () => {
     await user.click(fab());
     await user.type(nameField(), '青江菜');
-    await user.click(screen.getByRole('button', { name: '加入清單' }));
+    await user.click(getRole('button', { name: '加入清單' }));
   };
   await add();
   expect(await screen.findByText('「青江菜」沒有加入')).toBeInTheDocument();
   // Retry uses the refreshed list and keeps the already committed row instead of duplicating it.
-  await user.click(screen.getByRole('button', { name: '再試一次' }));
+  await user.click(getRole('button', { name: '再試一次' }));
   await waitFor(() => expect(attempts).toBe(1));
   expect(posts(fetcher)).toHaveLength(1);
 });
@@ -212,7 +213,7 @@ test('moving forward onto a closed panel\'s history entry clears its marker inst
   await screen.findByText('今天沒有快到期的食材。');
   await userEvent.setup().click(fab());
   expect(router.state.location.state).toEqual({ sheet: 'add' });
-  fireEvent.click(screen.getByRole('button', { name: '關閉' }));
+  fireEvent.click(getRole('button', { name: '關閉' }));
   await waitFor(() => expect(screen.queryByRole('dialog', { name: '加入食材' })).not.toBeInTheDocument());
 
   await router.navigate(1);
@@ -232,9 +233,9 @@ test('choosing custom expiry and clearing its date submits no expiry', async () 
   await user.type(nameField(), '鮮奶');
   const date = screen.getByLabelText('到期日', { selector: 'input' });
   expect(date).not.toHaveValue('');
-  await user.click(screen.getByRole('button', { name: '自訂' }));
+  await user.click(getRole('button', { name: '自訂' }));
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(date, '');
-  await user.click(screen.getByRole('button', { name: '加入清單' }));
+  await user.click(getRole('button', { name: '加入清單' }));
   await waitFor(() => expect(posts(fetcher)).toHaveLength(1));
   expect(JSON.parse((posts(fetcher)[0][1] as RequestInit).body as string).expiresAt).toBeNull();
 });
@@ -246,11 +247,11 @@ test('after discarding typed content, the back button still closes a use panel o
   await screen.findByText('白米', { selector: 'strong' });
   await user.click(fab());
   await user.type(nameField(), '未送出的牛奶');
-  await user.click(screen.getByRole('button', { name: '關閉' }));
-  await user.click(screen.getByRole('button', { name: '放棄並關閉' }));
+  await user.click(getRole('button', { name: '關閉' }));
+  await user.click(getRole('button', { name: '放棄並關閉' }));
   await waitFor(() => expect(screen.queryByRole('dialog', { name: '加入食材' })).not.toBeInTheDocument());
 
-  await user.click(screen.getByRole('button', { name: '用掉 白米' }));
+  await user.click(getRole('button', { name: '用掉 白米' }));
   expect(router.state.location.state).toEqual({ sheet: 'use' });
   await router.navigate(-1);
 
@@ -266,7 +267,7 @@ test('with unsent content in the non-modal add panel, use asks instead of openin
   // jsdom has no showModal, so the list stays usable behind the add panel, as in older browsers.
   await user.click(fab());
   await user.type(nameField(), '未送出的牛奶');
-  await user.click(screen.getByRole('button', { name: '用掉 白米' }));
+  await user.click(getRole('button', { name: '用掉 白米' }));
   expect(screen.getByText('剛剛輸入的「未送出的牛奶」還沒加入，要放棄嗎？')).toBeInTheDocument();
   expect(screen.queryByRole('dialog', { name: '用掉 白米' })).not.toBeInTheDocument();
   expect(router.state.location.state).toEqual({ sheet: 'add' });
@@ -285,9 +286,9 @@ test('after the empty non-modal add panel switches to editing, back closes the e
   const router = renderAt('/inventory');
   await screen.findByText('白米', { selector: 'strong' });
   await user.click(fab());
-  await user.click(screen.getByRole('button', { name: '更多操作：白米' }));
-  await user.click(screen.getByRole('menuitem', { name: '編輯 白米' }));
-  expect(screen.getByRole('dialog', { name: '編輯食材' })).toBeInTheDocument();
+  await user.click(getRole('button', { name: '更多操作：白米' }));
+  await user.click(getRole('menuitem', { name: '編輯 白米' }));
+  expect(getRole('dialog', { name: '編輯食材' })).toBeInTheDocument();
 
   await router.navigate(-1);
 
@@ -321,12 +322,12 @@ test('without showModal, a panel sits above the tab bar but below toasts, over a
     await user.type(nameField(), '未送出的牛奶');
     await user.click(backdrop);
     expect(screen.getByText('剛剛輸入的「未送出的牛奶」還沒加入，要放棄嗎？')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: '放棄並關閉' }));
+    await user.click(getRole('button', { name: '放棄並關閉' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(document.querySelector('.sheet-backdrop')).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: '用掉 白米' }));
-    expect(screen.getByRole('dialog', { name: '用掉 白米' })).toBeInTheDocument();
+    await user.click(getRole('button', { name: '用掉 白米' }));
+    expect(getRole('dialog', { name: '用掉 白米' })).toBeInTheDocument();
     await user.click(document.querySelector<HTMLElement>('.sheet-backdrop')!);
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(document.querySelector('.sheet-backdrop')).not.toBeInTheDocument();

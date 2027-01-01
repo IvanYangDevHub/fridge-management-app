@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 import AuthApp from './AuthApp';
 import { NETWORK_ERROR_EVENT, UNAUTHORIZED_EVENT } from './network';
+import { getRole, findRole } from './test/roles';
 
 type Call = { method: string; path: string; body?: Record<string, unknown>; init?: RequestInit };
 type Row = { userId: string; email: string; role: string; displayName?: string; avatarId?: string; roleLabel?: string | null };
@@ -52,7 +53,7 @@ function serve() {
 const isProfileRead = (call: Call) => call.path === '/api/auth/session' && !call.init?.signal && !call.init?.method;
 const profileReads = (server: ReturnType<typeof serve>) => server.calls.filter(isProfileRead);
 const puts = (server: ReturnType<typeof serve>, path = '/api/auth/profile') => server.calls.filter((call) => call.method === 'PUT' && call.path === path);
-const accountCard = async () => (await screen.findByRole('heading', { name: '帳號' })).closest('section')!;
+const accountCard = async () => (await findRole('heading', { name: '帳號' })).closest('section')!;
 const ownListItem = async () => (await screen.findByText('aoi@example.com', { selector: 'li p' })).closest('li')!;
 const confirmAnswer = (answer: boolean) => vi.spyOn(window, 'confirm').mockReturnValue(answer);
 
@@ -92,30 +93,30 @@ test('the account shows the portrait, name and read-only e-mail, and saves a new
   expect(account.querySelector('svg.portrait circle')).toHaveAttribute('fill', '#d8eaf0');
   expect(within(await ownListItem()).getByText('小葵', { selector: 'strong' })).toBeInTheDocument();
 
-  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  await user.click(getRole('button', { name: '編輯個人資料' }, account));
   const field = within(account).getByLabelText('顯示名稱');
   expect(field).toHaveFocus();
   expect(field).toHaveValue('小葵');
   expect(field).toBeRequired();
   expect(field.tagName).toBe('TEXTAREA');
   expect(within(account).getByText('2 / 40 字')).toBeInTheDocument();
-  const group = within(account).getByRole('radiogroup', { name: '選擇大頭貼' });
+  const group = getRole('radiogroup', { name: '選擇大頭貼' }, account);
   const radios = within(group).getAllByRole('radio');
   expect(radios.map((radio) => radio.textContent)).toEqual(['飯糰', '鮮奶', '雞蛋', '番茄', '高麗菜']);
-  expect(within(group).getByRole('radio', { name: '鮮奶' })).toHaveAttribute('aria-checked', 'true');
+  expect(getRole('radio', { name: '鮮奶' }, group)).toHaveAttribute('aria-checked', 'true');
   expect(radios.map((radio) => radio.tabIndex)).toEqual([-1, 0, -1, -1, -1]);
 
   await user.tab();
-  expect(within(group).getByRole('radio', { name: '鮮奶' })).toHaveFocus();
+  expect(getRole('radio', { name: '鮮奶' }, group)).toHaveFocus();
   await user.keyboard('{ArrowRight}');
-  expect(within(group).getByRole('radio', { name: '雞蛋' })).toHaveFocus();
-  expect(within(group).getByRole('radio', { name: '雞蛋' })).toHaveAttribute('aria-checked', 'true');
+  expect(getRole('radio', { name: '雞蛋' }, group)).toHaveFocus();
+  expect(getRole('radio', { name: '雞蛋' }, group)).toHaveAttribute('aria-checked', 'true');
   await user.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}');
-  expect(within(group).getByRole('radio', { name: '飯糰' })).toHaveFocus();
+  expect(getRole('radio', { name: '飯糰' }, group)).toHaveFocus();
   await user.keyboard('{ArrowLeft}');
-  expect(within(group).getByRole('radio', { name: '高麗菜' })).toHaveFocus();
+  expect(getRole('radio', { name: '高麗菜' }, group)).toHaveFocus();
   await user.keyboard('{ArrowUp}{Home}');
-  expect(within(group).getByRole('radio', { name: '番茄' })).toHaveAttribute('aria-checked', 'true');
+  expect(getRole('radio', { name: '番茄' }, group)).toHaveAttribute('aria-checked', 'true');
   // Space picks without sending anything.
   await user.keyboard(' ');
   expect(puts(server)).toHaveLength(0);
@@ -124,7 +125,7 @@ test('the account shows the portrait, name and read-only e-mail, and saves a new
   await user.type(field, '  小葵ちゃん  {Enter}');
   expect(await within(account).findByText('個人資料已儲存，已套用到所有家庭。')).toBeInTheDocument();
   expect(puts(server).map((call) => call.body)).toEqual([{ displayName: '小葵ちゃん', avatarId: 'tomato' }]);
-  expect(within(account).getByRole('button', { name: '編輯個人資料' })).toHaveFocus();
+  await waitFor(() => expect(getRole('button', { name: '編輯個人資料' }, account)).toHaveFocus());
   expect(within(account).getByText('小葵ちゃん', { selector: 'strong' })).toBeInTheDocument();
   expect(account.querySelector('svg.portrait circle')).toHaveAttribute('fill', '#ffe1d1');
   const row = await ownListItem();
@@ -133,10 +134,10 @@ test('the account shows the portrait, name and read-only e-mail, and saves a new
   expect(document.querySelector('.household-settings [aria-live=polite]')).toHaveTextContent('個人資料已儲存，已套用到所有家庭。');
 
   // Opening an editor again empties the message, so the next save is announced afresh.
-  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  await user.click(getRole('button', { name: '編輯個人資料' }, account));
   expect(document.querySelector('.household-settings [aria-live=polite]')).toBeEmptyDOMElement();
-  await user.click(within(account).getByRole('button', { name: '取消' }));
-  expect(within(account).getByRole('button', { name: '編輯個人資料' })).toHaveFocus();
+  await user.click(getRole('button', { name: '取消' }, account));
+  expect(getRole('button', { name: '編輯個人資料' }, account)).toHaveFocus();
 });
 
 test.each([
@@ -152,11 +153,11 @@ test.each([
   const user = userEvent.setup();
   render(<AuthApp />);
   const account = await accountCard();
-  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  await user.click(getRole('button', { name: '編輯個人資料' }, account));
   const field = within(account).getByLabelText('顯示名稱');
   fireEvent.change(field, { target: { value } });
   expect(field).toHaveValue(value);
-  await user.click(within(account).getByRole('button', { name: '儲存' }));
+  await user.click(getRole('button', { name: '儲存' }, account));
   if (valid) {
     expect(await within(account).findByText('個人資料已儲存，已套用到所有家庭。')).toBeInTheDocument();
     expect(puts(server)[0].body).toEqual({ displayName: value.trim(), avatarId: 'milk' });
@@ -178,9 +179,9 @@ test.each(['line\nbreak', 'nul\u0000'])('line breaks and NUL are refused without
   const user = userEvent.setup();
   render(<AuthApp />);
   const account = await accountCard();
-  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  await user.click(getRole('button', { name: '編輯個人資料' }, account));
   fireEvent.change(within(account).getByLabelText('顯示名稱'), { target: { value } });
-  await user.click(within(account).getByRole('button', { name: '儲存' }));
+  await user.click(getRole('button', { name: '儲存' }, account));
   expect(within(account).getByRole('alert')).toHaveTextContent('請移除換行或無效字元。');
   expect(puts(server)).toHaveLength(0);
 });
@@ -196,32 +197,32 @@ test('a profile save keeps the draft through 400, a server error and a retry, an
   const user = userEvent.setup();
   render(<AuthApp />);
   const account = await accountCard();
-  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  await user.click(getRole('button', { name: '編輯個人資料' }, account));
   const field = within(account).getByLabelText('顯示名稱');
   await user.type(field, '!');
-  await user.click(within(account).getByRole('button', { name: '儲存' }));
+  await user.click(getRole('button', { name: '儲存' }, account));
   expect(await within(account).findByRole('alert')).toHaveTextContent('請檢查輸入內容後再試一次。');
-  expect(field).toHaveFocus();
+  await waitFor(() => expect(field).toHaveFocus());
   expect(field).toHaveValue('小葵!');
 
-  await user.click(within(account).getByRole('button', { name: '儲存' }));
+  await user.click(getRole('button', { name: '儲存' }, account));
   const failure = await within(account).findByText('無法儲存個人資料，請再試一次。');
-  expect(failure).toHaveFocus();
+  await waitFor(() => expect(failure).toHaveFocus());
   // Typing after a failure keeps the message until the next attempt.
   await user.type(field, '?');
   expect(within(account).getByText('無法儲存個人資料，請再試一次。')).toBeInTheDocument();
-  const retry = within(account).getByRole('button', { name: '重試' });
+  const retry = getRole('button', { name: '重試' }, account);
   await user.click(retry);
   expect(retry).toHaveTextContent('儲存中…');
   expect(retry).toBeDisabled();
   expect(field).toBeDisabled();
-  expect(within(account).getByRole('button', { name: '取消' })).toBeDisabled();
-  expect(within(account).getByRole('radio', { name: '番茄' })).toBeDisabled();
+  expect(getRole('button', { name: '取消' }, account)).toBeDisabled();
+  expect(getRole('radio', { name: '番茄' }, account)).toBeDisabled();
   expect(field.closest('form')).toHaveAttribute('aria-busy', 'true');
   expect(field.closest('form')).toHaveFocus();
   expect(screen.getByLabelText('目前家庭')).toBeDisabled();
-  expect(screen.getByRole('button', { name: '登出' })).toBeDisabled();
-  expect(screen.getByRole('button', { name: '刪除家庭' })).toBeDisabled();
+  expect(getRole('button', { name: '登出' })).toBeDisabled();
+  expect(getRole('button', { name: '刪除家庭' })).toBeDisabled();
   await act(async () => finish(json({ id: 'aoi', email: 'aoi@example.com', displayName: '小葵!?', avatarId: 'milk' })));
   expect(await within(account).findByText('小葵!?', { selector: 'strong' })).toBeInTheDocument();
   expect(screen.getByLabelText('目前家庭')).toBeEnabled();
@@ -235,15 +236,15 @@ test('a profile 403 checks the sign-in again and keeps the draft; a 401 signs ou
   const user = userEvent.setup();
   render(<AuthApp />);
   const account = await accountCard();
-  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  await user.click(getRole('button', { name: '編輯個人資料' }, account));
   await user.type(within(account).getByLabelText('顯示名稱'), '!');
-  await user.click(within(account).getByRole('button', { name: '儲存' }));
+  await user.click(getRole('button', { name: '儲存' }, account));
   expect(await within(account).findByText('無法儲存個人資料，請再試一次。')).toBeInTheDocument();
   expect(within(account).getByLabelText('顯示名稱')).toHaveValue('小葵!');
   await waitFor(() => expect(profileReads(server)).toHaveLength(1));
 
-  await user.click(within(account).getByRole('button', { name: '重試' }));
-  expect(await screen.findByRole('heading', { name: '登入' })).toBeInTheDocument();
+  await user.click(getRole('button', { name: '重試' }, account));
+  expect(await findRole('heading', { name: '登入' })).toBeInTheDocument();
   expect(screen.getByText('登入已過期，請重新登入。')).toBeInTheDocument();
 });
 
@@ -257,9 +258,9 @@ test('a profile 403 whose sign-in check cannot reach the server takes the page o
   const user = userEvent.setup();
   render(<AuthApp />);
   const account = await accountCard();
-  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
-  await user.click(within(account).getByRole('button', { name: '儲存' }));
-  expect(await screen.findByRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
+  await user.click(getRole('button', { name: '編輯個人資料' }, account));
+  await user.click(getRole('button', { name: '儲存' }, account));
+  expect(await findRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
 });
 
 /** Counts the app-wide events fired from now on. */
@@ -285,9 +286,9 @@ async function sendProfile(server: ReturnType<typeof serve>) {
   const user = userEvent.setup();
   render(<AuthApp />);
   const account = await accountCard();
-  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  await user.click(getRole('button', { name: '編輯個人資料' }, account));
   await user.type(within(account).getByLabelText('顯示名稱'), '!');
-  await user.click(within(account).getByRole('button', { name: '儲存' }));
+  await user.click(getRole('button', { name: '儲存' }, account));
   await waitFor(() => expect(answer).toBeDefined());
   return (response: Response) => answer(response);
 }
@@ -297,7 +298,7 @@ test.each(['offline', 'online'])('a profile 403 answered after going offline (%s
   const refuse = await sendProfile(server);
   const events = countEvents();
   await act(async () => { window.dispatchEvent(new Event('offline')); });
-  expect(await screen.findByRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
+  expect(await findRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
   if (when === 'online') {
     await act(async () => { window.dispatchEvent(new Event('online')); });
     await accountCard();
@@ -310,7 +311,7 @@ test.each(['offline', 'online'])('a profile 403 answered after going offline (%s
     await accountCard();
   }
   const account = await accountCard();
-  await waitFor(() => expect(within(account).getByRole('button', { name: '編輯個人資料' })).toBeEnabled());
+  await waitFor(() => expect(getRole('button', { name: '編輯個人資料' }, account)).toBeEnabled());
   expect(within(account).queryByText('無法儲存個人資料，請再試一次。')).toBeNull();
   expect(profileReads(server)).toHaveLength(reads);
   expect(events).toEqual({ unauthorized: 0, networkError: 0 });
@@ -320,7 +321,7 @@ test('a profile 403 answered after signing out checks no sign-in', async () => {
   const server = serve();
   const refuse = await sendProfile(server);
   act(() => { window.dispatchEvent(new Event(UNAUTHORIZED_EVENT)); });
-  expect(await screen.findByRole('heading', { name: '登入' })).toBeInTheDocument();
+  expect(await findRole('heading', { name: '登入' })).toBeInTheDocument();
   const reads = profileReads(server).length;
   await act(async () => refuse(empty(403)));
   expect(profileReads(server)).toHaveLength(reads);
@@ -336,7 +337,7 @@ test('a sign-in check answered 401 after going offline does not sign the app out
   await waitFor(() => expect(answerCheck).toBeDefined());
   const events = countEvents();
   await act(async () => { window.dispatchEvent(new Event('offline')); });
-  expect(await screen.findByRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
+  expect(await findRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
   await act(async () => answerCheck(empty(401)));
   expect(events.unauthorized).toBe(0);
   await act(async () => { window.dispatchEvent(new Event('online')); });
@@ -349,7 +350,7 @@ test('a profile 403 whose sign-in check is answered 401 signs out', async () => 
   server.handle = (call) => isProfileRead(call) ? empty(401) : undefined;
   const refuse = await sendProfile(server);
   await act(async () => refuse(empty(403)));
-  expect(await screen.findByRole('heading', { name: '登入' })).toBeInTheDocument();
+  expect(await findRole('heading', { name: '登入' })).toBeInTheDocument();
   expect(screen.getByText('登入已過期，請重新登入。')).toBeInTheDocument();
 });
 
@@ -362,7 +363,7 @@ test('a sign-in check that cannot reach the server after signing out takes nothi
   await act(async () => refuse(empty(403)));
   await waitFor(() => expect(failCheck).toBeDefined());
   act(() => { window.dispatchEvent(new Event(UNAUTHORIZED_EVENT)); });
-  expect(await screen.findByRole('heading', { name: '登入' })).toBeInTheDocument();
+  expect(await findRole('heading', { name: '登入' })).toBeInTheDocument();
   const events = countEvents();
   await act(async () => failCheck());
   expect(events).toEqual({ unauthorized: 0, networkError: 0 });
@@ -393,9 +394,9 @@ test('a profile save that cannot reach the server takes the household page offli
   const user = userEvent.setup();
   render(<AuthApp />);
   const account = await accountCard();
-  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
-  await user.click(within(account).getByRole('button', { name: '儲存' }));
-  expect(await screen.findByRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
+  await user.click(getRole('button', { name: '編輯個人資料' }, account));
+  await user.click(getRole('button', { name: '儲存' }, account));
+  expect(await findRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
   expect(screen.queryByText('無法儲存個人資料，請再試一次。')).toBeNull();
 });
 
@@ -405,9 +406,9 @@ test('a body that is not JSON is a failure the family can retry once the session
   const user = userEvent.setup();
   render(<AuthApp />);
   const account = await accountCard();
-  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  await user.click(getRole('button', { name: '編輯個人資料' }, account));
   await user.type(within(account).getByLabelText('顯示名稱'), '醬');
-  await user.click(within(account).getByRole('button', { name: '儲存' }));
+  await user.click(getRole('button', { name: '儲存' }, account));
   expect(await within(account).findByText('無法儲存個人資料，請再試一次。')).toBeInTheDocument();
   // The session was read back before offering the retry, and it still has the old name.
   expect(server.calls.filter((call) => call.path === '/api/auth/session' && call.init?.cache === 'no-store' && call.init.signal)).not.toHaveLength(0);
@@ -422,18 +423,18 @@ test('a profile answer for another account keeps the draft and fails, and one af
   const user = userEvent.setup();
   render(<AuthApp />);
   let account = await accountCard();
-  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  await user.click(getRole('button', { name: '編輯個人資料' }, account));
   await user.type(within(account).getByLabelText('顯示名稱'), 'X');
-  await user.click(within(account).getByRole('button', { name: '儲存' }));
+  await user.click(getRole('button', { name: '儲存' }, account));
   expect(await within(account).findByText('無法儲存個人資料，請再試一次。')).toBeInTheDocument();
   expect(within(account).getByLabelText('顯示名稱')).toHaveValue('小葵X');
   expect(within(account).getByText('小葵', { selector: 'strong' })).toBeInTheDocument();
   expect(screen.queryByText('別人')).toBeNull();
   expect(screen.queryByText('個人資料已儲存，已套用到所有家庭。')).toBeNull();
 
-  await user.click(within(account).getByRole('button', { name: '重試' }));
+  await user.click(getRole('button', { name: '重試' }, account));
   act(() => { window.dispatchEvent(new Event(UNAUTHORIZED_EVENT)); });
-  expect(await screen.findByRole('heading', { name: '登入' })).toBeInTheDocument();
+  expect(await findRole('heading', { name: '登入' })).toBeInTheDocument();
   await act(async () => finish(json({ id: 'aoi', email: 'aoi@example.com', displayName: '晚到', avatarId: 'egg' })));
   expect(screen.queryByText('晚到')).toBeNull();
 });
@@ -451,17 +452,18 @@ test.each([
   const user = userEvent.setup();
   render(<AuthApp />);
   const account = await accountCard();
-  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  await user.click(getRole('button', { name: '編輯個人資料' }, account));
   await user.type(within(account).getByLabelText('顯示名稱'), 'X');
-  await user.click(within(account).getByRole('button', { name: '儲存' }));
-  expect(await within(account).findByText('無法儲存個人資料，請再試一次。')).toHaveFocus();
+  await user.click(getRole('button', { name: '儲存' }, account));
+  await within(account).findByText('無法儲存個人資料，請再試一次。');
+  await waitFor(() => expect(within(account).getByText('無法儲存個人資料，請再試一次。')).toHaveFocus());
   expect(within(account).getByLabelText('顯示名稱')).toHaveValue('小葵X');
   expect(within(account).getByText('小葵', { selector: 'strong' })).toBeInTheDocument();
   expect(screen.queryByText('別人')).toBeNull();
   expect(screen.queryByText('個人資料已儲存，已套用到所有家庭。')).toBeNull();
 
   // Retried, a whole answer is saved as usual.
-  await user.click(within(account).getByRole('button', { name: '重試' }));
+  await user.click(getRole('button', { name: '重試' }, account));
   expect(await within(account).findByText('個人資料已儲存，已套用到所有家庭。')).toBeInTheDocument();
   expect(within(account).getByText('小葵X', { selector: 'strong' })).toBeInTheDocument();
   expect(puts(server)).toHaveLength(2);
@@ -484,7 +486,7 @@ test('a complete Google answer is ready at once; a partial one reads the session
   };
   const user = userEvent.setup();
   render(<AuthApp />);
-  await user.click(await screen.findByRole('button', { name: '使用 Google 登入' }));
+  await user.click(await findRole('button', { name: '使用 Google 登入' }));
   const account = await accountCard();
   expect(within(account).getByRole('status')).toHaveTextContent('正在載入個人資料…');
   expect(within(account).getByText('aoi@example.com')).toBeInTheDocument();
@@ -514,13 +516,13 @@ test('a failed profile read can be retried, including after repeated failures', 
   };
   const user = userEvent.setup();
   render(<AuthApp />);
-  await user.click(await screen.findByRole('button', { name: '使用 Google 登入' }));
+  await user.click(await findRole('button', { name: '使用 Google 登入' }));
   const account = await accountCard();
   expect(await within(account).findByText('無法載入個人資料，請再試一次。')).toHaveAttribute('role', 'alert');
-  await user.click(within(account).getByRole('button', { name: '重試' }));
+  await user.click(getRole('button', { name: '重試' }, account));
   expect(await within(account).findByText('無法載入個人資料，請再試一次。')).toBeInTheDocument();
-  await user.click(within(account).getByRole('button', { name: '重試' }));
-  expect(await within(account).findByRole('button', { name: '編輯個人資料' })).toBeInTheDocument();
+  await user.click(getRole('button', { name: '重試' }, account));
+  expect(await findRole('button', { name: '編輯個人資料' }, account)).toBeInTheDocument();
   // The read kept the fields it confirmed: the portrait is the session's, the name still the account's own row.
   expect(within(account).getByText('小葵', { selector: 'strong' })).toBeInTheDocument();
   expect(account.querySelector('svg.portrait circle')).toHaveAttribute('fill', '#d8eaf0');
@@ -544,15 +546,15 @@ test.each(['resolve', 'reject'])('a profile read that later %ss after signing ou
   };
   const user = userEvent.setup();
   render(<AuthApp />);
-  await user.click(await screen.findByRole('button', { name: '使用 Google 登入' }));
+  await user.click(await findRole('button', { name: '使用 Google 登入' }));
   await accountCard();
-  await user.click(screen.getByRole('button', { name: '登出' }));
-  expect(await screen.findByRole('heading', { name: '登入' })).toBeInTheDocument();
+  await user.click(getRole('button', { name: '登出' }));
+  expect(await findRole('heading', { name: '登入' })).toBeInTheDocument();
   await act(async () => {
     if (outcome === 'resolve') finish(json(aoi));
     else fail(new Error('late'));
   });
-  expect(screen.getByRole('heading', { name: '登入' })).toBeInTheDocument();
+  expect(getRole('heading', { name: '登入' })).toBeInTheDocument();
   expect(screen.queryByText('無法載入個人資料，請再試一次。')).toBeNull();
 });
 
@@ -569,26 +571,26 @@ test('a session without a portrait uses the own row; with neither, each missing 
   const account = await accountCard();
   // The own row confirms the portrait the session lacks.
   await waitFor(() => expect(account.querySelector('svg.portrait circle')).toHaveAttribute('fill', '#ffe7bd'));
-  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
-  expect(within(account).getByRole('radio', { name: '雞蛋' })).toHaveAttribute('aria-checked', 'true');
+  await user.click(getRole('button', { name: '編輯個人資料' }, account));
+  expect(getRole('radio', { name: '雞蛋' }, account)).toHaveAttribute('aria-checked', 'true');
   expect(within(account).queryByRole('button', { name: '使用飯糰' })).toBeNull();
-  await user.click(within(account).getByRole('button', { name: '取消' }));
+  await user.click(getRole('button', { name: '取消' }, account));
 
   // In 台中小屋 the roster is still loading and has no own row: the portrait cannot be confirmed yet.
   await user.selectOptions(screen.getByLabelText('目前家庭'), 'cottage');
-  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  await user.click(getRole('button', { name: '編輯個人資料' }, account));
   expect(within(account).getByText('正在確認個人資料…')).toBeInTheDocument();
-  const save = within(account).getByRole('button', { name: '儲存' });
+  const save = getRole('button', { name: '儲存' }, account);
   expect(save).toBeDisabled();
   await user.type(within(account).getByLabelText('顯示名稱'), '{Enter}');
   expect(puts(server)).toHaveLength(0);
   await act(async () => finishCottage(json([{ ...kazu, role: 'owner' }])));
   expect(await within(account).findByText('無法確認原有資料，儲存後會套用到所有家庭。')).toBeInTheDocument();
   expect(within(account).queryByRole('button', { name: '使用此名稱' })).toBeNull();
-  await user.click(within(account).getByRole('button', { name: '使用飯糰' }));
-  expect(within(account).getByRole('radio', { name: '飯糰' })).toHaveFocus();
-  expect(within(account).getByRole('radio', { name: '飯糰' })).toHaveAttribute('aria-checked', 'true');
-  await user.click(within(account).getByRole('button', { name: '儲存' }));
+  await user.click(getRole('button', { name: '使用飯糰' }, account));
+  expect(getRole('radio', { name: '飯糰' }, account)).toHaveFocus();
+  expect(getRole('radio', { name: '飯糰' }, account)).toHaveAttribute('aria-checked', 'true');
+  await user.click(getRole('button', { name: '儲存' }, account));
   expect(await within(account).findByText('個人資料已儲存，已套用到所有家庭。')).toBeInTheDocument();
   expect(puts(server)[0].body).toEqual({ displayName: '小葵', avatarId: 'onigiri' });
 });
@@ -605,24 +607,24 @@ test('with no household and no profile fields, the stand-ins are used only once 
   expect(account.querySelector('svg.portrait circle')).toHaveAttribute('fill', '#f5e6cc');
   await user.type(await screen.findByLabelText('家庭名稱'), '新家');
   // Opening the profile keeps the household name being created.
-  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  await user.click(getRole('button', { name: '編輯個人資料' }, account));
   expect(confirm).not.toHaveBeenCalled();
   expect(screen.getByLabelText('家庭名稱')).toHaveValue('新家');
   expect(within(account).getByText('無法確認原有資料，儲存後會套用到所有家庭。')).toBeInTheDocument();
-  await user.click(within(account).getByRole('button', { name: '使用此名稱' }));
+  await user.click(getRole('button', { name: '使用此名稱' }, account));
   expect(within(account).getByLabelText('顯示名稱')).toHaveFocus();
   expect(within(account).queryByRole('button', { name: '使用此名稱' })).toBeNull();
-  expect(within(account).getByRole('button', { name: '儲存' })).toBeDisabled();
+  expect(getRole('button', { name: '儲存' }, account)).toBeDisabled();
   // Choosing a portrait by clicking it counts as choosing too.
-  await user.click(within(account).getByRole('radio', { name: '高麗菜' }));
+  await user.click(getRole('radio', { name: '高麗菜' }, account));
   expect(within(account).queryByText('無法確認原有資料，儲存後會套用到所有家庭。')).toBeNull();
 
   // Creating would close the profile draft: kept when the family says no.
-  await user.click(screen.getByRole('button', { name: '建立家庭' }));
+  await user.click(getRole('button', { name: '建立家庭' }));
   expect(confirm).toHaveBeenCalledWith('有尚未儲存的變更，要放棄嗎？');
-  expect(within(account).getByRole('radio', { name: '高麗菜' })).toHaveFocus();
+  expect(getRole('radio', { name: '高麗菜' }, account)).toHaveFocus();
   expect(server.calls.filter((call) => call.method === 'POST' && call.path === '/api/households')).toHaveLength(0);
-  await user.click(within(account).getByRole('button', { name: '儲存' }));
+  await user.click(getRole('button', { name: '儲存' }, account));
   expect(await within(account).findByText('個人資料已儲存，已套用到所有家庭。')).toBeInTheDocument();
   expect(puts(server)[0].body).toEqual({ displayName: 'aoi.k', avatarId: 'cabbage' });
   expect(screen.getByLabelText('家庭名稱')).toHaveValue('新家');
@@ -646,22 +648,24 @@ test('before the household list is read the own row is still on the way: no stan
   expect(document.querySelector('.household-chip')).not.toHaveTextContent('尚未建立家庭');
   expect(screen.queryByRole('heading', { name: '帳號' })).toBeNull();
 
+  // The loading text shows before the effect that asks for the household list has run.
+  await waitFor(() => expect(finishHouseholds).toBeDefined());
   await act(async () => finishHouseholds(json(server.households)));
   expect(document.querySelector('.household-chip')).toHaveTextContent('木村家的冰箱');
   const account = await accountCard();
-  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  await user.click(getRole('button', { name: '編輯個人資料' }, account));
   expect(within(account).getByText('正在確認個人資料…')).toBeInTheDocument();
   expect(within(account).queryByText('無法確認原有資料，儲存後會套用到所有家庭。')).toBeNull();
   expect(within(account).queryByRole('button', { name: '使用此名稱' })).toBeNull();
-  expect(within(account).getByRole('button', { name: '儲存' })).toBeDisabled();
+  expect(getRole('button', { name: '儲存' }, account)).toBeDisabled();
   expect(within(account).queryByRole('button', { name: '使用飯糰' })).toBeNull();
   await act(async () => finishMembers(json([ownRow('owner'), kazu])));
   await waitFor(() => expect(within(account).getByLabelText('顯示名稱')).toHaveValue('小葵'));
-  expect(within(account).getByRole('radio', { name: '鮮奶' })).toHaveAttribute('aria-checked', 'true');
+  expect(getRole('radio', { name: '鮮奶' }, account)).toHaveAttribute('aria-checked', 'true');
   expect(within(account).queryByText('正在確認個人資料…')).toBeNull();
   expect(within(account).queryByRole('button', { name: '使用此名稱' })).toBeNull();
   expect(within(account).queryByRole('button', { name: '使用飯糰' })).toBeNull();
-  await user.click(within(account).getByRole('button', { name: '儲存' }));
+  await user.click(getRole('button', { name: '儲存' }, account));
   expect(await within(account).findByText('個人資料已儲存，已套用到所有家庭。')).toBeInTheDocument();
   expect(puts(server)[0].body).toEqual({ displayName: '小葵', avatarId: 'milk' });
 });
@@ -680,11 +684,11 @@ test('a household list that fails before it is ever read hides the account card 
   expect(screen.queryByRole('button', { name: '認領舊家庭' })).toBeNull();
 
   server.handle = undefined;
-  await user.click(screen.getByRole('button', { name: '重試' }));
+  await user.click(getRole('button', { name: '重試' }));
   const account = await accountCard();
-  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  await user.click(getRole('button', { name: '編輯個人資料' }, account));
   await waitFor(() => expect(within(account).getByLabelText('顯示名稱')).toHaveValue('小葵'));
-  expect(screen.getByRole('button', { name: '認領舊家庭' })).toBeInTheDocument();
+  expect(getRole('button', { name: '認領舊家庭' })).toBeInTheDocument();
 });
 
 test('a permission check whose household list fails hides the account card instead of waiting for a roster no longer shown', async () => {
@@ -701,7 +705,7 @@ test('a permission check whose household list fails hides the account card inste
   render(<AuthApp />);
   const account = await accountCard();
   await screen.findByLabelText('目前家庭');
-  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  await user.click(getRole('button', { name: '編輯個人資料' }, account));
   expect(within(account).getByText('正在確認個人資料…')).toBeInTheDocument();
 
   // The roster is refused, and the household list read again to check permissions fails too.
@@ -711,9 +715,9 @@ test('a permission check whose household list fails hides the account card inste
   expect(account).not.toBeInTheDocument();
   expect(screen.queryByRole('heading', { name: '帳號' })).toBeNull();
   // Read again, the roster confirms the profile.
-  await user.click(screen.getByRole('button', { name: '重試' }));
+  await user.click(getRole('button', { name: '重試' }));
   const again = await accountCard();
-  await user.click(within(again).getByRole('button', { name: '編輯個人資料' }));
+  await user.click(getRole('button', { name: '編輯個人資料' }, again));
   await waitFor(() => expect(within(again).getByLabelText('顯示名稱')).toHaveValue('小葵'));
   expect(within(again).queryByText('正在確認個人資料…')).toBeNull();
 });
@@ -732,7 +736,7 @@ test('a household list read again that fails while the roster is on the way hide
   await screen.findByLabelText('目前家庭');
   // Reading the household list again succeeds; the next try fails while the roster had not answered yet.
   fail = true;
-  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  await user.click(getRole('button', { name: '編輯個人資料' }, account));
   expect(within(account).getByText('正在確認個人資料…')).toBeInTheDocument();
   await act(async () => { window.dispatchEvent(new Event('offline')); });
   await act(async () => { window.dispatchEvent(new Event('online')); });
@@ -740,7 +744,7 @@ test('a household list read again that fails while the roster is on the way hide
   expect(screen.queryByRole('heading', { name: '帳號' })).toBeNull();
   // The reconnect failed on the household list, so a retry reconnects, and the card returns with the list.
   fail = false;
-  await user.click(screen.getByRole('button', { name: '重試' }));
+  await user.click(getRole('button', { name: '重試' }));
   expect(await accountCard()).toBeInTheDocument();
 });
 
@@ -761,20 +765,20 @@ test('a roster read again after a transfer that fails no longer confirms the pro
   // The own row read as it is now confirms both fields the session lacks.
   await waitFor(() => expect(within(account).getByText('小葵', { selector: 'strong' })).toBeInTheDocument());
   confirmAnswer(true);
-  await user.click(screen.getByRole('button', { name: '轉移擁有權' }));
-  await user.click(screen.getByRole('button', { name: '確認轉移擁有權' }));
+  await user.click(getRole('button', { name: '轉移擁有權' }));
+  await user.click(getRole('button', { name: '確認轉移擁有權' }));
   expect(await screen.findByText('無法載入家庭成員，請再試一次。')).toBeInTheDocument();
 
   // The kept row is no base any more: each field is a stand-in until the family chooses it.
   await waitFor(() => expect(within(account).queryByText('小葵', { selector: 'strong' })).toBeNull());
-  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  await user.click(getRole('button', { name: '編輯個人資料' }, account));
   expect(within(account).getAllByText('無法確認原有資料，儲存後會套用到所有家庭。')).not.toHaveLength(0);
   expect(within(account).getByLabelText('顯示名稱')).toHaveValue('aoi.k');
-  await user.click(within(account).getByRole('button', { name: '儲存' }));
+  await user.click(getRole('button', { name: '儲存' }, account));
   expect(puts(server)).toHaveLength(0);
-  await user.click(within(account).getByRole('button', { name: '使用此名稱' }));
-  await user.click(within(account).getByRole('button', { name: '使用飯糰' }));
-  await user.click(within(account).getByRole('button', { name: '儲存' }));
+  await user.click(getRole('button', { name: '使用此名稱' }, account));
+  await user.click(getRole('button', { name: '使用飯糰' }, account));
+  await user.click(getRole('button', { name: '儲存' }, account));
   expect(await within(account).findByText('個人資料已儲存，已套用到所有家庭。')).toBeInTheDocument();
   expect(puts(server).map((call) => call.body)).toEqual([{ displayName: 'aoi.k', avatarId: 'onigiri' }]);
 });
@@ -792,20 +796,20 @@ test('a roster that disagrees about the role, or is read again, never lends the 
   const account = await accountCard();
   expect(await screen.findByText('無法載入家庭成員，請再試一次。')).toBeInTheDocument();
   await waitFor(() => expect(within(account).queryByText('小葵', { selector: 'strong' })).toBeNull());
-  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  await user.click(getRole('button', { name: '編輯個人資料' }, account));
   expect(within(account).getAllByText('無法確認原有資料，儲存後會套用到所有家庭。')).not.toHaveLength(0);
   expect(within(account).getByLabelText('顯示名稱')).toHaveValue('aoi.k');
 
   // While the roster is read again the kept row is still no base; the row read as it is now is.
   server.members.home = [ownRow('owner'), kazu];
-  await user.click(screen.getByRole('button', { name: '重新載入成員' }));
+  await user.click(getRole('button', { name: '重新載入成員' }));
   expect(within(account).getByText('正在確認個人資料…')).toBeInTheDocument();
-  expect(within(account).getByRole('button', { name: '儲存' })).toBeDisabled();
+  expect(getRole('button', { name: '儲存' }, account)).toBeDisabled();
   await act(async () => next!(json(server.members.home)));
   await waitFor(() => expect(within(account).queryByText('正在確認個人資料…')).toBeNull());
   expect(within(account).queryByText('無法確認原有資料，儲存後會套用到所有家庭。')).toBeNull();
   expect(within(account).getByLabelText('顯示名稱')).toHaveValue('小葵');
-  await user.click(within(account).getByRole('button', { name: '儲存' }));
+  await user.click(getRole('button', { name: '儲存' }, account));
   expect(await within(account).findByText('個人資料已儲存，已套用到所有家庭。')).toBeInTheDocument();
   expect(puts(server).map((call) => call.body)).toEqual([{ displayName: '小葵', avatarId: 'milk' }]);
 });
@@ -819,15 +823,15 @@ test('a portrait confirmed late moves the selection, and focus with it, unless t
   const user = userEvent.setup();
   render(<AuthApp />);
   const account = await accountCard();
-  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  await user.click(getRole('button', { name: '編輯個人資料' }, account));
   await user.tab();
-  expect(within(account).getByRole('radio', { name: '飯糰' })).toHaveFocus();
+  expect(getRole('radio', { name: '飯糰' }, account)).toHaveFocus();
   await act(async () => finish(json([ownRow('owner'), kazu])));
-  expect(within(account).getByRole('radio', { name: '鮮奶' })).toHaveFocus();
-  expect(within(account).getByRole('radio', { name: '鮮奶' })).toHaveAttribute('aria-checked', 'true');
+  expect(getRole('radio', { name: '鮮奶' }, account)).toHaveFocus();
+  expect(getRole('radio', { name: '鮮奶' }, account)).toHaveAttribute('aria-checked', 'true');
   await user.keyboard('{ArrowRight}');
-  expect(within(account).getByRole('radio', { name: '雞蛋' })).toHaveFocus();
-  await user.click(within(account).getByRole('button', { name: '儲存' }));
+  expect(getRole('radio', { name: '雞蛋' }, account)).toHaveFocus();
+  await user.click(getRole('button', { name: '儲存' }, account));
   expect(await within(account).findByText('個人資料已儲存，已套用到所有家庭。')).toBeInTheDocument();
   expect(puts(server)[0].body).toEqual({ displayName: '小葵', avatarId: 'egg' });
 });
@@ -841,14 +845,14 @@ test('a portrait picked before the own row arrives is kept, and so is a typed na
   const user = userEvent.setup();
   render(<AuthApp />);
   const account = await accountCard();
-  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
-  await user.click(within(account).getByRole('radio', { name: '番茄' }));
+  await user.click(getRole('button', { name: '編輯個人資料' }, account));
+  await user.click(getRole('radio', { name: '番茄' }, account));
   await user.clear(within(account).getByLabelText('顯示名稱'));
   await user.type(within(account).getByLabelText('顯示名稱'), '葵');
   await act(async () => finish(json([ownRow('owner'), kazu])));
-  expect(within(account).getByRole('radio', { name: '番茄' })).toHaveAttribute('aria-checked', 'true');
+  expect(getRole('radio', { name: '番茄' }, account)).toHaveAttribute('aria-checked', 'true');
   expect(within(account).getByLabelText('顯示名稱')).toHaveValue('葵');
-  await user.click(within(account).getByRole('button', { name: '儲存' }));
+  await user.click(getRole('button', { name: '儲存' }, account));
   expect(await within(account).findByText('個人資料已儲存，已套用到所有家庭。')).toBeInTheDocument();
   expect(puts(server)[0].body).toEqual({ displayName: '葵', avatarId: 'tomato' });
 });
@@ -858,7 +862,7 @@ test('the name field grows itself where field-sizing is missing, and leaves it t
   const user = userEvent.setup();
   render(<AuthApp />);
   const account = await accountCard();
-  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  await user.click(getRole('button', { name: '編輯個人資料' }, account));
   const field = within(account).getByLabelText<HTMLTextAreaElement>('顯示名稱');
   Object.defineProperty(field, 'scrollHeight', { configurable: true, value: 90 });
   act(() => { window.dispatchEvent(new Event('resize')); });
@@ -889,21 +893,21 @@ test('while the roster is read again after a transfer it stays on screen, but it
   const account = await accountCard();
   await waitFor(() => expect(within(account).getByText('小葵', { selector: 'strong' })).toBeInTheDocument());
   confirmAnswer(true);
-  await user.click(screen.getByRole('button', { name: '轉移擁有權' }));
-  await user.click(screen.getByRole('button', { name: '確認轉移擁有權' }));
+  await user.click(getRole('button', { name: '轉移擁有權' }));
+  await user.click(getRole('button', { name: '確認轉移擁有權' }));
   await waitFor(() => expect(next).toBeDefined());
 
   // The list stays, the account card waits for the read under way.
   expect(await ownListItem()).toBeInTheDocument();
   expect(within(account).queryByText('小葵', { selector: 'strong' })).toBeNull();
-  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  await user.click(getRole('button', { name: '編輯個人資料' }, account));
   expect(within(account).getByText('正在確認個人資料…')).toBeInTheDocument();
-  expect(within(account).getByRole('button', { name: '儲存' })).toBeDisabled();
+  expect(getRole('button', { name: '儲存' }, account)).toBeDisabled();
 
   await act(async () => next!(json([ownRow('member', { displayName: '小葵新', avatarId: 'egg' }), { ...kazu, role: 'owner' }])));
   await waitFor(() => expect(within(account).queryByText('正在確認個人資料…')).toBeNull());
   expect(within(account).getByLabelText('顯示名稱')).toHaveValue('小葵新');
-  await user.click(within(account).getByRole('button', { name: '儲存' }));
+  await user.click(getRole('button', { name: '儲存' }, account));
   expect(await within(account).findByText('個人資料已儲存，已套用到所有家庭。')).toBeInTheDocument();
   expect(puts(server).map((call) => call.body)).toEqual([{ displayName: '小葵新', avatarId: 'egg' }]);
 });
@@ -917,7 +921,7 @@ test('coming back to the household page never draws the account card with the ro
   render(<AuthApp />);
   const account = await accountCard();
   await waitFor(() => expect(within(account).getByText('小葵', { selector: 'strong' })).toBeInTheDocument());
-  await user.click(screen.getByRole('link', { name: '庫存' }));
+  await user.click(getRole('link', { name: '庫存' }));
   expect(location.pathname).toBe('/inventory');
   away = true;
 
@@ -929,13 +933,13 @@ test('coming back to the household page never draws the account card with the ro
   });
   const observer = new MutationObserver(record);
   observer.observe(document.body, { childList: true, subtree: true, characterData: true, characterDataOldValue: true });
-  await user.click(screen.getByRole('link', { name: '家庭' }));
+  await user.click(getRole('link', { name: '家庭' }));
   const back = await accountCard();
   record(observer.takeRecords());
   observer.disconnect();
   expect(drawn.some((text) => text.includes('小葵'))).toBe(false);
   expect(within(back).getByText('aoi.k', { selector: 'strong' })).toBeInTheDocument();
-  await user.click(within(back).getByRole('button', { name: '編輯個人資料' }));
+  await user.click(getRole('button', { name: '編輯個人資料' }, back));
   expect(within(back).getByText('正在確認個人資料…')).toBeInTheDocument();
 });
 
@@ -955,12 +959,12 @@ test('while permissions are checked after a refused write, the row read before c
   const account = await accountCard();
   await waitFor(() => expect(within(account).getByText('小葵', { selector: 'strong' })).toBeInTheDocument());
   confirmAnswer(true);
-  await user.click(screen.getByRole('button', { name: '移除成員' }));
-  await user.click(screen.getByRole('button', { name: '確認移除成員' }));
+  await user.click(getRole('button', { name: '移除成員' }));
+  await user.click(getRole('button', { name: '確認移除成員' }));
   expect(await screen.findByText('正在載入家庭…')).toBeInTheDocument();
   expect(within(account).queryByText('小葵', { selector: 'strong' })).toBeNull();
   // R2-01: nor can a profile be opened while the household list is checked.
-  expect(within(account).getByRole('button', { name: '編輯個人資料' })).toBeDisabled();
+  expect(getRole('button', { name: '編輯個人資料' }, account)).toBeDisabled();
 });
 
 test.each(['delete', 'create'] as const)('a %s answered after a permission check already opened the next household keeps that roster confirming the profile', async (write) => {
@@ -982,12 +986,12 @@ test.each(['delete', 'create'] as const)('a %s answered after a permission check
   const account = await accountCard();
   await screen.findByLabelText('目前家庭');
   if (write === 'delete') {
-    await user.click(screen.getByRole('button', { name: '刪除家庭' }));
-    await user.click(screen.getByRole('button', { name: '確認刪除家庭' }));
+    await user.click(getRole('button', { name: '刪除家庭' }));
+    await user.click(getRole('button', { name: '確認刪除家庭' }));
   } else {
-    await user.click(screen.getByRole('button', { name: '建立新家庭' }));
+    await user.click(getRole('button', { name: '建立新家庭' }));
     await user.type(screen.getByLabelText('家庭名稱'), '湖畔');
-    await user.click(screen.getByRole('button', { name: '建立家庭' }));
+    await user.click(getRole('button', { name: '建立家庭' }));
   }
   await waitFor(() => expect(finishWrite).toBeDefined());
 
@@ -1002,9 +1006,9 @@ test.each(['delete', 'create'] as const)('a %s answered after a permission check
   await waitFor(() => expect(within(account).getByText('小葵', { selector: 'strong' })).toBeInTheDocument());
   await act(async () => finishWrite());
 
-  await waitFor(() => expect(screen.getByRole('button', { name: '編輯個人資料' })).toBeEnabled());
+  await waitFor(() => expect(getRole('button', { name: '編輯個人資料' })).toBeEnabled());
   expect(within(account).getByText('小葵', { selector: 'strong' })).toBeInTheDocument();
-  await user.click(within(account).getByRole('button', { name: '編輯個人資料' }));
+  await user.click(getRole('button', { name: '編輯個人資料' }, account));
   expect(within(account).queryByText('正在確認個人資料…')).toBeNull();
   expect(screen.getByLabelText('目前家庭')).toHaveValue(write === 'delete' ? 'cottage' : 'new');
 });
@@ -1021,8 +1025,8 @@ async function sendWrite(server: ReturnType<typeof serve>, write: Write, answer:
   const pending = server.handle;
   server.handle = (call) => call.method === 'PUT' && call.path === writes[write].path ? answer() : pending?.(call);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole('button', { name: writes[write].open }));
-  await user.click(screen.getByRole('button', { name: '儲存' }));
+  await user.click(await findRole('button', { name: writes[write].open }));
+  await user.click(getRole('button', { name: '儲存' }));
   await waitFor(() => expect(puts(server, writes[write].path)).toHaveLength(1));
 }
 
@@ -1030,7 +1034,7 @@ test.each(Object.keys(writes) as Write[])('a %s answered 200 with a body that ca
   const server = serve();
   render(<AuthApp />);
   await accountCard();
-  await screen.findByRole('button', { name: '編輯角色標籤' });
+  await findRole('button', { name: '編輯角色標籤' });
   const events = countEvents();
   // R2-06: such a body says nothing about whether the write landed, so it is read back; somebody else's value is there.
   await sendWrite(server, write, () => {
@@ -1042,7 +1046,7 @@ test.each(Object.keys(writes) as Write[])('a %s answered 200 with a body that ca
   expect(await screen.findByText(writes[write].failure)).toBeInTheDocument();
   expect(server.calls.filter((call) => call.init?.cache === 'no-store' && call.method === 'GET')).not.toHaveLength(0);
   expect(puts(server, writes[write].path)).toHaveLength(1);
-  expect(screen.getByRole('button', { name: '重試' })).toBeEnabled();
+  expect(getRole('button', { name: '重試' })).toBeEnabled();
   expect(screen.queryByRole('heading', { name: '家庭設定需要網路連線' })).toBeNull();
   expect(events).toEqual({ unauthorized: 0, networkError: 0 });
 });
@@ -1079,11 +1083,11 @@ test.each((Object.keys(writes) as Write[]).flatMap((write) => [[write, '401'], [
     let fail!: (error: Error) => void;
     render(<AuthApp />);
     await accountCard();
-    await screen.findByRole('button', { name: '編輯角色標籤' });
+    await findRole('button', { name: '編輯角色標籤' });
     await sendWrite(server, write as Write, () => new Promise<Response>((resolve, reject) => { answer = resolve; fail = reject; }));
     act(() => { window.dispatchEvent(new Event(UNAUTHORIZED_EVENT)); });
     googleAs(server, () => ({ userId: 'kazu', email: 'kazu@example.com', canClaimLegacy: false, displayName: '阿和', avatarId: 'egg' }));
-    await userEvent.setup().click(await screen.findByRole('button', { name: '使用 Google 登入' }));
+    await userEvent.setup().click(await findRole('button', { name: '使用 Google 登入' }));
     const account = await accountCard();
     expect(within(account).getByText('kazu@example.com')).toBeInTheDocument();
     const events = countEvents();
@@ -1092,7 +1096,7 @@ test.each((Object.keys(writes) as Write[]).flatMap((write) => [[write, '401'], [
       else fail(new TypeError('Failed to fetch'));
     });
     expect(events).toEqual({ unauthorized: 0, networkError: 0 });
-    expect(screen.getByRole('heading', { name: '帳號' })).toBeInTheDocument();
+    expect(getRole('heading', { name: '帳號' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: '家庭設定需要網路連線' })).toBeNull();
   });
 
@@ -1112,11 +1116,11 @@ test.each(['401', 'network'])('a profile read after Google sign-in answered with
     ? new Promise<Response>((resolve, reject) => { answer = resolve; fail = reject; }) : google(call);
   const user = userEvent.setup();
   render(<AuthApp />);
-  await user.click(await screen.findByRole('button', { name: '使用 Google 登入' }));
+  await user.click(await findRole('button', { name: '使用 Google 登入' }));
   await accountCard();
   await waitFor(() => expect(answer).toBeDefined());
-  await user.click(screen.getByRole('button', { name: '登出' }));
-  await user.click(await screen.findByRole('button', { name: '使用 Google 登入' }));
+  await user.click(getRole('button', { name: '登出' }));
+  await user.click(await findRole('button', { name: '使用 Google 登入' }));
   const account = await accountCard();
   expect(within(account).getByText('kazu@example.com')).toBeInTheDocument();
   const events = countEvents();
@@ -1125,7 +1129,7 @@ test.each(['401', 'network'])('a profile read after Google sign-in answered with
     else fail(new TypeError('Failed to fetch'));
   });
   expect(events).toEqual({ unauthorized: 0, networkError: 0 });
-  expect(within(account).getByRole('button', { name: '編輯個人資料' })).toBeEnabled();
+  expect(getRole('button', { name: '編輯個人資料' }, account)).toBeEnabled();
   expect(screen.queryByRole('heading', { name: '家庭設定需要網路連線' })).toBeNull();
   expect(screen.queryByText('登入已過期，請重新登入。')).toBeNull();
 });
@@ -1139,7 +1143,7 @@ test('a profile read answered 200 with a body that is not a session is a failure
   server.handle = (call) => isProfileRead(call) && server.session ? json(null) : google(call);
   const events = countEvents();
   render(<AuthApp />);
-  await userEvent.setup().click(await screen.findByRole('button', { name: '使用 Google 登入' }));
+  await userEvent.setup().click(await findRole('button', { name: '使用 Google 登入' }));
   const account = await accountCard();
   expect(await within(account).findByText('無法載入個人資料，請再試一次。')).toBeInTheDocument();
   expect(events).toEqual({ unauthorized: 0, networkError: 0 });
@@ -1150,7 +1154,7 @@ test.each(['unreadable', 'another 2xx'])('a profile save whose %s answer comes a
   const server = serve();
   const finish = await sendProfile(server);
   act(() => { window.dispatchEvent(new Event(UNAUTHORIZED_EVENT)); });
-  expect(await screen.findByRole('heading', { name: '登入' })).toBeInTheDocument();
+  expect(await findRole('heading', { name: '登入' })).toBeInTheDocument();
   const sessionReads = () => server.calls.filter((call) => call.path === '/api/auth/session').length;
   const reads = sessionReads();
   const events = countEvents();

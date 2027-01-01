@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import AuthApp from './AuthApp';
+import { getRole, findRole } from './test/roles';
 
 const home = { id: 'home', name: '台中家', role: 'owner' };
 const cottage = { id: 'cottage', name: '台北家', role: 'member' };
@@ -52,12 +53,12 @@ test('an owner creates a shareable invitation and can revoke it after reopening 
   vi.stubGlobal('fetch', fetcher);
   const user = userEvent.setup();
   const firstVisit = render(<AuthApp />);
-  await user.click(await screen.findByRole('button', { name: '管理家庭邀請' }));
+  await user.click(await findRole('button', { name: '管理家庭邀請' }));
   const invitee = await screen.findByLabelText('受邀者的 Google Email');
   // The label spans the whole form grid so a full Gmail address fits instead of half the card.
   expect(invitee.closest('label')).toHaveClass('full');
   await user.type(invitee, 'family@gmail.com');
-  await user.click(screen.getByRole('button', { name: '建立邀請' }));
+  await user.click(getRole('button', { name: '建立邀請' }));
   expect(await screen.findByLabelText('邀請連結')).toHaveValue(new URL('/#invite=invitation-token', location.origin).href);
   expect(fetcher).toHaveBeenCalledWith('/api/households/home/invitations', expect.objectContaining({
     method: 'POST', body: JSON.stringify({ email: 'family@gmail.com' }),
@@ -65,10 +66,10 @@ test('an owner creates a shareable invitation and can revoke it after reopening 
   firstVisit.unmount();
 
   render(<AuthApp />);
-  await user.click(await screen.findByRole('button', { name: '管理家庭邀請' }));
+  await user.click(await findRole('button', { name: '管理家庭邀請' }));
   expect(await screen.findByText('family@gmail.com')).toBeInTheDocument();
   expect(screen.queryByLabelText('邀請連結')).toBeNull();
-  await user.click(screen.getByRole('button', { name: '撤銷邀請' }));
+  await user.click(getRole('button', { name: '撤銷邀請' }));
   await screen.findByText('目前沒有待處理的邀請。');
   expect(fetcher).toHaveBeenCalledWith('/api/households/home/invitations/invite-id', { method: 'DELETE' });
   await user.selectOptions(screen.getByLabelText('目前家庭'), cottage.id);
@@ -121,8 +122,8 @@ test('an invite survives Google sign-in and opens the newly joined household', a
   // The text and the button's container come in one commit, but GoogleButton puts the button in from an effect. When
   // that commit runs past React's time slice (a loaded machine), the effect waits for a later task while the text is
   // already found, so the button is waited for, not taken at once.
-  await user.click(await screen.findByRole('button', { name: '使用 Google 登入' }));
-  await user.click(await screen.findByRole('button', { name: '接受家庭邀請' }));
+  await user.click(await findRole('button', { name: '使用 Google 登入' }));
+  await user.click(await findRole('button', { name: '接受家庭邀請' }));
   expect(await screen.findByText('已加入台北家。')).toBeInTheDocument();
   expect(fetcher).toHaveBeenCalledWith('/api/households/invitations/redeem', expect.objectContaining({
     method: 'POST', body: JSON.stringify({ token: 'invitation-token' }),
@@ -131,7 +132,7 @@ test('an invite survives Google sign-in and opens the newly joined household', a
   expect(location.hash).toBe('');
   expect(location.search).toBe('?source=family');
   expect(screen.queryByRole('button', { name: '接受家庭邀請' })).toBeNull();
-  await user.click(screen.getByRole('link', { name: '家庭' }));
+  await user.click(getRole('link', { name: '家庭' }));
   expect(await screen.findByLabelText('目前家庭')).toHaveValue(cottage.id);
   expect(fetcher).toHaveBeenCalledWith('/api/households/cottage/members', expect.anything());
 });
@@ -165,11 +166,11 @@ test('an owner can retry failed invitation actions and revoke the active share l
   }));
   render(<AuthApp />);
   const user = userEvent.setup();
-  const manage = await screen.findByRole('button', { name: '管理家庭邀請' });
+  const manage = await findRole('button', { name: '管理家庭邀請' });
   await user.click(manage);
   expect(await screen.findByRole('alert')).toHaveTextContent('無法載入待處理的邀請');
   await user.click(manage);
-  const create = await screen.findByRole('button', { name: '建立邀請' });
+  const create = await findRole('button', { name: '建立邀請' });
   expect(create).toBeDisabled();
   await user.type(screen.getByLabelText('受邀者的 Google Email'), 'family@gmail.com');
   await user.click(create);
@@ -182,11 +183,11 @@ test('an owner can retry failed invitation actions and revoke the active share l
   await user.click(link);
   expect(link.selectionEnd).toBe(link.value.length);
   const previousRow = screen.getByText(existing.email).closest('li')!;
-  await user.click(within(previousRow).getByRole('button', { name: '撤銷邀請' }));
+  await user.click(getRole('button', { name: '撤銷邀請' }, previousRow));
   expect(screen.queryByText(existing.email)).toBeNull();
   expect(link).toBeInTheDocument();
 
-  const revoke = screen.getByRole('button', { name: '撤銷邀請' });
+  const revoke = getRole('button', { name: '撤銷邀請' });
   await user.click(revoke);
   expect(await screen.findByRole('alert')).toHaveTextContent('無法撤銷邀請');
   expect(link).toBeInTheDocument();
@@ -209,9 +210,9 @@ test('an unavailable invitation leaves the link in place so the user can switch 
   });
   vi.stubGlobal('fetch', fetcher);
   render(<AuthApp />);
-  await userEvent.click(await screen.findByRole('button', { name: '接受家庭邀請' }));
+  await userEvent.click(await findRole('button', { name: '接受家庭邀請' }));
   expect(await screen.findByText('無法接受家庭邀請，請確認連結與登入的 Google 帳號。')).toBeInTheDocument();
   expect(location.pathname + location.hash).toBe('/today#invite=invitation-token');
-  expect(screen.getByRole('heading', { name: '還沒有家庭' })).toBeInTheDocument();
+  expect(getRole('heading', { name: '還沒有家庭' })).toBeInTheDocument();
   expect(screen.queryByLabelText('目前家庭')).toBeNull();
 });

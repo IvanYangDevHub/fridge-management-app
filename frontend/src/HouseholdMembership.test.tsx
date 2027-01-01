@@ -6,6 +6,7 @@ import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, expect, test, vi } from 'vitest';
 import HouseholdApp from './HouseholdApp';
 import styles from './styles.css?raw';
+import { getRole, findRole } from './test/roles';
 
 const home = { id: 'home', name: '台中家', role: 'member' };
 const other = { id: 'other', name: '台北家', role: 'owner' };
@@ -45,23 +46,23 @@ test('a member can cancel leaving, retry a failure, and return to their other ho
   const user = userEvent.setup();
   renderHousehold();
 
-  const leave = await screen.findByRole('button', { name: '退出家庭' });
+  const leave = await findRole('button', { name: '退出家庭' });
   // A member reads the roster too, without any management control or rename.
   expect(await screen.findByText('kazu@gmail.com')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '移除成員' })).toBeNull();
   expect(screen.queryByRole('button', { name: '編輯家庭名稱' })).toBeNull();
   expect(screen.queryByRole('button', { name: '管理家庭成員' })).toBeNull();
   await user.click(leave);
-  expect(screen.getByRole('button', { name: '取消' })).toHaveFocus();
-  await user.click(screen.getByRole('button', { name: '取消' }));
+  expect(getRole('button', { name: '取消' })).toHaveFocus();
+  await user.click(getRole('button', { name: '取消' }));
   expect(leave).toHaveFocus();
   expect(fetcher.mock.calls.map(([path]) => path)).not.toContain('/api/households/home/members/me');
   await user.click(leave);
-  await user.click(screen.getByRole('button', { name: '確認退出家庭' }));
+  await user.click(getRole('button', { name: '確認退出家庭' }));
   expect(await screen.findByText('無法退出家庭，請再試一次。')).toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: '確認退出家庭' }));
+  await user.click(getRole('button', { name: '確認退出家庭' }));
 
-  expect(await screen.findByRole('button', { name: '管理家庭邀請' })).toBeInTheDocument();
+  expect(await findRole('button', { name: '管理家庭邀請' })).toBeInTheDocument();
   expect(screen.getByLabelText('目前家庭')).toHaveValue('other');
   expect(screen.getByLabelText('目前家庭')).toHaveFocus();
   expect(screen.queryByRole('option', { name: '台中家（成員）' })).toBeNull();
@@ -104,7 +105,7 @@ test('an owner manages the household roster, confirms removal, and loses owner c
   expect(await screen.findByText('無法載入家庭成員，請再試一次。')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '管理家庭成員' })).toBeNull();
   expect(screen.queryByRole('button', { name: '退出家庭' })).toBeNull();
-  await user.click(screen.getByRole('button', { name: '重新載入成員' }));
+  await user.click(getRole('button', { name: '重新載入成員' }));
   const list = await screen.findByRole('list');
   const ownerRow = (await within(list).findByText('owner@gmail.com')).closest('li')!;
   expect(within(ownerRow).getByText('小葵', { selector: 'strong' })).toBeInTheDocument();
@@ -118,18 +119,18 @@ test('an owner manages the household roster, confirms removal, and loses owner c
   expect(within(memberRow).getByText('阿和', { selector: 'strong' })).toBeInTheDocument();
   expect(within(memberRow).getByText('爸爸')).toHaveTextContent('角色標籤：爸爸');
   expect(within(memberRow).queryByText('你')).toBeNull();
-  await user.click(within(memberRow).getByRole('button', { name: '移除成員' }));
-  await user.click(screen.getByRole('button', { name: '確認移除成員' }));
+  await user.click(getRole('button', { name: '移除成員' }, memberRow));
+  await user.click(getRole('button', { name: '確認移除成員' }));
   expect(await screen.findByText('無法移除成員，請再試一次。')).toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: '確認移除成員' }));
+  await user.click(getRole('button', { name: '確認移除成員' }));
   expect(screen.queryByText('member@gmail.com')).toBeNull();
   expect(fetcher).toHaveBeenCalledWith(path + '/member', { method: 'DELETE' });
 
   const successorRow = screen.getByText('successor@gmail.com').closest('li')!;
-  await user.click(within(successorRow).getByRole('button', { name: '轉移擁有權' }));
+  await user.click(getRole('button', { name: '轉移擁有權' }, successorRow));
   expect(screen.getByText(/轉移.*successor@gmail.com/)).toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: '確認轉移擁有權' }));
-  expect(await screen.findByRole('button', { name: '退出家庭' })).toHaveFocus();
+  await user.click(getRole('button', { name: '確認轉移擁有權' }));
+  expect(await findRole('button', { name: '退出家庭' })).toHaveFocus();
   expect(screen.queryByRole('button', { name: '管理家庭邀請' })).toBeNull();
   expect(screen.queryByRole('button', { name: '轉移擁有權' })).toBeNull();
   expect(screen.queryByRole('button', { name: '移除成員' })).toBeNull();
@@ -176,15 +177,15 @@ test('only owners can confirm household deletion after seeing the backup notice'
   const picker = await screen.findByLabelText('目前家庭');
   expect(screen.queryByRole('button', { name: '刪除家庭' })).not.toBeInTheDocument();
   await user.selectOptions(picker, 'other');
-  const remove = screen.getByRole('button', { name: '刪除家庭' });
+  const remove = getRole('button', { name: '刪除家庭' });
   await user.click(remove);
   expect(screen.getByText(/備份保留期/)).toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: '取消' }));
+  await user.click(getRole('button', { name: '取消' }));
   expect(fetcher).not.toHaveBeenCalledWith('/api/households/other?confirm=true', expect.anything());
   await user.click(remove);
-  await user.click(screen.getByRole('button', { name: '確認刪除家庭' }));
+  await user.click(getRole('button', { name: '確認刪除家庭' }));
   expect(await screen.findByText('無法刪除家庭，請再試一次。')).toHaveAttribute('role', 'alert');
-  await user.click(screen.getByRole('button', { name: '確認刪除家庭' }));
+  await user.click(getRole('button', { name: '確認刪除家庭' }));
 
   expect(picker).toHaveValue('home');
   expect(screen.queryByRole('option', { name: '台北家（擁有者）' })).not.toBeInTheDocument();
@@ -222,8 +223,8 @@ test('member actions sit 8px apart and may wrap their labels, and the confirmati
     expect(getComputedStyle(row).flexWrap).toBe('wrap');
     // The portrait, name and e-mail keep at least 16rem; when the buttons no longer fit beside them they wrap below, right-aligned.
     expect(getComputedStyle(row.querySelector('.identity')!).flexBasis).toBe('16rem');
-    const remove = within(row).getByRole('button', { name: '移除成員' });
-    const transfer = within(row).getByRole('button', { name: '轉移擁有權' });
+    const remove = getRole('button', { name: '移除成員' }, row);
+    const transfer = getRole('button', { name: '轉移擁有權' }, row);
     const actions = remove.parentElement!;
     expect(actions).toHaveClass('member-actions');
     expect(transfer.parentElement).toBe(actions);
@@ -245,10 +246,10 @@ test('member actions sit 8px apart and may wrap their labels, and the confirmati
     expect(block).toHaveClass('confirm-block');
     // A long e-mail in the prompt used to push the page sideways at 320px and 375px.
     expect(getComputedStyle(prompt).overflowWrap).toBe('anywhere');
-    const confirm = screen.getByRole('button', { name: '確認移除成員' });
+    const confirm = getRole('button', { name: '確認移除成員' });
     const buttons = confirm.parentElement!;
     expect(buttons).toHaveClass('confirm-actions');
-    expect(within(buttons).getByRole('button', { name: '取消' })).toBeInTheDocument();
+    expect(getRole('button', { name: '取消' }, buttons)).toBeInTheDocument();
     expect(getComputedStyle(buttons).gap).toBe('var(--s2)');
     expect(getComputedStyle(buttons).justifyContent).not.toBe('flex-end');
   } finally { sheet.remove(); }

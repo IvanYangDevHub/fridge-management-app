@@ -7,6 +7,7 @@ import { FoodSheet } from './FoodSheet';
 import type { FoodItem } from './inventoryApi';
 import type { QueuedFood } from './addQueue';
 import styles from './styles.css?raw';
+import { getRole } from './test/roles';
 
 const item: FoodItem = { id: 'milk', name: '鮮奶', quantity: 2, unit: '瓶', location: 'fridge', category: 'dairy', expiresAt: null, createdAt: '2026-01-01', status: 'active', version: 1 };
 function setup(mode: 'add' | 'edit' = 'add', outcome: string = 'saved', failed: QueuedFood[] = [], current: FoodItem[] = [item], name?: string, editItem: FoodItem = item, strict = false) {
@@ -46,15 +47,15 @@ test('add form validates name and quantity, suggests known foods, honors user ch
   expect(screen.getByText('請輸入食材名稱')).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('食材名稱'), { target: { value: '鮮奶' } });
   expect(screen.getByText(/已依「鮮奶」帶入建議/)).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: /更多欄位/ }));
+  fireEvent.click(getRole('button', { name: /更多欄位/ }));
   expect(moreOpen.current).toBe(true);
   fireEvent.click(screen.getByLabelText('冷凍')); // user location overrides suggestion
   fireEvent.change(screen.getByLabelText('分類'), { target: { value: 'other' } });
   fireEvent.change(screen.getByLabelText('數量'), { target: { value: '0' } });
   submit();
   expect(screen.getByText('數量要大於 0')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '增加數量' }));
-  fireEvent.click(screen.getByRole('button', { name: '1 週' }));
+  fireEvent.click(getRole('button', { name: '增加數量' }));
+  fireEvent.click(getRole('button', { name: '1 週' }));
   fireEvent.change(screen.getByLabelText('食材名稱'), { target: { value: '  鮮奶  ' } });
   submit();
   expect(queue.add).toHaveBeenCalledWith(expect.objectContaining({ name: '鮮奶', quantity: 1, location: 'freezer', category: 'other', expiresAt: expect.any(String) }));
@@ -64,23 +65,23 @@ test('add form validates name and quantity, suggests known foods, honors user ch
 test('failed queued entries can be retried, put back, replaced, kept, or discarded on close', () => {
   const entry: QueuedFood = { key: 'k', item: { ...item, name: '壞掉的牛奶' }, status: 'failed', retried: false };
   const { queue, close, guard } = setup('add', 'saved', [entry]);
-  fireEvent.click(screen.getByRole('button', { name: '再試一次' }));
+  fireEvent.click(getRole('button', { name: '再試一次' }));
   expect(queue.retry).toHaveBeenCalled();
   fireEvent.change(screen.getByLabelText('食材名稱'), { target: { value: '新內容' } });
-  fireEvent.click(screen.getByRole('button', { name: '放回表單修改' }));
+  fireEvent.click(getRole('button', { name: '放回表單修改' }));
   expect(screen.getByText('目前輸入的內容會被取代')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '取消' }));
+  fireEvent.click(getRole('button', { name: '取消' }));
   expect(screen.getByLabelText('食材名稱')).toHaveValue('新內容');
-  fireEvent.click(screen.getByRole('button', { name: '放回表單修改' }));
-  fireEvent.click(screen.getByRole('button', { name: '取代' }));
+  fireEvent.click(getRole('button', { name: '放回表單修改' }));
+  fireEvent.click(getRole('button', { name: '取代' }));
   expect(queue.remove).toHaveBeenCalledWith('k');
   fireEvent.change(screen.getByLabelText('食材名稱'), { target: { value: '未存內容' } });
   expect(guard.current()).toBe(true);
-  fireEvent.click(screen.getByRole('button', { name: '關閉' }));
-  fireEvent.click(screen.getByRole('button', { name: '留下' }));
+  fireEvent.click(getRole('button', { name: '關閉' }));
+  fireEvent.click(getRole('button', { name: '留下' }));
   expect(screen.getByLabelText('食材名稱')).toHaveFocus();
-  fireEvent.click(screen.getByRole('button', { name: '關閉' }));
-  fireEvent.click(screen.getByRole('button', { name: '放棄並關閉' }));
+  fireEvent.click(getRole('button', { name: '關閉' }));
+  fireEvent.click(getRole('button', { name: '放棄並關閉' }));
   expect(queue.discardFailed).toHaveBeenCalled();
   expect(close).toHaveBeenCalled();
 });
@@ -98,7 +99,7 @@ test('editing saves changes, reports a failure, and resolves a family conflict b
   submit();
   expect(await screen.findByRole('alert')).toHaveTextContent('家人剛更新了這筆');
   expect(screen.getByText('3', { selector: 'td' })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '改用家人的版本' }));
+  fireEvent.click(getRole('button', { name: '改用家人的版本' }));
   expect(screen.queryByText('家人剛更新了這筆')).not.toBeInTheDocument();
   update.mockImplementationOnce(async () => 'saved');
   submit();
@@ -113,7 +114,7 @@ test('edit conflicts distinguish deleted items and allow readding the user versi
   submit();
   expect(await screen.findByText('這筆已經被家人刪除')).toBeInTheDocument();
   update.mockImplementationOnce(async () => 'saved');
-  fireEvent.click(screen.getByRole('button', { name: '用我的內容重新加入' }));
+  fireEvent.click(getRole('button', { name: '用我的內容重新加入' }));
   await waitFor(() => expect(lists.setToast).toHaveBeenCalledWith({ message: '庫存已儲存' }));
   expect(close).toHaveBeenCalled();
 });
@@ -122,7 +123,7 @@ test('custom expiry tolerates a rejected native picker and clearing the date sub
   const { queue } = setup();
   const date = document.querySelector('input[type="date"]') as HTMLInputElement;
   Object.defineProperty(date, 'showPicker', { configurable: true, value: () => { throw new Error('picker unavailable'); } });
-  fireEvent.click(screen.getByRole('button', { name: '自訂' }));
+  fireEvent.click(getRole('button', { name: '自訂' }));
   fireEvent.change(screen.getByLabelText('食材名稱'), { target: { value: '不建議日期的食品' } });
   fireEvent.change(date, { target: { value: '2026-12-20' } });
   fireEvent.change(date, { target: { value: '' } });
@@ -140,14 +141,14 @@ test('edit conflict can be resaved and unknown family location and category rema
   expect(await screen.findByRole('alert')).toHaveTextContent('家人剛更新了這筆');
   expect(screen.getByRole('alert')).toHaveTextContent('unknown');
   update.mockImplementationOnce(async () => 'saved');
-  fireEvent.click(screen.getByRole('button', { name: '用我的修改再存一次' }));
+  fireEvent.click(getRole('button', { name: '用我的修改再存一次' }));
   await waitFor(() => expect(close).toHaveBeenCalled());
 });
 
 test('add form handles blank names, invalid quantities, default location, and dialog close events', () => {
   const { queue, close, moreOpen } = setup();
-  fireEvent.click(screen.getByRole('button', { name: /更多欄位/ }));
-  expect(screen.getByRole('radio', { name: '冷藏' })).toBeChecked();
+  fireEvent.click(getRole('button', { name: /更多欄位/ }));
+  expect(getRole('radio', { name: '冷藏' })).toBeChecked();
   fireEvent.change(screen.getByLabelText('數量'), { target: { value: '' } });
   submit();
   expect(screen.getByText('請輸入食材名稱')).toBeInTheDocument();
@@ -157,9 +158,9 @@ test('add form handles blank names, invalid quantities, default location, and di
   expect(screen.getByText('數量要大於 0')).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('數量'), { target: { value: '2' } });
   expect(moreOpen.current).toBe(true);
-  fireEvent.click(screen.getByRole('button', { name: '關閉' }));
+  fireEvent.click(getRole('button', { name: '關閉' }));
   expect(screen.getByRole('alert')).toHaveTextContent('還沒加入');
-  fireEvent.click(screen.getByRole('button', { name: '放棄並關閉' }));
+  fireEvent.click(getRole('button', { name: '放棄並關閉' }));
   expect(close).toHaveBeenCalled();
   expect(queue.add).not.toHaveBeenCalled();
 });
@@ -180,9 +181,9 @@ test('custom date uses native picker when available and retry button can be clic
   const date = document.querySelector('input[type="date"]') as HTMLInputElement;
   const picker = vi.fn();
   Object.defineProperty(date, 'showPicker', { configurable: true, value: picker });
-  fireEvent.click(screen.getByRole('button', { name: '自訂' }));
+  fireEvent.click(getRole('button', { name: '自訂' }));
   expect(picker).toHaveBeenCalled();
-  fireEvent.click(screen.getByRole('button', { name: '再試一次' }));
+  fireEvent.click(getRole('button', { name: '再試一次' }));
   expect(queue.retry).toHaveBeenCalled();
 });
 
@@ -193,7 +194,7 @@ test('an untouched failed entry returns directly to the form and recent pills co
   const { queue } = setup('add', 'saved', entries);
   expect(screen.getByText('…還有 2 項')).toBeInTheDocument();
   expect(screen.getByRole('status')).toHaveTextContent('已加入 食材6');
-  fireEvent.click(screen.getByRole('button', { name: '食材7 沒加入' }));
+  fireEvent.click(getRole('button', { name: '食材7 沒加入' }));
   expect(screen.getByLabelText('食材名稱')).toHaveValue('食材7');
   expect(queue.remove).toHaveBeenCalledWith('k7');
   expect(screen.queryByText('目前輸入的內容會被取代')).not.toBeInTheDocument();
@@ -222,7 +223,7 @@ test('readding a deleted edit reports failure and keeps the editor open for retr
   submit();
   expect(await screen.findByText('這筆已經被家人刪除')).toBeInTheDocument();
   update.mockImplementationOnce(async () => 'failed');
-  fireEvent.click(screen.getByRole('button', { name: '用我的內容重新加入' }));
+  fireEvent.click(getRole('button', { name: '用我的內容重新加入' }));
   expect(await screen.findByText('沒有儲存成功，請再試一次。')).toBeInTheDocument();
   expect(close).not.toHaveBeenCalled();
 });
@@ -231,14 +232,14 @@ test('multiple failed additions show a bulk retry action and an edit panel keeps
   const failed = ['A', 'B'].map((name): QueuedFood => ({ key: name, item: { ...item, id: name, name }, status: 'failed', retried: false }));
   const { queue } = setup('add', 'saved', failed);
   expect(screen.getByText('有 2 筆沒有加入')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '全部再試一次' }));
+  fireEvent.click(getRole('button', { name: '全部再試一次' }));
   expect(queue.retry).toHaveBeenCalledOnce();
   cleanup();
 
   const { moreOpen } = setup('edit');
-  expect(screen.getByRole('button', { name: /更多欄位/ })).toHaveAttribute('aria-expanded', 'true');
-  fireEvent.click(screen.getByRole('button', { name: /更多欄位/ }));
-  expect(screen.getByRole('button', { name: /更多欄位/ })).toHaveAttribute('aria-expanded', 'false');
+  expect(getRole('button', { name: /更多欄位/ })).toHaveAttribute('aria-expanded', 'true');
+  fireEvent.click(getRole('button', { name: /更多欄位/ }));
+  expect(getRole('button', { name: /更多欄位/ })).toHaveAttribute('aria-expanded', 'false');
   expect(moreOpen.current).toBe(false);
 });
 
@@ -307,11 +308,11 @@ test('comparison fallback handles a cleared expiry on both saved versions', asyn
 
 test('under StrictMode, whose effects mount, clean up and mount again, saving an edit still finishes and closes the panel', async () => {
   const { close, lists } = setup('edit', 'saved', [], [item], undefined, item, true);
-  fireEvent.click(screen.getByRole('button', { name: '增加數量' }));
+  fireEvent.click(getRole('button', { name: '增加數量' }));
   submit();
   await waitFor(() => expect(close).toHaveBeenCalled());
   expect(lists.setToast).toHaveBeenCalledWith({ message: '庫存已儲存' });
-  expect(screen.getByRole('button', { name: '儲存變更' })).not.toBeDisabled();
+  expect(getRole('button', { name: '儲存變更' })).not.toBeDisabled();
 });
 
 test('without showModal, Escape closes an untouched panel and asks first when typed content would be lost', () => {
@@ -337,11 +338,11 @@ test('the date field appears only for "custom"; the other picks keep a one-line 
     expect(date).not.toBeVisible();
     expect(screen.getByText('未設定到期日')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: '自訂' }));
+    fireEvent.click(getRole('button', { name: '自訂' }));
     expect(date).toBeVisible();
     expect(date).toHaveFocus();
 
-    fireEvent.click(screen.getByRole('button', { name: '1 週' }));
+    fireEvent.click(getRole('button', { name: '1 週' }));
     expect(date).not.toBeVisible();
     expect(screen.getByText('12月25日（五），7 天後')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('食材名稱'), { target: { value: '白米' } });
@@ -356,7 +357,7 @@ test('a suggestion that matches no quick pick (eggs, 21 days) counts as "custom"
   try {
     setup();
     fireEvent.change(screen.getByLabelText('食材名稱'), { target: { value: '雞蛋' } });
-    expect(screen.getByRole('button', { name: '自訂' })).toHaveAttribute('aria-pressed', 'true');
+    expect(getRole('button', { name: '自訂' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByLabelText('到期日', { selector: 'input' })).toBeVisible();
     expect(screen.getByLabelText('到期日', { selector: 'input' })).toHaveValue('2027-01-08');
   } finally { vi.useRealTimers(); }
@@ -370,7 +371,7 @@ test('an edit whose date is not a quick pick opens with the date field shown', (
 
 test('the unit is chosen under "more fields" while the quantity beside the name shows it, and the summary lists a changed amount', () => {
   setup();
-  const more = screen.getByRole('button', { name: /更多欄位/ });
+  const more = getRole('button', { name: /更多欄位/ });
   const moreFields = document.getElementById(more.getAttribute('aria-controls')!)!;
   expect(moreFields).toContainElement(screen.getByLabelText('單位'));
   expect(screen.getByLabelText('數量')).toHaveAccessibleDescription('單位：份');
@@ -380,7 +381,7 @@ test('the unit is chosen under "more fields" while the quantity beside the name 
   fireEvent.change(screen.getByLabelText('單位'), { target: { value: '瓶' } });
   expect(screen.getByLabelText('數量')).toHaveAccessibleDescription('單位：瓶');
   expect(more).toHaveTextContent(/^更多欄位1 瓶 · 冷藏 · 其他$/);
-  fireEvent.click(screen.getByRole('button', { name: '增加數量' }));
+  fireEvent.click(getRole('button', { name: '增加數量' }));
   expect(more).toHaveTextContent(/^更多欄位2 瓶 · 冷藏 · 其他$/);
 });
 
@@ -391,12 +392,12 @@ test('an invalid quantity is reported beside the name without opening "more fiel
   submit();
   expect(screen.getByText('數量要大於 0')).toBeVisible();
   expect(screen.getByLabelText('數量')).toHaveFocus();
-  expect(screen.getByRole('button', { name: /更多欄位/ })).toHaveAttribute('aria-expanded', 'false');
+  expect(getRole('button', { name: /更多欄位/ })).toHaveAttribute('aria-expanded', 'false');
 });
 
 test('the edit panel\'s summary always shows the amount', () => {
   setup('edit');
-  expect(screen.getByRole('button', { name: /更多欄位/ })).toHaveTextContent(/^更多欄位2 瓶 · 冷藏 · 乳製品$/);
+  expect(getRole('button', { name: /更多欄位/ })).toHaveTextContent(/^更多欄位2 瓶 · 冷藏 · 乳製品$/);
 });
 
 /** A phone window (iPhone 17 Pro, 402 × 874) whose visual viewport a test can shrink and move like the iOS keyboard does. */
@@ -470,11 +471,11 @@ test('with the keyboard open, the focused field is scrolled into the panel\'s vi
     expect(scrolled.mock.contexts.at(-1)).toContainElement(screen.getByLabelText('食材名稱'));
     expect(scrolled).toHaveBeenLastCalledWith({ block: 'nearest' });
 
-    fireEvent.click(screen.getByRole('button', { name: '自訂' }));
+    fireEvent.click(getRole('button', { name: '自訂' }));
     expect(scrolled.mock.contexts.at(-1)).toContainElement(screen.getByLabelText('到期日', { selector: 'input' }));
 
     // A control outside any field block, like the close button, is scrolled into view by itself.
-    const closeButton = screen.getByRole('button', { name: '關閉' });
+    const closeButton = getRole('button', { name: '關閉' });
     closeButton.focus();
     expect(scrolled.mock.contexts.at(-1)).toBe(closeButton);
   } finally {
@@ -554,7 +555,7 @@ test('the "more fields" summary stays on one line and ends in "…" when it does
   document.head.append(sheet);
   try {
     setup('edit');
-    const toggle = screen.getByRole('button', { name: /更多欄位/ });
+    const toggle = getRole('button', { name: /更多欄位/ });
     // At 320px "125 公克 · 冷藏 · 乳製品" broke "品" onto a second line.
     const summary = getComputedStyle(toggle.querySelector('.muted')!);
     expect(summary.whiteSpace).toBe('nowrap');
@@ -576,7 +577,7 @@ test('the custom date field is a fixed 11.25rem (180px), not stretched across th
   try {
     for (const mode of ['add', 'edit'] as const) {
       setup(mode);
-      fireEvent.click(screen.getByRole('button', { name: '自訂' }));
+      fireEvent.click(getRole('button', { name: '自訂' }));
       const date = screen.getByLabelText('到期日', { selector: 'input' });
       expect(date).toBeVisible();
       // `auto`/`fit-content` shrink the native field to 57.6px in WebKit, so the width is a fixed rem that still fits a narrow panel.
@@ -601,12 +602,12 @@ test('under "more fields" unit and category share one row, left and right, above
   try {
     for (const mode of ['add', 'edit'] as const) {
       setup(mode);
-      const toggle = screen.getByRole('button', { name: /更多欄位/ });
+      const toggle = getRole('button', { name: /更多欄位/ });
       if (toggle.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle); // the edit panel opens with it expanded
       expect(toggle).toHaveAttribute('aria-expanded', 'true');
       const unit = screen.getByLabelText('單位');
       const category = screen.getByLabelText('分類');
-      const location = screen.getByRole('group', { name: /保存位置/ });
+      const location = getRole('group', { name: /保存位置/ });
       const pair = unit.closest('.more-pair')!;
       expect(pair).not.toBeNull();
       expect(category.closest('.more-pair')).toBe(pair);

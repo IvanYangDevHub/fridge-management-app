@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
@@ -8,6 +8,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import App from './App';
 import { Shell, useLists } from './Shell';
 import type { ShoppingItem } from './shoppingApi';
+import { getRole, findRole } from './test/roles';
 
 const listPath = '/api/households/home/shopping';
 const food = { id: 'milk', name: '牛奶', location: 'fridge', category: 'dairy', quantity: 1, unit: '瓶' };
@@ -25,7 +26,7 @@ function HouseholdLists() {
 }
 const renderAt = (path: string, ui: ReactNode = <HouseholdLists />) =>
   render(<RouterProvider router={createMemoryRouter([{ path: '*', element: ui }], { initialEntries: [path] })} />);
-const openTab = (name: string) => userEvent.click(screen.getByRole('link', { name }));
+const openTab = (name: string) => userEvent.click(getRole('link', { name }));
 
 afterEach(() => {
   cleanup();
@@ -48,27 +49,27 @@ test('recipe additions, checkoffs and removals use individual shopping items and
   vi.stubGlobal('fetch', fetcher);
   renderAt('/today');
 
-  await userEvent.click(await screen.findByRole('button', { name: /鮮奶濃湯/ }));
-  await userEvent.click(screen.getByRole('button', { name: '加入採買清單（1 項）' }));
+  await userEvent.click(await findRole('button', { name: /鮮奶濃湯/ }));
+  await userEvent.click(getRole('button', { name: '加入採買清單（1 項）' }));
   expect(await screen.findByText('已把 1 項加入採買清單')).toBeInTheDocument();
   await openTab('採買');
-  const checked = screen.getByRole('checkbox', { name: '鹽' });
-  expect(await screen.findByRole('checkbox', { name: '洋蔥' })).not.toBeChecked();
+  const checked = getRole('checkbox', { name: '鹽' });
+  expect(await findRole('checkbox', { name: '洋蔥' })).not.toBeChecked();
   expect(fetcher).toHaveBeenCalledWith(listPath, expect.objectContaining({
     method: 'POST', body: JSON.stringify({ name: '洋蔥', completed: false }),
   }));
 
   await userEvent.click(checked);
-  expect(screen.getByRole('checkbox', { name: '鹽' })).toBeChecked();
+  expect(getRole('checkbox', { name: '鹽' })).toBeChecked();
   expect(screen.getByText('已買到 1')).toBeInTheDocument();
   expect(fetcher).toHaveBeenCalledWith(saltPath, expect.objectContaining({
     method: 'PUT', body: JSON.stringify({ name: '鹽', completed: true, version: 1 }),
   }));
 
-  await userEvent.click(screen.getByRole('button', { name: '移除 鹽' }));
+  await userEvent.click(getRole('button', { name: '移除 鹽' }));
   expect(fetcher).toHaveBeenCalledWith(saltPath + '&version=2', expect.objectContaining({ method: 'DELETE' }));
   expect(screen.queryByRole('checkbox', { name: '鹽' })).not.toBeInTheDocument();
-  expect(screen.getByRole('checkbox', { name: '洋蔥' })).toBeInTheDocument();
+  expect(getRole('checkbox', { name: '洋蔥' })).toBeInTheDocument();
 });
 
 test('the visible shopping list picks up someone else’s change on the next poll', async () => {
@@ -81,14 +82,14 @@ test('the visible shopping list picks up someone else’s change on the next pol
   });
   vi.stubGlobal('fetch', fetcher);
   await act(async () => { renderAt('/shopping'); });
-  expect(screen.getByRole('checkbox', { name: '鹽' })).not.toBeChecked();
+  expect(getRole('checkbox', { name: '鹽' })).not.toBeChecked();
 
   shopping = [{ ...salt, completed: true, version: 2 }, onion];
   await act(async () => { await vi.advanceTimersByTimeAsync(14_999); });
   expect(screen.queryByRole('checkbox', { name: '洋蔥' })).not.toBeInTheDocument();
   await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-  expect(screen.getByRole('checkbox', { name: '鹽' })).toBeChecked();
-  expect(screen.getByRole('checkbox', { name: '洋蔥' })).toBeInTheDocument();
+  expect(getRole('checkbox', { name: '鹽' })).toBeChecked();
+  expect(getRole('checkbox', { name: '洋蔥' })).toBeInTheDocument();
 });
 
 test('a stale shopping edit reloads the family list and the user can retry with the new version', async () => {
@@ -109,12 +110,12 @@ test('a stale shopping edit reloads the family list and the user can retry with 
   });
   vi.stubGlobal('fetch', fetcher);
   renderAt('/shopping');
-  await userEvent.click(await screen.findByRole('checkbox', { name: '鹽' }));
+  await userEvent.click(await findRole('checkbox', { name: '鹽' }));
   expect(await screen.findByText(/已重新載入/)).toBeInTheDocument();
-  const reloaded = screen.getByRole('checkbox', { name: '海鹽' });
+  const reloaded = getRole('checkbox', { name: '海鹽' });
   expect(reloaded).not.toBeChecked();
   await userEvent.click(reloaded);
-  expect(screen.getByRole('checkbox', { name: '海鹽' })).toBeChecked();
+  expect(getRole('checkbox', { name: '海鹽' })).toBeChecked();
   expect(fetcher).toHaveBeenCalledWith(itemPath, expect.objectContaining({
     method: 'PUT', body: JSON.stringify({ name: '海鹽', completed: true, version: 2 }),
   }));
@@ -138,21 +139,21 @@ test('retrying recipe additions after a partial failure keeps the committed item
   });
   vi.stubGlobal('fetch', fetcher);
   renderAt('/today');
-  await userEvent.click(await screen.findByRole('button', { name: /鮮奶濃湯/ }));
-  await userEvent.click(screen.getByRole('button', { name: '加入採買清單（2 項）' }));
+  await userEvent.click(await findRole('button', { name: /鮮奶濃湯/ }));
+  await userEvent.click(getRole('button', { name: '加入採買清單（2 項）' }));
   expect(await screen.findByText('只加入了 1 項：洋蔥')).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: '加入剩下 1 項' })).toHaveFocus();
+  await waitFor(() => expect(getRole('button', { name: '加入剩下 1 項' })).toHaveFocus());
   expect(screen.queryByText(/加入採買清單$/, { selector: '[role=status] *' })).not.toBeInTheDocument();
   await openTab('採買');
-  expect(await screen.findByRole('checkbox', { name: '洋蔥' })).toBeInTheDocument();
+  expect(await findRole('checkbox', { name: '洋蔥' })).toBeInTheDocument();
   expect(screen.queryByRole('checkbox', { name: '鹽' })).not.toBeInTheDocument();
 
   await openTab('今天');
-  await userEvent.click(await screen.findByRole('button', { name: /鮮奶濃湯/ }));
-  await userEvent.click(screen.getByRole('button', { name: '加入採買清單（1 項）' }));
+  await userEvent.click(await findRole('button', { name: /鮮奶濃湯/ }));
+  await userEvent.click(getRole('button', { name: '加入採買清單（1 項）' }));
   expect(await screen.findByText('已把 1 項加入採買清單')).toBeInTheDocument();
   await openTab('採買');
-  expect(await screen.findByRole('checkbox', { name: '鹽' })).toBeInTheDocument();
+  expect(await findRole('checkbox', { name: '鹽' })).toBeInTheDocument();
   expect(screen.getAllByRole('checkbox', { name: '洋蔥' })).toHaveLength(1);
 });
 
@@ -167,7 +168,7 @@ test('pairing-code shopping still writes the full list through the original API'
   });
   vi.stubGlobal('fetch', fetcher);
   renderAt('/shopping', <App />);
-  await userEvent.click(await screen.findByRole('button', { name: '移除 鹽' }));
+  await userEvent.click(await findRole('button', { name: '移除 鹽' }));
   expect(await screen.findByText('採買清單已儲存')).toBeInTheDocument();
   expect(fetcher).toHaveBeenCalledWith('/api/shopping', expect.objectContaining({
     method: 'PUT', body: '[]',

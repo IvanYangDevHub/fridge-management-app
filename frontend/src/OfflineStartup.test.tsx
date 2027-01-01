@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import AuthApp from './AuthApp';
 import { UNAUTHORIZED_EVENT } from './network';
+import { getRole } from './test/roles';
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
 const empty = (status: number) => new Response(null, { status });
@@ -72,7 +73,7 @@ async function signInAgain(server: ReturnType<typeof serve>, initialize: ReturnT
   expect(initialize).not.toHaveBeenCalledWith(expect.objectContaining({ client_id: '' }));
   server.handle = (path) => path === '/api/auth/google'
     ? json({ userId: 'alice', email: 'alice@gmail.com', canClaimLegacy: false, displayName: 'Alice', avatarId: 'milk' }) : undefined;
-  fireEvent.click(screen.getByRole('button', { name: '使用 Google 登入' }));
+  fireEvent.click(getRole('button', { name: '使用 Google 登入' }));
   await settle();
   expect(server.calls).toContain('POST /api/auth/google');
   expect(screen.getByText('鮮奶', { selector: 'strong' })).toBeInTheDocument();
@@ -89,7 +90,7 @@ const cache = (inventory?: unknown[], shopping?: unknown[]) => JSON.stringify({
   v: 1, ...(inventory && { inventory, inventoryFetchedAt: at }), ...(shopping && { shopping, shoppingFetchedAt: at + 60_000 }),
 });
 const openTab = async (name: string) => {
-  fireEvent.click(screen.getByRole('link', { name }));
+  fireEvent.click(getRole('link', { name }));
   await settle();
 };
 const bar = () => document.getElementById('offline-status');
@@ -130,13 +131,13 @@ test('opened offline with a cached household, the lists show with the last updat
   expect(screen.getByText('鮮奶', { selector: 'strong' })).toBeInTheDocument();
   expect(bar()).toHaveTextContent('離線模式・最後更新 今天 14:32目前僅供瀏覽，連線後可編輯');
   expect(bar()!.querySelector('time')).toHaveAttribute('datetime', expect.stringMatching(/^2026-12-20T14:32:00[+-]\d\d:\d\d$/));
-  expect(screen.getByRole('link', { name: '台中家' })).toBeInTheDocument();
+  expect(getRole('link', { name: '台中家' })).toBeInTheDocument();
   // The side bar has no email: the hint never stores one.
   expect(document.querySelector('.side-foot')).toHaveTextContent(/^台中家$/);
   await openTab('採買');
   expect(screen.getByText('鹽')).toBeInTheDocument();
   await openTab('家庭');
-  expect(screen.getByRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
+  expect(getRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
   expect(screen.getByText('可以先到「今天」「庫存」「採買」瀏覽上次的清單。')).toBeInTheDocument();
   expect(bar()).toBeNull();
   expect(screen.queryByText('alice-member@gmail.com')).not.toBeInTheDocument();
@@ -152,14 +153,14 @@ test('opened offline without cached lists, each list page offers a retry that ne
   history.replaceState(null, '', '/today');
   render(<AuthApp />);
   await settle();
-  expect(screen.getByRole('heading', { name: '今天' })).toBeInTheDocument();
-  expect(screen.getByRole('heading', { name: '目前沒有網路' })).toBeInTheDocument();
+  expect(getRole('heading', { name: '今天' })).toBeInTheDocument();
+  expect(getRole('heading', { name: '目前沒有網路' })).toBeInTheDocument();
   expect(screen.getByText('本機還沒有可以瀏覽的清單資料。連線後會自動載入。')).toBeInTheDocument();
   expect(bar()).toBeNull();
   expect(document.querySelector('.fab')).toBeNull();
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 
-  const retry = screen.getByRole('button', { name: '重試' });
+  const retry = getRole('button', { name: '重試' });
   retry.focus();
   fireEvent.click(retry);
   expect(retry).toHaveTextContent('重試中…');
@@ -173,7 +174,7 @@ test('opened offline without cached lists, each list page offers a retry that ne
   fireEvent.click(retry);
   await settle();
   await tick(600);
-  expect(screen.getByRole('heading', { name: '今天' })).toHaveFocus();
+  expect(getRole('heading', { name: '今天' })).toHaveFocus();
   expect(screen.queryByRole('heading', { name: '目前沒有網路' })).not.toBeInTheDocument();
   expect(document.querySelector('.summary-line')).toHaveTextContent('1項庫存');
   expect(document.querySelector('.side-foot')).toHaveTextContent('台中家alice@gmail.com');
@@ -189,11 +190,11 @@ test('with only the inventory cached, the inventory shows and the shopping page 
   serve().offline = true;
   render(<AuthApp />);
   await settle();
-  expect(screen.getByRole('heading', { name: '庫存' }).nextElementSibling).toHaveTextContent('1 項');
+  expect(getRole('heading', { name: '庫存' }).nextElementSibling).toHaveTextContent('1 項');
   expect(bar()).toHaveTextContent('最後更新 今天 14:32');
   await openTab('採買');
-  expect(screen.getByRole('heading', { name: '目前沒有網路' })).toBeInTheDocument();
-  expect(screen.getByRole('heading', { name: '採買清單' }).nextElementSibling).toBeEmptyDOMElement();
+  expect(getRole('heading', { name: '目前沒有網路' })).toBeInTheDocument();
+  expect(getRole('heading', { name: '採買清單' }).nextElementSibling).toBeEmptyDOMElement();
 });
 
 test('with only the shopping list cached, today and inventory explain while shopping shows', async () => {
@@ -202,8 +203,8 @@ test('with only the shopping list cached, today and inventory explain while shop
   serve().offline = true;
   render(<AuthApp />);
   await settle();
-  expect(screen.getByRole('heading', { name: '目前沒有網路' })).toBeInTheDocument();
-  expect(screen.getByRole('heading', { name: '庫存' }).nextElementSibling).toBeEmptyDOMElement();
+  expect(getRole('heading', { name: '目前沒有網路' })).toBeInTheDocument();
+  expect(getRole('heading', { name: '庫存' }).nextElementSibling).toBeEmptyDOMElement();
   await openTab('採買');
   expect(screen.getByText('鹽')).toBeInTheDocument();
   expect(bar()).toHaveTextContent('最後更新 今天 14:33');
@@ -216,7 +217,7 @@ test('another account\'s or household\'s cache is never shown', async () => {
   serve().offline = true;
   render(<AuthApp />);
   await settle();
-  expect(screen.getByRole('heading', { name: '目前沒有網路' })).toBeInTheDocument();
+  expect(getRole('heading', { name: '目前沒有網路' })).toBeInTheDocument();
   expect(screen.queryByText('雞蛋')).not.toBeInTheDocument();
 });
 
@@ -240,7 +241,7 @@ test('an expired session clears the hint and every cached list and cannot be byp
   serve().session = 401;
   render(<AuthApp />);
   await settle();
-  expect(screen.getByRole('heading', { name: '登入' })).toBeInTheDocument();
+  expect(getRole('heading', { name: '登入' })).toBeInTheDocument();
   expect(localStorage.length).toBe(0);
 });
 
@@ -293,7 +294,7 @@ test('phase one offline: the pairing form becomes the household notice, and the 
   await act(async () => { window.dispatchEvent(new Event('offline')); });
   expect(bar()).toHaveTextContent('離線模式・最後更新 今天 18:00');
   await openTab('家庭');
-  expect(screen.getByRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
+  expect(getRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
   expect(screen.queryByLabelText('家庭配對碼')).not.toBeInTheDocument();
   expect(localStorage.length).toBe(0);
   offline = false;
@@ -390,7 +391,7 @@ test('coming back online to an app opened offline checks the session, then reads
   expect(document.querySelector('.side-foot')).toHaveTextContent('台中家alice@gmail.com');
   await openTab('家庭');
   expect(screen.getByLabelText('目前家庭')).toHaveValue('home');
-  const account = screen.getByRole('heading', { name: '帳號' }).closest('section')!;
+  const account = getRole('heading', { name: '帳號' }).closest('section')!;
   expect(within(account).getByText('alice@gmail.com')).toBeInTheDocument();
   expect(within(account).getByText('Alice', { selector: 'strong' })).toBeInTheDocument();
 });
@@ -406,7 +407,7 @@ test('coming back to an app opened offline: the hinted household stays open when
   server.offline = false;
   await act(async () => { window.dispatchEvent(new Event('online')); });
   await settle();
-  expect(screen.getByRole('link', { name: '台北家' })).toBeInTheDocument();
+  expect(getRole('link', { name: '台北家' })).toBeInTheDocument();
   expect(localStorage.getItem(cacheKey('alice', 'cottage'))).not.toBeNull();
 });
 
@@ -416,7 +417,7 @@ test('coming back with an expired session goes to sign-in and clears everything'
   server.session = 401;
   await act(async () => { window.dispatchEvent(new Event('online')); });
   await settle();
-  expect(screen.getByRole('heading', { name: '登入' })).toBeInTheDocument();
+  expect(getRole('heading', { name: '登入' })).toBeInTheDocument();
   expect(localStorage.length).toBe(0);
 });
 
@@ -457,9 +458,9 @@ test('signing out clears the hint and every cached list', async () => {
   render(<AuthApp />);
   await settle();
   expect(localStorage.length).toBe(2);
-  fireEvent.click(screen.getByRole('button', { name: '登出' }));
+  fireEvent.click(getRole('button', { name: '登出' }));
   await settle();
-  expect(screen.getByRole('heading', { name: '登入' })).toBeInTheDocument();
+  expect(getRole('heading', { name: '登入' })).toBeInTheDocument();
   expect(localStorage.length).toBe(0);
 });
 
@@ -468,8 +469,8 @@ test('deleting the account clears the hint and every cached list', async () => {
   history.replaceState(null, '', '/household');
   render(<AuthApp />);
   await settle();
-  fireEvent.click(screen.getByRole('button', { name: '刪除個人帳號' }));
-  fireEvent.click(screen.getByRole('button', { name: '確認刪除個人帳號' }));
+  fireEvent.click(getRole('button', { name: '刪除個人帳號' }));
+  fireEvent.click(getRole('button', { name: '確認刪除個人帳號' }));
   await settle();
   expect(screen.getByText('已刪除鮮日子帳號。')).toBeInTheDocument();
   expect(localStorage.length).toBe(0);
@@ -483,7 +484,7 @@ test('any app request answered 401 ends the session and clears everything', asyn
   server.handle = (path) => path.endsWith('/inventory') ? empty(401) : undefined;
   await tick(15_000);
   await settle();
-  expect(screen.getByRole('heading', { name: '登入' })).toBeInTheDocument();
+  expect(getRole('heading', { name: '登入' })).toBeInTheDocument();
   expect(screen.getByText('登入已過期，請重新登入。')).toBeInTheDocument();
   expect(localStorage.length).toBe(0);
 });
@@ -507,7 +508,7 @@ test('without any household nothing is kept for offline', async () => {
   server.households = [];
   render(<AuthApp />);
   await settle();
-  expect(screen.getByRole('heading', { name: '還沒有家庭' })).toBeInTheDocument();
+  expect(getRole('heading', { name: '還沒有家庭' })).toBeInTheDocument();
   expect(localStorage.length).toBe(0);
 });
 
@@ -531,10 +532,10 @@ test('a household list that cannot be reached without a hint says so instead of 
   server.handle = (path) => { if (path === '/api/households') throw new TypeError('Failed to fetch'); return undefined; };
   render(<AuthApp />);
   await settle();
-  expect(screen.getByRole('heading', { name: '目前沒有網路' })).toBeInTheDocument();
+  expect(getRole('heading', { name: '目前沒有網路' })).toBeInTheDocument();
   expect(screen.queryByRole('heading', { name: '還沒有家庭' })).not.toBeInTheDocument();
   server.handle = undefined;
-  fireEvent.click(screen.getByRole('button', { name: '重試' }));
+  fireEvent.click(getRole('button', { name: '重試' }));
   await settle();
   await tick(600);
   expect(screen.getByText('鮮奶', { selector: 'strong' })).toBeInTheDocument();
@@ -546,13 +547,13 @@ test('the household page offline unmounts every private section at once and come
   render(<AuthApp />);
   await settle();
   expect(screen.getByText('alice-member@gmail.com')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '編輯角色標籤' }));
+  fireEvent.click(getRole('button', { name: '編輯角色標籤' }));
   fireEvent.change(screen.getByLabelText('我的角色標籤'), { target: { value: '草稿稱呼' } });
   expect(screen.getByLabelText('我的角色標籤')).toHaveFocus();
 
   server.offline = true;
   await act(async () => { window.dispatchEvent(new Event('offline')); });
-  const guide = screen.getByRole('heading', { name: '家庭設定需要網路連線' });
+  const guide = getRole('heading', { name: '家庭設定需要網路連線' });
   expect(guide).toHaveFocus();
   const main = screen.getByRole('main');
   for (const gone of ['alice-member@gmail.com', 'alice@gmail.com', 'Google 帳號', 'LINE 到期提醒', '邀請家人', '目前家庭']) {
@@ -563,10 +564,10 @@ test('the household page offline unmounts every private section at once and come
   expect(document.querySelector('.side-foot')).toHaveTextContent('台中家alice@gmail.com');
   expect(screen.queryByLabelText('目前家庭')).not.toBeInTheDocument();
   expect(screen.queryByRole('heading', { name: '帳號' })).not.toBeInTheDocument();
-  expect(screen.getByRole('heading', { name: '家庭' })).toBeInTheDocument();
-  expect(screen.getByRole('navigation', { name: '主要導覽' })).toBeInTheDocument();
+  expect(getRole('heading', { name: '家庭' })).toBeInTheDocument();
+  expect(getRole('navigation', { name: '主要導覽' })).toBeInTheDocument();
 
-  const retry = screen.getByRole('button', { name: '重試' });
+  const retry = getRole('button', { name: '重試' });
   fireEvent.click(retry);
   await settle();
   await tick(600);
@@ -595,7 +596,7 @@ test('a household section request that cannot reach the server closes the househ
   };
   render(<AuthApp />);
   await settle();
-  expect(screen.getByRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
+  expect(getRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
   expect(screen.queryByText('alice@gmail.com', { selector: 'main *' })).not.toBeInTheDocument();
 });
 
@@ -612,7 +613,7 @@ test('a server error when the household page comes back shows the household bann
   await settle();
   expect(within(screen.getByRole('alert')).getByText('無法載入家庭')).toBeInTheDocument();
   server.householdsStatus = 200;
-  fireEvent.click(screen.getByRole('button', { name: '重試' }));
+  fireEvent.click(getRole('button', { name: '重試' }));
   await settle();
   expect(screen.getByLabelText('目前家庭')).toHaveValue('home');
 });
@@ -625,24 +626,24 @@ test('entering the household page offline sends no household request', async () 
   await act(async () => { window.dispatchEvent(new Event('offline')); });
   server.calls = [];
   await openTab('家庭');
-  expect(screen.getByRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
+  expect(getRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
   // Arriving on the page puts focus on its title, not on the notice.
-  expect(screen.getByRole('heading', { name: '家庭' })).toHaveFocus();
+  expect(getRole('heading', { name: '家庭' })).toHaveFocus();
   expect(server.calls).toEqual([]);
 });
 
 test('opened offline, retrying from the household page checks the session first; an expired one goes to sign-in and clears everything', async () => {
   const server = await openOffline();
   await openTab('家庭');
-  expect(screen.getByRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
+  expect(getRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
   server.offline = false;
   server.session = 401;
   server.calls = [];
-  fireEvent.click(screen.getByRole('button', { name: '重試' }));
+  fireEvent.click(getRole('button', { name: '重試' }));
   await settle();
   expect(server.calls.slice(0, 2)).toEqual(['GET /api/auth/config', 'GET /api/auth/session']);
   expect(server.calls).not.toContain('GET /api/households');
-  expect(screen.getByRole('heading', { name: '登入' })).toBeInTheDocument();
+  expect(getRole('heading', { name: '登入' })).toBeInTheDocument();
   expect(localStorage.length).toBe(0);
 });
 
@@ -653,7 +654,7 @@ test('opened offline on the household page, the page opens only after the sessio
   server.offline = true;
   render(<AuthApp />);
   await settle();
-  expect(screen.getByRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
+  expect(getRole('heading', { name: '家庭設定需要網路連線' })).toBeInTheDocument();
   server.offline = false;
   server.calls = [];
   await act(async () => { window.dispatchEvent(new Event('online')); });
@@ -675,11 +676,11 @@ test('a session that expires while a reconnect checks it stays signed out, whate
   // Another app request is answered 401 before the reconnect's session read.
   act(() => { window.dispatchEvent(new Event(UNAUTHORIZED_EVENT)); });
   await settle();
-  expect(screen.getByRole('heading', { name: '登入' })).toBeInTheDocument();
+  expect(getRole('heading', { name: '登入' })).toBeInTheDocument();
   server.handle = undefined;
   await act(async () => answer());
   await settle();
-  expect(screen.getByRole('heading', { name: '登入' })).toBeInTheDocument();
+  expect(getRole('heading', { name: '登入' })).toBeInTheDocument();
   expect(screen.getByText('登入已過期，請重新登入。')).toBeInTheDocument();
   expect(localStorage.length).toBe(0);
   expect(server.calls).not.toContain('GET /api/households');
@@ -690,7 +691,7 @@ test('a session that expires while a reconnect checks it stays signed out, whate
   server.handle = undefined;
   act(() => { window.dispatchEvent(new Event(UNAUTHORIZED_EVENT)); });
   await settle();
-  expect(screen.getByRole('heading', { name: '登入' })).toBeInTheDocument();
+  expect(getRole('heading', { name: '登入' })).toBeInTheDocument();
   expect(configCalls(server)).toBe(3);
   expect(initialize).toHaveBeenLastCalledWith(expect.objectContaining({ client_id: 'client' }));
 });
@@ -714,11 +715,11 @@ test('a session that expires after a slow start opened offline stays signed out 
   expect(screen.getByText('鮮奶', { selector: 'strong' })).toBeInTheDocument();
   act(() => { window.dispatchEvent(new Event(UNAUTHORIZED_EVENT)); });
   await settle();
-  expect(screen.getByRole('heading', { name: '登入' })).toBeInTheDocument();
+  expect(getRole('heading', { name: '登入' })).toBeInTheDocument();
   server.handle = undefined;
   await act(async () => answer());
   await settle();
-  expect(screen.getByRole('heading', { name: '登入' })).toBeInTheDocument();
+  expect(getRole('heading', { name: '登入' })).toBeInTheDocument();
   expect(localStorage.length).toBe(0);
   // The start, its reconnect and the sign-in page's own read.
   expect(configCalls(server)).toBe(3);
@@ -736,7 +737,7 @@ test('a session that expires offline, with the product mode unreachable, offers 
   act(() => { window.dispatchEvent(new Event(UNAUTHORIZED_EVENT)); });
   act(() => { window.dispatchEvent(new Event(UNAUTHORIZED_EVENT)); });
   await settle();
-  expect(screen.getByRole('heading', { name: '登入' })).toBeInTheDocument();
+  expect(getRole('heading', { name: '登入' })).toBeInTheDocument();
   expect(screen.getByText('登入已過期，請重新登入。')).toBeInTheDocument();
   expect(configCalls(server)).toBe(2);
   // Until it answers, Google Identity Services is not set up, and nothing fails yet.
@@ -748,7 +749,7 @@ test('a session that expires offline, with the product mode unreachable, offers 
   expect(initialize).not.toHaveBeenCalled();
   server.handle = undefined;
   server.offline = false;
-  fireEvent.click(screen.getByRole('button', { name: '重試' }));
+  fireEvent.click(getRole('button', { name: '重試' }));
   await settle();
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   expect(screen.getByText('登入已過期，請重新登入。')).toBeInTheDocument();

@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import AuthApp from './AuthApp';
 import { UNAUTHORIZED_EVENT } from './network';
+import { getRole, findRole } from './test/roles';
 
 const signedIn = { isAdmin: false, userId: 'owner-id', email: 'owner@gmail.com', canClaimLegacy: false, displayName: '小葵', avatarId: 'milk' };
 const phaseTwo = { mode: 'phase-two', googleClientId: 'test-google-client' };
@@ -66,9 +67,9 @@ test('the general landing page shows the headline, the fridge-door preview, thre
   stubFetch();
   render(<AuthApp />);
 
-  expect(await screen.findByRole('heading', { level: 1, name: TITLE })).toBeInTheDocument();
-  expect(screen.getByRole('heading', { name: '登入' })).toBeInTheDocument();
-  expect(screen.getByRole('heading', { level: 2, name: '冰箱裡的日常小事，鮮日子幫你記著' })).toBeInTheDocument();
+  expect(await findRole('heading', { level: 1, name: TITLE })).toBeInTheDocument();
+  expect(getRole('heading', { name: '登入' })).toBeInTheDocument();
+  expect(getRole('heading', { level: 2, name: '冰箱裡的日常小事，鮮日子幫你記著' })).toBeInTheDocument();
   expect(screen.getAllByRole('heading', { level: 3 }).map(heading => heading.textContent)).toEqual(SCENES);
   expect(screen.getByRole('contentinfo').querySelector('p')!.textContent).toBe(FOOTER);
   expect(screen.getByText('用 Google 帳號登入，不必另外記密碼。')).toBeInTheDocument();
@@ -86,7 +87,7 @@ test('the general landing page shows the headline, the fridge-door preview, thre
 
   expect(document.body.textContent).not.toMatch(/MCP|LINE/);
   // The first interactive element on the page is the Google button inside the sign-in region.
-  expect(await within(signInRegion()).findByRole('button', { name: '使用 Google 登入' })).toBe(screen.getAllByRole('button')[0]);
+  expect(await findRole('button', { name: '使用 Google 登入' }, signInRegion())).toBe(screen.getAllByRole('button')[0]);
 });
 
 test.each(['/#invite=', '/#invite'])('%s has no invitation: the general landing page, and no invite card after signing in', async (url) => {
@@ -95,12 +96,12 @@ test.each(['/#invite=', '/#invite'])('%s has no invitation: the general landing 
   stubFetch();
   render(<AuthApp />);
 
-  expect(await screen.findByRole('heading', { level: 1, name: TITLE })).toBeInTheDocument();
+  expect(await findRole('heading', { level: 1, name: TITLE })).toBeInTheDocument();
   expect(screen.queryByText(INVITE_LEDE)).not.toBeInTheDocument();
   expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(3);
 
-  await userEvent.setup().click(await screen.findByRole('button', { name: '使用 Google 登入' }));
-  expect(await screen.findByRole('link', { name: '家庭' })).toBeInTheDocument();
+  await userEvent.setup().click(await findRole('button', { name: '使用 Google 登入' }));
+  expect(await findRole('link', { name: '家庭' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '接受家庭邀請' })).not.toBeInTheDocument();
 });
 
@@ -110,13 +111,13 @@ test('an invitation link narrows the page to the invite card, without the previe
   stubFetch();
   render(<AuthApp />);
 
-  expect(await screen.findByRole('heading', { level: 1, name: INVITE_TITLE })).toBeInTheDocument();
+  expect(await findRole('heading', { level: 1, name: INVITE_TITLE })).toBeInTheDocument();
   expect(screen.getByText(INVITE_LEDE)).toBeInTheDocument();
   expect(screen.getAllByRole('listitem').map(item => item.textContent)).toEqual([
     '用受邀的 Google 帳號登入', '按「接受家庭邀請」', '和家人共用冰箱庫存與採買清單',
   ]);
   expect(screen.getByText('登入後若顯示無法接受，請確認邀請連結，或換成受邀的 Google 帳號再試一次。')).toBeInTheDocument();
-  expect(screen.getByRole('heading', { name: '登入' })).toBeInTheDocument();
+  expect(getRole('heading', { name: '登入' })).toBeInTheDocument();
   expect(screen.queryByRole('heading', { name: '效期紅綠燈提醒' })).toBeNull();
   expect(screen.queryByRole('heading', { name: TITLE })).toBeNull();
   expect(document.querySelector('.landing-door')).toBeNull();
@@ -125,8 +126,8 @@ test('an invitation link narrows the page to the invite card, without the previe
   expect(screen.getByRole('contentinfo').querySelector('p')!.textContent).toBe(FOOTER);
   expect(document.body.textContent).not.toMatch(/MCP|LINE/);
 
-  await userEvent.setup().click(await screen.findByRole('button', { name: '使用 Google 登入' }));
-  expect(await screen.findByRole('button', { name: '接受家庭邀請' })).toBeInTheDocument();
+  await userEvent.setup().click(await findRole('button', { name: '使用 Google 登入' }));
+  expect(await findRole('button', { name: '接受家庭邀請' })).toBeInTheDocument();
 });
 
 test('signing in shows progress in the notice, locks the Google button, and fails in the same live region', async () => {
@@ -135,7 +136,7 @@ test('signing in shows progress in the notice, locks the Google button, and fail
   stubFetch(() => new Promise((_, fail) => { reject = fail; }));
   render(<AuthApp />);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole('button', { name: '使用 Google 登入' }));
+  await user.click(await findRole('button', { name: '使用 Google 登入' }));
 
   const region = notice();
   expect(region).toHaveTextContent('正在登入，請稍候…');
@@ -160,10 +161,10 @@ test.each([
   installGoogle({ cancel: true });
   const fetcher = stubFetch();
   render(<AuthApp />);
-  await userEvent.setup().click(await screen.findByRole('button', { name: '使用 Google 登入' }));
+  await userEvent.setup().click(await findRole('button', { name: '使用 Google 登入' }));
 
   expect(fetcher).not.toHaveBeenCalledWith('/api/auth/google', expect.anything());
-  expect(screen.getByRole('heading', { level: 1, name: title })).toBeInTheDocument();
+  expect(getRole('heading', { level: 1, name: title })).toBeInTheDocument();
   expect(gis()).not.toHaveAttribute('inert');
   expect(gis()).not.toHaveAttribute('aria-busy');
   expect(screen.queryByText('正在登入，請稍候…')).not.toBeInTheDocument();
@@ -181,11 +182,11 @@ test.each([
   installGoogle();
   stubFetch();
   render(<AuthApp />);
-  await userEvent.setup().click(await screen.findByRole('button', { name: '使用 Google 登入' }));
-  expect(await screen.findByRole('link', { name: '家庭' })).toBeInTheDocument();
+  await userEvent.setup().click(await findRole('button', { name: '使用 Google 登入' }));
+  expect(await findRole('link', { name: '家庭' })).toBeInTheDocument();
 
   act(() => { window.dispatchEvent(new Event(UNAUTHORIZED_EVENT)); });
-  expect(await screen.findByRole('heading', { level: 1, name: title })).toBeInTheDocument();
+  expect(await findRole('heading', { level: 1, name: title })).toBeInTheDocument();
   expect(screen.getByText('登入已過期，請重新登入。')).toBe(notice());
   expect(notice()).toHaveAttribute('data-tone', 'warn');
   if (url !== '/') expect(screen.getByText(INVITE_LEDE)).toBeInTheDocument();
@@ -204,8 +205,8 @@ test('other notices keep the default information style', async () => {
   installGoogle();
   const user = userEvent.setup();
   render(<AuthApp />);
-  await user.click(await screen.findByRole('button', { name: '刪除個人帳號' }));
-  await user.click(screen.getByRole('button', { name: '確認刪除個人帳號' }));
+  await user.click(await findRole('button', { name: '刪除個人帳號' }));
+  await user.click(getRole('button', { name: '確認刪除個人帳號' }));
 
   expect(await screen.findByText('已刪除鮮日子帳號。')).toBe(notice());
   expect(notice()).not.toHaveAttribute('data-tone');
@@ -221,7 +222,7 @@ test.each(['/', '/#invite=abc'])('on %s the landing page says it is offline afte
   expect(await screen.findByText(OFFLINE)).toBeInTheDocument();
   expect(offlineNote()).toHaveAttribute('role', 'status');
   expect(offlineNote().querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
-  expect(await screen.findByRole('button', { name: '使用 Google 登入' })).toBeInTheDocument();
+  expect(await findRole('button', { name: '使用 Google 登入' })).toBeInTheDocument();
   const requests = fetcher.mock.calls.length;
 
   setOnline(true);
@@ -240,7 +241,7 @@ test('going offline while the landing page is shown leaves the notice untouched'
   installGoogle();
   stubFetch(async () => response(500));
   render(<AuthApp />);
-  await userEvent.setup().click(await screen.findByRole('button', { name: '使用 Google 登入' }));
+  await userEvent.setup().click(await findRole('button', { name: '使用 Google 登入' }));
   expect(await screen.findByText('Google 登入失敗，請再試一次。')).toBe(notice());
 
   act(() => { window.dispatchEvent(new Event('offline')); });
@@ -252,7 +253,7 @@ test('both live regions start empty but stay in the page as status regions', asy
   installGoogle();
   stubFetch();
   render(<AuthApp />);
-  await screen.findByRole('heading', { level: 1, name: TITLE });
+  await findRole('heading', { level: 1, name: TITLE });
 
   for (const region of [notice(), offlineNote()]) {
     expect(region).toHaveAttribute('role', 'status');
@@ -264,7 +265,7 @@ test('both live regions start empty but stay in the page as status regions', asy
 test('a Google script that fails to load replaces the empty button slot with an error and a retry', async () => {
   stubFetch();
   render(<AuthApp />);
-  await screen.findByRole('heading', { level: 1, name: TITLE });
+  await findRole('heading', { level: 1, name: TITLE });
   // The stylesheet hides the empty slot with this selector once the error follows it (the stylesheet avoids the has pseudo-class).
   const hidden = '.landing-gis > div:first-child:not(:only-child)';
   const slot = gis().firstElementChild!;
@@ -281,8 +282,8 @@ test('a Google script that fails to load replaces the empty button slot with an 
   expect(slot.matches(hidden)).toBe(true);
 
   installGoogle();
-  await userEvent.setup().click(within(gis()).getByRole('button', { name: '重試' }));
-  expect(await screen.findByRole('button', { name: '使用 Google 登入' })).toBeInTheDocument();
+  await userEvent.setup().click(getRole('button', { name: '重試' }, gis()));
+  expect(await findRole('button', { name: '使用 Google 登入' })).toBeInTheDocument();
   expect(slot.matches(hidden)).toBe(false);
 });
 
@@ -296,5 +297,5 @@ test('the startup card is centred while connecting and when the start fails', as
   await act(async () => fail(new Error('HTTP 503')));
   await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('無法連線到鮮日子。'));
   expect(screen.getByRole('main')).toHaveClass('app-shell', 'startup');
-  expect(screen.getByRole('button', { name: '重試' })).toBeInTheDocument();
+  expect(getRole('button', { name: '重試' })).toBeInTheDocument();
 });

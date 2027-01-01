@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, expect, test, vi } from 'vitest';
 import HouseholdOAuthGrants from './HouseholdOAuthGrants';
 import { UNAUTHORIZED_EVENT } from './network';
+import { getRole } from './test/roles';
 
 const grant = { grantId: 'abcdefgh1', clientName: 'App', clientId: '12345678-a', createdAt: '2026-01-01T12:00:00Z',
   lastUsedAt: null, expiresAt: '2099-01-01T00:00:00Z', scopes: ['mcp'] };
@@ -11,7 +12,7 @@ const second = { ...grant, grantId: 'abcdefgh2', clientName: 'App\u202e', expire
 const third = { ...grant, grantId: 'third', createdAt: '2025-01-01T00:00:00Z', expiresAt: null };
 const json = (value: unknown) => Response.json(value);
 const status = (code: number) => new Response(null, { status: code });
-const button = (name: string) => screen.getByRole('button', { name });
+const button = (name: string) => getRole('button', { name });
 const title = () => screen.getByRole('heading');
 const initialList = (rows: unknown[]) => vi.fn().mockResolvedValueOnce(json(rows))
   .mockResolvedValueOnce(json({ userId: 'me' }));
@@ -56,11 +57,11 @@ test('distinguishes grants, orders them, locks confirmation and removes only the
   fireEvent.click(last);
   fireEvent.click(button('確認撤銷'));
   await screen.findByText('1 個');
-  expect(next).toHaveFocus();
+  await waitFor(() => expect(next).toHaveFocus());
   fireEvent.click(next);
   fireEvent.click(button('確認撤銷'));
   await screen.findByText(/還沒有授權/);
-  expect(title()).toHaveFocus();
+  await waitFor(() => expect(title()).toHaveFocus());
   await waitFor(() => expect(document.querySelector('#oauth-grants-live')).toHaveTextContent('已撤銷「App」'));
 });
 
@@ -93,8 +94,8 @@ test.each(['missing', 'stay', 'copy', 'failed', 'failed-copy', 'failed-input', '
   fireEvent.click(first);
   fireEvent.click(button('確認撤銷'));
   await screen.findByText(/已失效或已被撤銷/, { selector: '.oauth-grant-status' });
-  expect(screen.getByRole('list')).toHaveAttribute('aria-busy', 'true');
-  expect(next).toHaveFocus();
+  await waitFor(() => expect(screen.getByRole('list')).toHaveAttribute('aria-busy', 'true'));
+  await waitFor(() => expect(next).toHaveFocus());
   const copy = button('複製 MCP 連線網址');
   const endpoint = scenario === 'failed-input' ? screen.getByRole('textbox') : copy;
   const preserve = scenario.includes('copy') || scenario === 'failed-input';
@@ -121,7 +122,7 @@ test('initial failure preserves outside focus and failed retry focuses the grant
   retry.focus();
   fireEvent.click(retry);
   await screen.findByText('重試');
-  expect(title()).toHaveFocus();
+  await waitFor(() => expect(title()).toHaveFocus());
 });
 
 test.each([
@@ -137,7 +138,7 @@ test.each([
   outside.focus();
   fireEvent(window, new PageTransitionEvent('pageshow', { persisted: true }));
   await screen.findByText(result);
-  expect(code === 403 ? title() : outside).toHaveFocus();
+  await waitFor(() => expect(code === 403 ? title() : outside).toHaveFocus());
 });
 
 test('restore moves focus when the loading skeleton removes the focused control', async () => {
@@ -158,12 +159,12 @@ test('load retry, restore and forbidden reload', async () => {
     .mockResolvedValueOnce(json({ userId: 'me' })).mockResolvedValueOnce(status(403)), reload);
   fireEvent.click(await screen.findByText('重試'));
   await screen.findByText(/還沒有授權/);
-  expect(title()).toHaveFocus();
+  await waitFor(() => expect(title()).toHaveFocus());
   fireEvent(window, new PageTransitionEvent('pageshow'));
   fireEvent(window, new PageTransitionEvent('pageshow', { persisted: true }));
   button('複製 MCP 連線網址').focus();
   const reloadButton = await screen.findByText('重新載入家庭清單');
-  expect(title()).toHaveFocus();
+  await waitFor(() => expect(title()).toHaveFocus());
   fireEvent.click(reloadButton);
   expect(reload).toHaveBeenCalledOnce();
   expect(screen.queryByLabelText('MCP 連線網址')).toBeNull();
@@ -177,10 +178,10 @@ test('failure keeps confirmation, 401 signals expiry, 403 clears the card', asyn
   fireEvent.click(button('確認撤銷'));
   expect(await screen.findByRole('alert')).toHaveTextContent('無法撤銷');
   expect(expired).toHaveBeenCalledOnce();
-  expect(button('確認撤銷')).toHaveFocus();
+  await waitFor(() => expect(button('確認撤銷')).toHaveFocus());
   fireEvent.click(button('確認撤銷'));
   await screen.findByText('無法管理這個家庭的授權');
-  expect(title()).toHaveFocus();
+  await waitFor(() => expect(title()).toHaveFocus());
 });
 
 test('a late delete cannot affect the next household', async () => {
@@ -227,7 +228,7 @@ test('initial 403 moves outside focus to the grants heading', async () => {
   start(vi.fn().mockResolvedValue(status(403)));
   button('家庭設定').focus();
   await screen.findByText('無法管理這個家庭的授權');
-  expect(title()).toHaveFocus();
+  await waitFor(() => expect(title()).toHaveFocus());
 });
 
 test.each(['me', undefined])('withholds initial grants when the displayed user is %s and the session belongs to another account', async (userId) => {

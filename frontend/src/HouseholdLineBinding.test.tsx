@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import HouseholdApp from './HouseholdApp';
+import { getRole, findRole } from './test/roles';
 
 afterEach(() => {
   cleanup();
@@ -36,7 +37,7 @@ test('members generate a private LINE command for the household they select and 
   renderHousehold();
 
   const selection = await screen.findByLabelText('目前家庭');
-  const generate = () => screen.getByRole('button', { name: '產生 LINE 綁定指令' });
+  const generate = () => getRole('button', { name: '產生 LINE 綁定指令' });
   expect(screen.getByText('將 LINE 綁定到「台中家」後，到期查詢與提醒都會使用這個家庭。')).toBeInTheDocument();
   await user.click(generate());
   expect(generate()).toBeDisabled();
@@ -83,17 +84,17 @@ describe('copying the LINE command', () => {
     Object.defineProperty(navigator, 'clipboard', { value: clipboard, configurable: true });
   const setExecCommand = (execCommand: unknown) =>
     Object.defineProperty(document, 'execCommand', { value: execCommand, configurable: true });
-  const copyButton = () => screen.getByRole('button', { name: '複製 LINE 綁定指令' });
+  const copyButton = () => getRole('button', { name: '複製 LINE 綁定指令' });
   const shownLabel = () => copyButton().querySelector('.copy-label')!.textContent;
   // The LINE section's own region: the household page also keeps one for saved names and labels.
-  const liveRegion = () => screen.getByRole('heading', { name: 'LINE 到期提醒' }).closest('section')!.querySelector('[aria-live="polite"]')!;
+  const liveRegion = () => getRole('heading', { name: 'LINE 到期提醒' }).closest('section')!.querySelector('[aria-live="polite"]')!;
 
   async function generateCommand() {
     const user = userEvent.setup();
     const view = renderHousehold();
-    expect(await screen.findByRole('button', { name: '產生 LINE 綁定指令' })).toBeInTheDocument();
+    expect(await findRole('button', { name: '產生 LINE 綁定指令' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '複製 LINE 綁定指令' })).toBeNull();
-    await user.click(screen.getByRole('button', { name: '產生 LINE 綁定指令' }));
+    await user.click(getRole('button', { name: '產生 LINE 綁定指令' }));
     expect(await screen.findByLabelText('LINE 綁定指令')).toHaveValue(command);
     // Fake timers start once the command is on screen, so the 3-second checks are exact.
     vi.useFakeTimers();
@@ -179,7 +180,7 @@ describe('copying the LINE command', () => {
     expect(shownLabel()).toBe('已複製');
     // The failure message disappears as soon as a later copy succeeds.
     expect(screen.queryByText('無法自動複製，請手動複製。', { selector: 'p:not(.sr-only)' })).toBeNull();
-    await press(screen.getByRole('button', { name: '產生 LINE 綁定指令' }));
+    await press(getRole('button', { name: '產生 LINE 綁定指令' }));
     expect(screen.getByLabelText('LINE 綁定指令')).toHaveValue('綁定 FEDCBA9876543210FEDCBA9876543210FEDCBA9876543210');
     expect(shownLabel()).toBe('複製');
     expect(liveRegion()).toBeEmptyDOMElement();
@@ -207,10 +208,10 @@ describe('copying the LINE command', () => {
     await press(copyButton());
     expect(clipboard.writeText).toHaveBeenCalledWith(command);
 
-    await press(screen.getByRole('button', { name: '產生 LINE 綁定指令' }));
+    await press(getRole('button', { name: '產生 LINE 綁定指令' }));
     const field = screen.getByLabelText<HTMLInputElement>('LINE 綁定指令');
     expect(field).toHaveValue('綁定 FEDCBA9876543210FEDCBA9876543210FEDCBA9876543210');
-    const generateButton = screen.getByRole('button', { name: '產生 LINE 綁定指令' });
+    const generateButton = getRole('button', { name: '產生 LINE 綁定指令' });
     generateButton.focus();
 
     const timers = vi.getTimerCount();

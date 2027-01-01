@@ -8,6 +8,7 @@ import { localDate } from './food';
 import type { FoodItem } from './inventoryApi';
 import type { QueuedFood } from './addQueue';
 import { OfflineContext } from './offline';
+import { getRole } from './test/roles';
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
 type Answer = { location: string; category: string; days: number | null; source: string } | 'fail' | 'slow';
@@ -172,35 +173,35 @@ test('another household or another day asks again', async () => {
 test('"套用" writes only fields not chosen by hand, says so first, and "復原" puts back only what it wrote', async () => {
   setup();
   type('冷凍水餃');
-  fireEvent.click(screen.getByRole('button', { name: '3 天' }));
+  fireEvent.click(getRole('button', { name: '3 天' }));
   fireEvent.change(screen.getByLabelText('數量'), { target: { value: '3' } });
   fireEvent.change(screen.getByLabelText('單位'), { target: { value: '瓶' } });
   await wait(350);
   expect(screen.getByText('到期日是你改過的，套用時會保留。')).toBeInTheDocument();
-  const apply = screen.getByRole('button', { name: '套用' });
+  const apply = getRole('button', { name: '套用' });
   expect(apply).toHaveAccessibleDescription(/系統建議.*到期日是你改過的/);
   fireEvent.click(apply);
-  expect(screen.getByRole('radio', { name: '冷凍' })).toBeChecked();
+  expect(getRole('radio', { name: '冷凍' })).toBeChecked();
   expect(screen.getByLabelText('分類')).toHaveValue('staple');
   expect(dateValue()).toBe(addDays(today, 3));
   expect(screen.getAllByText('建議')).toHaveLength(2);
   expect(smart()).toHaveClass('is-applied');
   expect(smart()).toHaveTextContent('已套用：冷凍・主食。你改過的到期日沒有變。仍可直接修改。');
-  expect(screen.getByRole('button', { name: '復原' })).toHaveFocus();
+  expect(getRole('button', { name: '復原' })).toHaveFocus();
   expect(live()).toHaveTextContent('已套用建議，到期日保留你的設定');
   // Changing one applied field by hand keeps it out of "復原".
   fireEvent.change(screen.getByLabelText('分類'), { target: { value: 'fruit' } });
   expect(smart()).toHaveTextContent('已套用：冷凍，部分欄位已由你修改。你改過的到期日沒有變。仍可直接修改。');
-  fireEvent.click(screen.getByRole('button', { name: '復原' }));
-  expect(screen.getByRole('radio', { name: '冷藏' })).toBeChecked();
+  fireEvent.click(getRole('button', { name: '復原' }));
+  expect(getRole('radio', { name: '冷藏' })).toBeChecked();
   expect(screen.getByLabelText('分類')).toHaveValue('fruit');
   expect(live()).toHaveTextContent('已復原建議，你後來修改的欄位已保留');
-  expect(screen.getByRole('button', { name: '套用' })).toHaveFocus();
+  expect(getRole('button', { name: '套用' })).toHaveFocus();
   // Amount and unit never move.
   expect(screen.getByLabelText('數量')).toHaveValue(3);
   expect(screen.getByLabelText('單位')).toHaveValue('瓶');
   // Apply again, then change the only applied field: nothing is left to undo.
-  fireEvent.click(screen.getByRole('button', { name: '套用' }));
+  fireEvent.click(getRole('button', { name: '套用' }));
   expect(smart()).toHaveTextContent('已套用：冷凍。你改過的分類、到期日沒有變。');
   fireEvent.click(screen.getByLabelText('冷藏'));
   expect(screen.queryByRole('button', { name: '復原' })).not.toBeInTheDocument();
@@ -219,21 +220,21 @@ test('"套用" writes only fields not chosen by hand, says so first, and "復原
 test('"套用" leaves the suggested date alone when the food was put somewhere else by hand, and still applies the rest', async () => {
   setup();
   type('冷凍水餃');
-  fireEvent.click(screen.getByRole('radio', { name: '常溫' }));
+  fireEvent.click(getRole('radio', { name: '常溫' }));
   await wait(350);
   expect(smart()).toHaveTextContent('系統建議：冷凍・主食・60 天後到期');
   expect(screen.getByText('儲存區是你改過的，套用時會保留。到期日是依建議的儲存區算的，不會套用。')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '套用' }));
-  expect(screen.getByRole('radio', { name: '常溫' })).toBeChecked();
+  fireEvent.click(getRole('button', { name: '套用' }));
+  expect(getRole('radio', { name: '常溫' })).toBeChecked();
   expect(screen.getByLabelText('分類')).toHaveValue('staple');
   expect(dateValue()).toBe('');
   expect(smart()).toHaveTextContent('已套用：主食。你改過的儲存區沒有變。仍可直接修改。');
   expect(live()).toHaveTextContent('已套用建議，儲存區保留你的設定');
   // "復原" puts back only the category it wrote.
-  fireEvent.click(screen.getByRole('button', { name: '復原' }));
+  fireEvent.click(getRole('button', { name: '復原' }));
   expect(screen.getByLabelText('分類')).toHaveValue('other');
   expect(dateValue()).toBe('');
-  expect(screen.getByRole('radio', { name: '常溫' })).toBeChecked();
+  expect(getRole('radio', { name: '常溫' })).toBeChecked();
   // The date is then the only difference left that is not the family's: nothing to apply.
   fireEvent.change(screen.getByLabelText('分類'), { target: { value: 'staple' } });
   expect(screen.queryByRole('button', { name: '套用' })).not.toBeInTheDocument();
@@ -243,45 +244,45 @@ test('"套用" leaves the suggested date alone when the food was put somewhere e
 test('"套用" writes the suggested date as usual when the location chosen by hand is the suggested one', async () => {
   setup();
   type('冷凍水餃');
-  fireEvent.click(screen.getByRole('radio', { name: '冷凍' }));
+  fireEvent.click(getRole('radio', { name: '冷凍' }));
   await wait(350);
   expect(screen.queryByText(/不會套用/)).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '套用' }));
+  fireEvent.click(getRole('button', { name: '套用' }));
   expect(screen.getByLabelText('分類')).toHaveValue('staple');
   expect(dateValue()).toBe(addDays(today, 60));
   expect(smart()).toHaveTextContent('已套用：主食・2月24日到期。仍可直接修改。');
-  fireEvent.click(screen.getByRole('button', { name: '復原' }));
+  fireEvent.click(getRole('button', { name: '復原' }));
   expect(dateValue()).toBe('');
-  expect(screen.getByRole('radio', { name: '冷凍' })).toBeChecked();
+  expect(getRole('radio', { name: '冷凍' })).toBeChecked();
 });
 
 test('a date "套用" wrote leaves when the food is moved elsewhere, comes back with it, and "復原" then leaves no date', async () => {
   setup();
   type('冷凍水餃');
   await wait(350);
-  fireEvent.click(screen.getByRole('button', { name: '套用' }));
-  expect(screen.getByRole('radio', { name: '冷凍' })).toBeChecked();
+  fireEvent.click(getRole('button', { name: '套用' }));
+  expect(getRole('radio', { name: '冷凍' })).toBeChecked();
   expect(dateValue()).toBe(addDays(today, 60));
   // Moved out of the freezer: the freezer's date goes with it.
-  fireEvent.click(screen.getByRole('radio', { name: '常溫' }));
+  fireEvent.click(getRole('radio', { name: '常溫' }));
   expect(dateValue()).toBe('');
-  expect(screen.getByRole('button', { name: '不設定' })).toHaveAttribute('aria-pressed', 'true');
-  fireEvent.click(screen.getByRole('radio', { name: '冷藏' }));
+  expect(getRole('button', { name: '不設定' })).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(getRole('radio', { name: '冷藏' }));
   expect(dateValue()).toBe('');
   // Back in the freezer, untouched meanwhile: the suggested date comes back.
-  fireEvent.click(screen.getByRole('radio', { name: '冷凍' }));
+  fireEvent.click(getRole('radio', { name: '冷凍' }));
   expect(dateValue()).toBe(addDays(today, 60));
-  expect(screen.getByRole('button', { name: '自訂' })).toHaveAttribute('aria-pressed', 'true');
+  expect(getRole('button', { name: '自訂' })).toHaveAttribute('aria-pressed', 'true');
   // "復原" after moving away keeps the family's location and no date for it, and nothing marks the date as suggested.
-  fireEvent.click(screen.getByRole('radio', { name: '常溫' }));
+  fireEvent.click(getRole('radio', { name: '常溫' }));
   expect(smart()).toHaveTextContent('已套用：主食・不設到期日，部分欄位已由你修改');
-  fireEvent.click(screen.getByRole('button', { name: '復原' }));
-  expect(screen.getByRole('radio', { name: '常溫' })).toBeChecked();
+  fireEvent.click(getRole('button', { name: '復原' }));
+  expect(getRole('radio', { name: '常溫' })).toBeChecked();
   expect(screen.getByLabelText('分類')).toHaveValue('other');
   expect(dateValue()).toBe('');
   expect(screen.queryByText('建議')).not.toBeInTheDocument();
   // Nothing follows the location once "套用" is undone.
-  fireEvent.click(screen.getByRole('radio', { name: '冷凍' }));
+  fireEvent.click(getRole('radio', { name: '冷凍' }));
   expect(dateValue()).toBe('');
 });
 
@@ -289,17 +290,17 @@ test('a date chosen by hand never follows the location, even after "套用" clea
   setup();
   type('冷凍水餃');
   await wait(350);
-  fireEvent.click(screen.getByRole('button', { name: '套用' }));
-  fireEvent.click(screen.getByRole('radio', { name: '常溫' }));
+  fireEvent.click(getRole('button', { name: '套用' }));
+  fireEvent.click(getRole('radio', { name: '常溫' }));
   expect(dateValue()).toBe('');
   // Chosen after it was cleared: it stays, wherever the food goes.
-  fireEvent.click(screen.getByRole('button', { name: '3 天' }));
-  fireEvent.click(screen.getByRole('radio', { name: '冷凍' }));
+  fireEvent.click(getRole('button', { name: '3 天' }));
+  fireEvent.click(getRole('radio', { name: '冷凍' }));
   expect(dateValue()).toBe(addDays(today, 3));
-  fireEvent.click(screen.getByRole('radio', { name: '冷藏' }));
+  fireEvent.click(getRole('radio', { name: '冷藏' }));
   expect(dateValue()).toBe(addDays(today, 3));
   // "復原" leaves the chosen date alone.
-  fireEvent.click(screen.getByRole('button', { name: '復原' }));
+  fireEvent.click(getRole('button', { name: '復原' }));
   expect(dateValue()).toBe(addDays(today, 3));
 });
 
@@ -309,9 +310,9 @@ test('a date from the local rule or the default stays when the location changes'
   type('鮮奶');
   await wait(350);
   expect(smart()).toHaveTextContent('（已帶入）');
-  fireEvent.click(screen.getByRole('radio', { name: '冷凍' }));
+  fireEvent.click(getRole('radio', { name: '冷凍' }));
   expect(dateValue()).toBe(addDays(today, 7));
-  fireEvent.click(screen.getByRole('radio', { name: '冷藏' }));
+  fireEvent.click(getRole('radio', { name: '冷藏' }));
   expect(dateValue()).toBe(addDays(today, 7));
 });
 
@@ -321,31 +322,31 @@ test('a plain apply and undo restores the earlier values and sources; renaming r
   await wait(350);
   expect(live()).toHaveTextContent('找到上次紀錄的建議，可按套用');
   expect(smart()).toHaveTextContent('依上次紀錄：常溫・調味料・不設到期日');
-  fireEvent.click(screen.getByRole('button', { name: '套用' }));
+  fireEvent.click(getRole('button', { name: '套用' }));
   expect(smart()).toHaveTextContent('已套用：常溫・調味料。仍可直接修改。');
   expect(live()).toHaveTextContent(/^已套用建議$/);
-  fireEvent.click(screen.getByRole('button', { name: '復原' }));
+  fireEvent.click(getRole('button', { name: '復原' }));
   expect(live()).toHaveTextContent(/^已復原建議$/);
   expect(screen.getByLabelText('分類')).toHaveValue('other');
   // Applied, then renamed: the suggested fields follow the new name's local rule.
-  fireEvent.click(screen.getByRole('button', { name: '套用' }));
+  fireEvent.click(getRole('button', { name: '套用' }));
   type('高麗菜');
   expect(screen.getByLabelText('分類')).toHaveValue('vegetable');
-  expect(screen.getByRole('radio', { name: '冷藏' })).toBeChecked();
+  expect(getRole('radio', { name: '冷藏' })).toBeChecked();
   expect(dateValue()).toBe(addDays(today, 3));
 
   // A suggestion with a date replacing an empty one, undone back to empty.
   type('全脂鮮奶');
   await wait(350);
-  fireEvent.click(screen.getByRole('button', { name: '套用' }));
+  fireEvent.click(getRole('button', { name: '套用' }));
   expect(smart()).toHaveTextContent('已套用：1月5日到期。仍可直接修改。');
   expect(dateValue()).toBe(addDays(today, 10));
-  fireEvent.click(screen.getByRole('button', { name: '復原' }));
+  fireEvent.click(getRole('button', { name: '復原' }));
   expect(dateValue()).toBe(addDays(today, 7));
-  expect(screen.getByRole('button', { name: '1 週' })).toHaveAttribute('aria-pressed', 'true');
+  expect(getRole('button', { name: '1 週' })).toHaveAttribute('aria-pressed', 'true');
   // Every field the suggestion wanted already chosen by hand, then announced.
   type('慢');
-  fireEvent.click(screen.getByRole('button', { name: '不設定' }));
+  fireEvent.click(getRole('button', { name: '不設定' }));
   fireEvent.change(screen.getByLabelText('分類'), { target: { value: 'fruit' } });
   await wait(350);
   await act(async () => { pending.shift()!(); });
@@ -359,12 +360,12 @@ test('spaces around the name keep what "套用" wrote and its "復原"; only ano
   setup();
   type('咖哩塊');
   await wait(350);
-  fireEvent.click(screen.getByRole('button', { name: '套用' }));
+  fireEvent.click(getRole('button', { name: '套用' }));
   const kept = () => {
     expect(screen.getByLabelText('分類')).toHaveValue('seasoning');
-    expect(screen.getByRole('radio', { name: '常溫' })).toBeChecked();
+    expect(getRole('radio', { name: '常溫' })).toBeChecked();
     expect(smart()).toHaveTextContent('已套用：常溫・調味料。仍可直接修改。');
-    expect(screen.getByRole('button', { name: '復原' })).toBeInTheDocument();
+    expect(getRole('button', { name: '復原' })).toBeInTheDocument();
   };
   type('咖哩塊 ');
   kept();
@@ -373,32 +374,32 @@ test('spaces around the name keep what "套用" wrote and its "復原"; only ano
   kept();
   expect(nameField()).toHaveValue(' 咖哩塊');
   // "復原" still puts back what was there before "套用".
-  fireEvent.click(screen.getByRole('button', { name: '復原' }));
+  fireEvent.click(getRole('button', { name: '復原' }));
   expect(screen.getByLabelText('分類')).toHaveValue('other');
-  expect(screen.getByRole('radio', { name: '冷藏' })).toBeChecked();
+  expect(getRole('radio', { name: '冷藏' })).toBeChecked();
 
-  fireEvent.click(screen.getByRole('button', { name: '套用' }));
+  fireEvent.click(getRole('button', { name: '套用' }));
   type('咖哩塊  ');
   kept();
   // Another name: the applied values and "復原" go.
   type('咖哩');
   expect(screen.queryByRole('button', { name: '復原' })).not.toBeInTheDocument();
   expect(screen.getByLabelText('分類')).toHaveValue('other');
-  expect(screen.getByRole('radio', { name: '冷藏' })).toBeChecked();
+  expect(getRole('radio', { name: '冷藏' })).toBeChecked();
 });
 
 test('a composition that ends on another name resets what "套用" wrote, even when its last change already showed that name', async () => {
   setup();
   type('咖哩塊');
   await wait(350);
-  fireEvent.click(screen.getByRole('button', { name: '套用' }));
+  fireEvent.click(getRole('button', { name: '套用' }));
   // Composing back to the same food, give or take spaces, keeps the applied values and "復原".
   fireEvent.compositionStart(nameField());
   fireEvent.change(nameField(), { target: { value: '咖哩塊ㄎ' } });
   fireEvent.change(nameField(), { target: { value: '咖哩塊 ' } });
   fireEvent.compositionEnd(nameField(), { target: { value: '咖哩塊 ' } });
   expect(screen.getByLabelText('分類')).toHaveValue('seasoning');
-  expect(screen.getByRole('button', { name: '復原' })).toBeInTheDocument();
+  expect(getRole('button', { name: '復原' })).toBeInTheDocument();
   // Composing into another food: the field already shows it before the composition ends.
   fireEvent.compositionStart(nameField());
   fireEvent.change(nameField(), { target: { value: 'ㄎ' } });
@@ -408,7 +409,7 @@ test('a composition that ends on another name resets what "套用" wrote, even w
   expect(nameField()).toHaveValue('咖哩');
   expect(screen.queryByRole('button', { name: '復原' })).not.toBeInTheDocument();
   expect(screen.getByLabelText('分類')).toHaveValue('other');
-  expect(screen.getByRole('radio', { name: '冷藏' })).toBeChecked();
+  expect(getRole('radio', { name: '冷藏' })).toBeChecked();
 });
 
 test('while an input method composes, nothing is asked and nothing answered redraws; the finished text is asked once', async () => {
@@ -448,9 +449,9 @@ test('a suggestion without a date clears the chosen date, and "復原" brings it
   const before = dateValue();
   expect(before).not.toBe('');
   expect(smart()).toHaveTextContent('不設到期日');
-  fireEvent.click(screen.getByRole('button', { name: '套用' }));
+  fireEvent.click(getRole('button', { name: '套用' }));
   expect(dateValue()).toBe('');
-  fireEvent.click(screen.getByRole('button', { name: '復原' }));
+  fireEvent.click(getRole('button', { name: '復原' }));
   expect(dateValue()).toBe(before);
 });
 
@@ -472,12 +473,12 @@ test('putting back a failed entry under the same name drops the earlier form\'s 
   setup({ entries: [failed] });
   type('冷凍水餃');
   await wait(350);
-  fireEvent.click(screen.getByRole('button', { name: '套用' }));
-  expect(screen.getByRole('button', { name: '復原' })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '放回表單修改' }));
-  fireEvent.click(screen.getByRole('button', { name: '取代' }));
+  fireEvent.click(getRole('button', { name: '套用' }));
+  expect(getRole('button', { name: '復原' })).toBeInTheDocument();
+  fireEvent.click(getRole('button', { name: '放回表單修改' }));
+  fireEvent.click(getRole('button', { name: '取代' }));
   expect(screen.getByLabelText('數量')).toHaveValue(2);
-  expect(screen.getByRole('radio', { name: '冷藏' })).toBeChecked();
+  expect(getRole('radio', { name: '冷藏' })).toBeChecked();
   expect(screen.queryByRole('button', { name: '復原' })).not.toBeInTheDocument();
   expect(smart()).not.toHaveClass('is-applied');
   expect(screen.getByLabelText('分類')).toHaveValue('other');
@@ -487,7 +488,7 @@ test('a "套用" pressed as the day changes takes its fallen focus to the name f
   setup();
   type('冷凍水餃');
   await wait(350);
-  let apply = screen.getByRole('button', { name: '套用' });
+  let apply = getRole('button', { name: '套用' });
   // The day turns between the press and the render: the suggestion, and both its buttons, go away.
   apply.addEventListener('click', () => vi.setSystemTime(new Date('2026-12-27T00:00:05+08:00')));
   apply.focus();
@@ -496,7 +497,7 @@ test('a "套用" pressed as the day changes takes its fallen focus to the name f
   expect(nameField()).toHaveFocus();
 
   await wait(350);
-  apply = screen.getByRole('button', { name: '套用' });
+  apply = getRole('button', { name: '套用' });
   const quantity = screen.getByLabelText('數量');
   apply.addEventListener('click', () => { vi.setSystemTime(new Date('2026-12-28T00:00:05+08:00')); quantity.focus(); });
   fireEvent.click(apply);
@@ -510,17 +511,17 @@ test('DR-04: "套用" pressed after midnight with nothing rendered since writes 
   await wait(350);
   expect(smart()).toHaveTextContent('60 天後到期（2月24日）');
   const before = { date: dateValue(), category: (screen.getByLabelText('分類') as HTMLSelectElement).value };
-  expect(screen.getByRole('radio', { name: '冷藏' })).toBeChecked();
+  expect(getRole('radio', { name: '冷藏' })).toBeChecked();
   // The clock crosses midnight; no render happens before the press.
   vi.setSystemTime(new Date('2026-12-27T00:01:00+08:00'));
-  const apply = screen.getByRole('button', { name: '套用' });
+  const apply = getRole('button', { name: '套用' });
   apply.focus();
   fireEvent.click(apply);
   // Not one field took yesterday's suggestion.
   expect(dateValue()).toBe(before.date);
   expect(dateValue()).not.toBe(addDays(today, 60));
   expect(screen.getByLabelText('分類')).toHaveValue(before.category);
-  expect(screen.getByRole('radio', { name: '冷藏' })).toBeChecked();
+  expect(getRole('radio', { name: '冷藏' })).toBeChecked();
   expect(screen.queryByRole('button', { name: '復原' })).not.toBeInTheDocument();
   expect(smart()).toBeNull();
   expect(nameField()).toHaveFocus();
@@ -528,7 +529,7 @@ test('DR-04: "套用" pressed after midnight with nothing rendered since writes 
   await wait(350);
   expect(calls.at(-1)).toMatchObject({ names: ['冷凍水餃'], baseDate: '2026-12-27' });
   expect(smart()).toHaveTextContent('60 天後到期（2月25日）');
-  fireEvent.click(screen.getByRole('button', { name: '套用' }));
+  fireEvent.click(getRole('button', { name: '套用' }));
   expect(dateValue()).toBe(addDays('2026-12-27', 60));
 });
 

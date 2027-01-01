@@ -4,6 +4,7 @@ import { fireEvent, render, screen, cleanup, waitFor } from '@testing-library/re
 import { afterEach, expect, test, vi } from 'vitest';
 import { UseFoodSheet } from './UseFoodSheet';
 import type { FoodItem } from './inventoryApi';
+import { getRole } from './test/roles';
 
 const food: FoodItem = { id: 'x', name: '白米', quantity: 3, unit: '包', location: 'pantry', category: 'staple', expiresAt: null, createdAt: '', status: 'active' };
 let dialogShowModal: PropertyDescriptor | undefined;
@@ -23,15 +24,15 @@ test('partial use validates remaining amount, can return to full use, retries fa
   const close = vi.fn();
   render(<UseFoodSheet item={food} submit={submit} close={close} />);
   expect(screen.getByText(/常溫/)).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '用掉一部分' }));
+  fireEvent.click(getRole('button', { name: '用掉一部分' }));
   const input = screen.getByLabelText('剩下多少？');
   fireEvent.change(input, { target: { value: '3' } });
   expect(screen.getByRole('alert')).toHaveTextContent(/要比目前的 3 包 少/);
   fireEvent.change(input, { target: { value: '1' } });
-  fireEvent.click(screen.getByRole('button', { name: '更新為 1 包' }));
+  fireEvent.click(getRole('button', { name: '更新為 1 包' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('沒有儲存成功');
-  fireEvent.click(screen.getByRole('button', { name: '返回' }));
-  fireEvent.click(screen.getByRole('button', { name: '全部用完' }));
+  fireEvent.click(getRole('button', { name: '返回' }));
+  fireEvent.click(getRole('button', { name: '全部用完' }));
   expect(submit).toHaveBeenLastCalledWith(undefined);
   await waitFor(() => expect(close).toHaveBeenCalled());
 });
@@ -40,24 +41,24 @@ test('zero remaining means fully consumed and the dialog closes on cancel', () =
   const submit = vi.fn().mockResolvedValue('conflict');
   const close = vi.fn();
   render(<UseFoodSheet item={food} submit={submit} close={close} />);
-  fireEvent.click(screen.getByRole('button', { name: '用掉一部分' }));
+  fireEvent.click(getRole('button', { name: '用掉一部分' }));
   fireEvent.change(screen.getByLabelText('剩下多少？'), { target: { value: '0' } });
-  fireEvent.click(screen.getByRole('button', { name: '關閉' }));
+  fireEvent.click(getRole('button', { name: '關閉' }));
   expect(close).toHaveBeenCalled();
 });
 
 test('partial quantity rejects empty and negative values and reports failed saves', async () => {
   const submit = vi.fn().mockResolvedValue('failed');
   render(<UseFoodSheet item={food} submit={submit} close={vi.fn()} />);
-  fireEvent.click(screen.getByRole('button', { name: '用掉一部分' }));
+  fireEvent.click(getRole('button', { name: '用掉一部分' }));
   const input = screen.getByLabelText('剩下多少？');
   fireEvent.change(input, { target: { value: '' } });
   expect(screen.getByRole('alert')).toHaveTextContent('要比目前的 3 包 少');
-  expect(screen.getByRole('button', { name: /更新為/ })).toBeDisabled();
+  expect(getRole('button', { name: /更新為/ })).toBeDisabled();
   fireEvent.change(input, { target: { value: '-1' } });
-  expect(screen.getByRole('button', { name: /更新為/ })).toBeDisabled();
+  expect(getRole('button', { name: /更新為/ })).toBeDisabled();
   fireEvent.change(input, { target: { value: '2' } });
-  fireEvent.click(screen.getByRole('button', { name: '更新為 2 包' }));
+  fireEvent.click(getRole('button', { name: '更新為 2 包' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('沒有儲存成功');
   expect(submit).toHaveBeenCalledWith(2);
 });
@@ -70,7 +71,7 @@ test('an absent showModal falls back to the open attribute and cancel closes', (
   const close = vi.fn();
   render(<UseFoodSheet item={food} submit={vi.fn()} close={close} />);
   expect(screen.getByRole('dialog')).toHaveAttribute('open');
-  fireEvent.click(screen.getByRole('button', { name: '取消' }));
+  fireEvent.click(getRole('button', { name: '取消' }));
   expect(close).toHaveBeenCalled();
 });
 
@@ -95,7 +96,7 @@ test('native modal methods are used and closing the mounted dialog restores over
   document.body.style.overflow = 'auto';
   const view = render(<UseFoodSheet item={food} submit={vi.fn()} close={vi.fn()} />);
   expect(showModal).toHaveBeenCalledOnce();
-  expect(screen.getByRole('button', { name: '全部用完' })).toHaveFocus();
+  expect(getRole('button', { name: '全部用完' })).toHaveFocus();
   // The native ::backdrop covers the page; the fallback backdrop is only for the non-modal panel.
   expect(document.querySelector('.sheet-backdrop')).not.toBeInTheDocument();
   view.unmount();
@@ -106,16 +107,16 @@ test('native modal methods are used and closing the mounted dialog restores over
 test('remaining quantity step buttons handle finite and empty values, and backdrop closes', () => {
   const close = vi.fn();
   render(<UseFoodSheet item={food} submit={vi.fn()} close={close} />);
-  fireEvent.click(screen.getByRole('button', { name: '用掉一部分' }));
+  fireEvent.click(getRole('button', { name: '用掉一部分' }));
   const input = screen.getByLabelText('剩下多少？');
-  fireEvent.click(screen.getByRole('button', { name: '增加剩餘數量' }));
+  fireEvent.click(getRole('button', { name: '增加剩餘數量' }));
   expect(input).toHaveValue(3);
-  fireEvent.click(screen.getByRole('button', { name: '減少剩餘數量' }));
+  fireEvent.click(getRole('button', { name: '減少剩餘數量' }));
   expect(input).toHaveValue(2);
   fireEvent.change(input, { target: { value: '' } });
-  fireEvent.click(screen.getByRole('button', { name: '增加剩餘數量' }));
+  fireEvent.click(getRole('button', { name: '增加剩餘數量' }));
   expect(input).toHaveValue(1);
-  fireEvent.click(screen.getByRole('dialog', { name: '用掉 白米' }));
+  fireEvent.click(getRole('dialog', { name: '用掉 白米' }));
   expect(close).toHaveBeenCalledOnce();
 });
 
@@ -131,19 +132,19 @@ test('the use panel opens on full use, moves to the quantity for partial use, an
   vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => frames.push(callback));
   const nextFrame = () => frames.splice(0).forEach((callback) => callback(0));
   render(<UseFoodSheet item={food} submit={vi.fn()} close={vi.fn()} />);
-  expect(screen.getByRole('button', { name: '全部用完' })).toHaveFocus();
-  fireEvent.click(screen.getByRole('button', { name: '用掉一部分' }));
+  expect(getRole('button', { name: '全部用完' })).toHaveFocus();
+  fireEvent.click(getRole('button', { name: '用掉一部分' }));
   nextFrame();
   expect(screen.getByLabelText('剩下多少？')).toHaveFocus();
-  fireEvent.click(screen.getByRole('button', { name: '返回' }));
+  fireEvent.click(getRole('button', { name: '返回' }));
   nextFrame();
-  expect(screen.getByRole('button', { name: '用掉一部分' })).toHaveFocus();
+  expect(getRole('button', { name: '用掉一部分' })).toHaveFocus();
 });
 
 test('without showModal, Escape closes the use panel directly', () => {
   // jsdom has no showModal, as in older browsers, so no native cancel event reaches the dialog.
   const close = vi.fn();
   render(<UseFoodSheet item={food} submit={vi.fn()} close={close} />);
-  fireEvent.keyDown(screen.getByRole('button', { name: '全部用完' }), { key: 'Escape' });
+  fireEvent.keyDown(getRole('button', { name: '全部用完' }), { key: 'Escape' });
   expect(close).toHaveBeenCalledOnce();
 });

@@ -4,6 +4,7 @@ import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import AuthApp from './AuthApp';
+import { getRole, findRole } from './test/roles';
 
 const signedIn = { userId: 'owner-id', email: 'owner@gmail.com', canClaimLegacy: true };
 const phaseTwo = { mode: 'phase-two', googleClientId: 'test-google-client' };
@@ -70,33 +71,33 @@ test('Google sign-in submits the credential and lets the eligible owner claim an
   vi.stubGlobal('fetch', fetcher);
   render(<AuthApp />);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole('button', { name: '使用 Google 登入' }));
+  await user.click(await findRole('button', { name: '使用 Google 登入' }));
   expect(initialize).toHaveBeenCalledWith(expect.objectContaining({ client_id: 'test-google-client' }));
   expect(fetcher).toHaveBeenCalledWith('/api/auth/google', expect.objectContaining({
     method: 'POST',
     body: JSON.stringify({ credential: 'google-token' }),
   }));
-  const account = (await screen.findByRole('heading', { name: '帳號' })).closest('section')!;
+  const account = (await findRole('heading', { name: '帳號' })).closest('section')!;
   expect(within(account).getByText('owner@gmail.com')).toBeInTheDocument();
   expect(within(account).getByText('小葵', { selector: 'strong' })).toBeInTheDocument();
   expect(screen.queryByLabelText('家庭配對碼')).not.toBeInTheDocument();
   // A complete Google answer needs no second session read.
   expect(fetcher.mock.calls.filter(([path]) => path === '/api/auth/session')).toHaveLength(1);
 
-  await user.click(screen.getByRole('button', { name: '認領舊家庭' }));
+  await user.click(getRole('button', { name: '認領舊家庭' }));
   expect(await screen.findByText('已認領舊家庭。')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '認領舊家庭' })).not.toBeInTheDocument();
   expect(fetcher).toHaveBeenCalledWith('/api/households/legacy/claim', { method: 'POST' });
   expect(await screen.findByLabelText('目前家庭')).toHaveValue('legacy-id');
   expect(await screen.findByText('owner@gmail.com', { selector: 'li p' })).toBeInTheDocument();
-  await user.click(screen.getByRole('link', { name: '庫存' }));
-  expect(await screen.findByRole('heading', { name: '冰箱還是空的' })).toBeInTheDocument();
+  await user.click(getRole('link', { name: '庫存' }));
+  expect(await findRole('heading', { name: '冰箱還是空的' })).toBeInTheDocument();
 
-  await user.click(screen.getByRole('link', { name: '家庭' }));
+  await user.click(getRole('link', { name: '家庭' }));
   expect(await screen.findByText('owner@gmail.com', { selector: 'li p' })).toBeInTheDocument();
   expect(fetcher.mock.calls.filter(([path]) => path === '/api/households/legacy-id/members')).toHaveLength(2);
-  await user.click(screen.getByRole('button', { name: '登出' }));
-  expect(await screen.findByRole('button', { name: '使用 Google 登入' })).toBeInTheDocument();
+  await user.click(getRole('button', { name: '登出' }));
+  expect(await findRole('button', { name: '使用 Google 登入' })).toBeInTheDocument();
   expect(fetcher).toHaveBeenCalledWith('/api/auth/logout', { method: 'POST' });
 });
 
@@ -106,9 +107,9 @@ test('a returning account without claim permission can sign out', async () => {
     .mockResolvedValueOnce(json({ ...signedIn, canClaimLegacy: false }))
     .mockResolvedValueOnce(json([])));
   render(<AuthApp />);
-  const account = (await screen.findByRole('heading', { name: '帳號' })).closest('section')!;
+  const account = (await findRole('heading', { name: '帳號' })).closest('section')!;
   expect(await within(account).findByText('owner@gmail.com')).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: '登出' })).toBeInTheDocument();
+  expect(getRole('button', { name: '登出' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '認領舊家庭' })).not.toBeInTheDocument();
 });
 
@@ -132,20 +133,20 @@ test.each([
   const user = userEvent.setup();
   render(<AuthApp />);
 
-  const remove = await screen.findByRole('button', { name: '刪除個人帳號' });
+  const remove = await findRole('button', { name: '刪除個人帳號' });
   await user.click(remove);
   expect(screen.getByText(/共用清單.*保留/)).toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: '取消' }));
+  await user.click(getRole('button', { name: '取消' }));
   expect(fetcher).not.toHaveBeenCalledWith('/api/auth/account?confirm=true', expect.anything());
   await user.click(remove);
-  await user.click(screen.getByRole('button', { name: '確認刪除個人帳號' }));
+  await user.click(getRole('button', { name: '確認刪除個人帳號' }));
   expect(await screen.findByText('請先轉移擁有權或刪除你擁有的所有家庭。')).toBeInTheDocument();
   await user.click(remove);
-  await user.click(screen.getByRole('button', { name: '確認刪除個人帳號' }));
+  await user.click(getRole('button', { name: '確認刪除個人帳號' }));
   expect(await screen.findByText('無法刪除個人帳號，請再試一次。')).toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: '確認刪除個人帳號' }));
+  await user.click(getRole('button', { name: '確認刪除個人帳號' }));
 
-  expect(await screen.findByRole('button', { name: '使用 Google 登入' })).toBeInTheDocument();
+  expect(await findRole('button', { name: '使用 Google 登入' })).toBeInTheDocument();
   expect(screen.getByText(message)).toBeInTheDocument();
   expect(screen.queryByText('owner@gmail.com')).not.toBeInTheDocument();
   expect(fetcher).toHaveBeenCalledWith('/api/auth/account?confirm=true', { method: 'DELETE' });
