@@ -94,6 +94,10 @@ public class RecognitionUploadApiTests
         { "truncated data", Wav(TimeSpan.FromSeconds(1), dataSize: 40_000) },
         { "streaming size", Wav(TimeSpan.FromSeconds(1), dataSize: -1) },
         { "truncated chunk header", [.. Chunks("RIFF", "WAVE", ("fmt ", Pcm)), .. "dat"u8] },
+        // The whole file is read: a short first data chunk cannot hide over 60 seconds in a second one.
+        { "second data chunk", Chunks("RIFF", "WAVE", ("fmt ", Pcm), ("data", new byte[2]), ("data", new byte[61 * 32_000])) },
+        { "chunk past the end after data", [.. Chunks("RIFF", "WAVE", ("fmt ", Pcm), ("data", new byte[2])), .. "LIST"u8, 100, 0, 0, 0, 1, 2, 3, 4] },
+        { "torn chunk header after data", [.. Chunks("RIFF", "WAVE", ("fmt ", Pcm), ("data", new byte[2])), .. "LI"u8] },
     };
 
     [Theory]
@@ -108,6 +112,23 @@ public class RecognitionUploadApiTests
 
         await AssertError(response, HttpStatusCode.BadRequest, "invalid_request");
         await AssertNothingSent(kit, browser, household);
+    }
+
+    [Fact]
+    public async Task ChunksAroundTheDataChunkAreSkipped()
+    {
+        await using var kit = await Create();
+        var (browser, household) = await kit.Owner();
+        // LIST chunks before fmt, between fmt and data, and after data (odd sized, with and without its pad byte).
+        var body = Chunks("RIFF", "WAVE", ("LIST", [1, 2, 3]), ("fmt ", Pcm), ("LIST", [4]), ("data", new byte[32_000]),
+            ("LIST", [5, 6, 7]));
+        foreach (var recording in new[] { body, body[..^1] })
+        {
+            using var response = await Recognize(browser, household, recording, "audio/wav");
+
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+        Assert.Equal(2, kit.Gemini.Requests.Count);
     }
 
     [Fact]

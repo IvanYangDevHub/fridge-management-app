@@ -63,8 +63,10 @@ internal static class RecognitionUpload
         photo is [0xFF, 0xD8, 0xFF, .., 0xFF, 0xD9] ? UploadCheck.Valid : UploadCheck.Invalid;
 
     /// <summary>
-    /// A RIFF/WAVE file whose fmt chunk is 16 kHz mono 16-bit PCM, followed by a non-empty data chunk of whole samples
-    /// that lies inside the file and lasts at most <see cref="MaxVoiceSeconds"/> seconds. Other chunks are skipped.
+    /// A RIFF/WAVE file whose fmt chunk is 16 kHz mono 16-bit PCM, followed by exactly one non-empty data chunk of
+    /// whole samples lasting at most <see cref="MaxVoiceSeconds"/> seconds. Every chunk must lie inside the file and the
+    /// whole file is read, so nothing after the data chunk (a second data chunk, a chunk running past the end, a torn
+    /// chunk header) slips through to Gemini. Other chunks are skipped.
     /// </summary>
     public static UploadCheck Voice(byte[] wav)
     {
@@ -72,7 +74,9 @@ internal static class RecognitionUpload
             return UploadCheck.Invalid;
 
         var pcm = false;
-        for (long at = 12; at + 8 <= wav.Length;)
+        long? data = null;
+        long at = 12;
+        while (at + 8 <= wav.Length)
         {
             var id = wav.AsSpan((int)at, 4);
             long size = BinaryPrimitives.ReadUInt32LittleEndian(wav.AsSpan((int)at + 4, 4));
@@ -83,12 +87,16 @@ internal static class RecognitionUpload
             if (id.SequenceEqual("fmt "u8))
                 pcm = size >= PcmMono16k.Length && wav.AsSpan((int)start, PcmMono16k.Length).SequenceEqual(PcmMono16k);
             else if (id.SequenceEqual("data"u8))
-                return !pcm || size == 0 || size % 2 != 0 ? UploadCheck.Invalid
-                    : size > MaxVoiceSeconds * VoiceBytesPerSecond ? UploadCheck.AudioTooLong
-                    : UploadCheck.Valid;
+            {
+                if (data is not null || !pcm || size == 0 || size % 2 != 0)
+                    return UploadCheck.Invalid;
+                data = size;
+            }
 
             at = start + size + size % 2;
         }
-        return UploadCheck.Invalid;
+        return data is not { } samples || at < wav.Length ? UploadCheck.Invalid
+            : samples > MaxVoiceSeconds * VoiceBytesPerSecond ? UploadCheck.AudioTooLong
+            : UploadCheck.Valid;
     }
 }

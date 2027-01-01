@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Json;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 using static FreshDays.Tests.RecognitionTestKit;
 
@@ -59,6 +60,39 @@ public class RecognitionLimitApiTests
         Assert.Single(kit.Gemini.Requests);
         AssertQuota((await Body(await Status(browser, household))).GetProperty("quota"), 1, "2026-12-22T00:00:00+08:00");
         Assert.NotNull(failure);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Found)]
+    [InlineData(HttpStatusCode.TemporaryRedirect)]
+    [InlineData(HttpStatusCode.PermanentRedirect)]
+    public async Task GeminiRedirectsAreNotFollowedAndBecomeAiFailed(HttpStatusCode status)
+    {
+        await using var kit = await Create();
+        var (browser, household) = await kit.Owner();
+        var redirect = new HttpResponseMessage(status) { Content = new StringContent("") };
+        redirect.Headers.Location = new Uri("https://attacker.example/steal");
+        kit.Gemini.Enqueue(redirect);
+
+        using var response = await Photo(browser, household);
+
+        await AssertError(response, HttpStatusCode.BadGateway, "ai_failed");
+        Assert.Equal("generativelanguage.googleapis.com", Assert.Single(kit.Gemini.Requests).Uri.Host);
+        AssertQuota((await Body(await Status(browser, household))).GetProperty("quota"), 1, "2026-12-22T00:00:00+08:00");
+    }
+
+    [Fact]
+    public async Task TheRealGeminiHandlerNeverFollowsRedirects()
+    {
+        // The other tests swap in a fake handler; this checks the one production builds.
+        await using var harness = await McpTestHarness.Create();
+        var factory = harness.Factory.Services.GetRequiredService<IHttpMessageHandlerFactory>();
+
+        var handler = factory.CreateHandler("Gemini");
+        while (handler is DelegatingHandler delegating)
+            handler = delegating.InnerHandler!;
+
+        Assert.False(Assert.IsType<HttpClientHandler>(handler).AllowAutoRedirect);
     }
 
     [Fact]

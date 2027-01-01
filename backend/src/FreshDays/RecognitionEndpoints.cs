@@ -37,7 +37,10 @@ internal static class RecognitionEndpoints
         services.AddSingleton<RecognitionLimits>();
         services.AddSingleton<GeminiClient>();
         // No request logging for this client: it would see the key header and the uploaded photo or recording.
+        // No redirects either: following one would carry the key header, and on 307/308 the upload, to another host.
+        // A 3xx is returned as is and fails like any other non-success reply.
         services.AddHttpClient(GeminiClient.HttpClientName, client => client.Timeout = Timeout.InfiniteTimeSpan)
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
             .RemoveAllLoggers();
     }
 
