@@ -1,0 +1,74 @@
+# 登入、帳號與未登入首頁
+
+## 目的
+
+讓每位家人用自己的 Google 帳號登入，不必共用家庭密碼；管理個人顯示名稱與大頭貼、登出與刪除帳號；讓第一階段的舊家庭能由指定帳號認領一次。本文件也記錄未登入首頁（Landing Page）與第一階段配對碼模式。
+
+## 使用者看到的行為
+
+### 未登入首頁
+
+- 一般模式：品牌「鮮日子 Fresh Days」、主標「今天先吃哪一樣，打開就知道。」、一句產品說明、Google 登入按鈕與「用 Google 帳號登入，不必另外記密碼。」。旁邊是標示「示意畫面」的「今天」便條，使用固定的示意資料。下方三張情境卡：「效期紅綠燈提醒」「採買清單一鍵轉庫存」「全家即時共用」。頁尾「鮮日子 Fresh Days · 支援加入手機主畫面 · 資料僅家庭成員可見」。
+- 邀請模式（網址帶 `#invite=`）：只顯示邀請卡「家人邀請你一起管理冰箱」、三個步驟、Google 登入按鈕與「登入後若顯示無法接受，請確認邀請連結，或換成受邀的 Google 帳號再試一次。」。
+- 沒有網路時顯示「目前沒有網路。連上網路後，就能用 Google 登入。」。登入中顯示「正在登入，請稍候…」；失敗顯示「Google 登入失敗，請再試一次。」；Google 按鈕載入失敗顯示「無法載入 Google 登入，請再試一次。」與「重試」。
+- 示意畫面與情境卡的微縮介面不可互動，對輔助科技隱藏。
+
+### 帳號區（「家庭」頁最下方）
+
+- 顯示自己的大頭貼、顯示名稱與 Google Email。「編輯個人資料」可以修改顯示名稱與 5 款大頭貼（飯糰、鮮奶、雞蛋、番茄、高麗菜），並說明「名稱和大頭貼會套用到所有家庭。」。儲存後顯示「個人資料已儲存，已套用到所有家庭。」。
+- 「登出」；「刪除個人帳號」需要再按「確認刪除個人帳號」，確認文字為「刪除後會登出所有裝置、退出家庭並解除 LINE 綁定。家庭的共用清單會保留，你的署名將移除。」。仍是任何家庭的擁有者時，顯示「請先轉移擁有權或刪除你擁有的所有家庭。」。
+- 管理員（見 [admin.md](admin.md)）另外看到「你擁有系統管理權限」與「系統管理」連結。
+- 可以認領舊家庭的帳號看到「以前用配對碼建立的家庭，可以認領到這個 Google 帳號。」與「認領舊家庭」。結果訊息：「已認領舊家庭。」、「這個 Google 帳號無法認領舊家庭。」、「舊家庭已被認領。」。
+- 工作階段過期或被撤銷時（任何 API 回 `401`），回到首頁並顯示「登入已過期，請重新登入。」，同時清除這台裝置上的離線資料。
+
+### 第一階段（配對碼模式）
+
+- 只在後端 `Product__PhaseTwo` 未啟用時出現。「家庭」頁的「舊版家庭（配對碼）」輸入家庭配對碼後連線，配對碼存在瀏覽器的 sessionStorage；配對碼錯誤時顯示「配對碼不正確」。
+- 家人在 LINE 傳送「訂閱 配對碼」接收每日提醒（見 [line.md](line.md)）。
+
+## 規則與邊界情況
+
+- Google ID Token 由後端驗證：發行者必須是 Google、對象是設定的用戶端 ID、RS256 簽章、不允許時間誤差、`email_verified` 必須為真，並且要有 `sub` 與 `email`。Token 大小上限 10,000 位元組。
+- 使用者以 Google `sub` 識別；Email 去空白轉小寫後保存，每次登入更新。Gmail 或 Google Workspace（有 `hd`）的 Email 視為權威 Email，邀請與舊家庭認領只接受權威 Email。
+- 第一次登入時，顯示名稱取 Google 名稱（去空白、截到 40 個碼點），沒有時用 Email 的 `@` 前綴；之後登入不會覆蓋已有的顯示名稱。大頭貼預設 `onigiri`。
+- 顯示名稱：去前後空白後 1–40 個 Unicode 碼點，不可含 `\u0000`（前端也不接受換行）。大頭貼只能是 `onigiri`、`milk`、`egg`、`tomato`、`cabbage`。
+- 工作階段：隨機權杖存在 `__Host-freshdays-session` Cookie（`HttpOnly`、`Secure`、`SameSite=Lax`、路徑 `/`），有效 7 天，資料庫只存雜湊。登入時順便刪除已過期的工作階段。
+- 同源保護：帶工作階段 Cookie 的非 GET 請求，若 `Sec-Fetch-Site` 標頭存在且不是 `same-origin`，視為未登入。
+- 使用者的最後活動時間最多每 5 分鐘寫入一次，供管理後台使用。
+- 刪除帳號：
+  - 仍是任何家庭的擁有者時拒絕（`409`）。
+  - 成功時刪除使用者、所有工作階段、成員關係、LINE 綁定、MCP Token 與 OAuth 授權；家庭清單保留，但移除項目上的 `createdBy` 署名；寄給該 Email 的邀請一併刪除。
+- 舊家庭認領：登入帳號的 Email 必須等於設定的 `Auth__LegacyOwnerEmail` 且是權威 Email；只能成功一次，成功後成為舊家庭的擁有者。
+- 第一階段整份清單：最多 500 筆，每筆要有不重複的字串 `id` 與 1–100 字元的 `name`，庫存的 `expiresAt` 要是 `null` 或 `yyyy-MM-dd`；請求上限 1 MiB；沒有衝突偵測，後送出的整份清單會覆蓋先前的內容。
+
+## API 與權限
+
+| 方法與路徑 | 權限 | 說明 |
+| --- | --- | --- |
+| `GET /api/auth/config` | 公開 | 第一階段 `{ "mode": "phase-one" }`；第二階段 `{ "mode": "phase-two", "googleClientId": "..." }`。 |
+| `POST /api/auth/google` | 公開 | 請求 `{ "credential" }`（上限 16 KiB）；驗證失敗 `401`；成功 `200`、設定 Cookie，回應同 `session`。 |
+| `GET /api/auth/session` | 登入者 | `{ userId, email, displayName, avatarId, canClaimLegacy, isAdmin }`；未登入 `401`。 |
+| `PUT /api/auth/profile` | 登入者 | 請求 `{ "displayName", "avatarId" }`（上限 4 KiB）；不合法 `400`；成功 `200` 與 `{ id, email, displayName, avatarId }`。 |
+| `POST /api/auth/logout` | 登入者 | 刪除目前工作階段並清除 Cookie，`204`。 |
+| `DELETE /api/auth/account?confirm=true` | 登入者 | 缺少 `confirm=true` `400`；仍是擁有者 `409`；成功 `204` 並清除 Cookie。 |
+| `POST /api/households/legacy/claim` | 登入者 | 不符資格 `403`；已被認領 `409`；成功 `201` 與 `{ householdId }`。 |
+| `GET`／`PUT`／`POST /api/inventory`、`/api/shopping` | 第一階段配對碼 | 需要 `x-household-code` 標頭，不符 `401`。`GET` 回整份清單；`PUT` 與 `POST` 以 JSON 陣列取代整份清單，成功 `204`，格式不符 `400`。第二階段一律 `404`。 |
+
+- `/api/auth/*` 回應帶 `Cache-Control: no-store`。第一階段只有 `GET /api/auth/config`。
+- 第二階段啟動時必須設定 `Auth__GoogleClientId`；第一階段必須設定 `HOUSEHOLD_CODE`。環境變數見 [README.md](../../README.md)。
+
+## 已知限制
+
+- 只支援 Google 登入。
+- 首頁情境卡寫「全家即時共用」，實際同步是每 15 秒重新讀取一次（見 [app-shell.md](app-shell.md)）。
+- 第一階段配對碼由全家共用，不是個人授權；整份清單寫入沒有衝突偵測。
+- `GET /api/auth/session` 的回應是扁平欄位，不是 Issue #64 寫的 `user` 物件。
+
+## 相關 Issue 和 PR
+
+- Issue：[#6](https://github.com/IvanYangDevHub/fridge-management-app/issues/6)、[#7](https://github.com/IvanYangDevHub/fridge-management-app/issues/7)、[#10](https://github.com/IvanYangDevHub/fridge-management-app/issues/10)、[#17](https://github.com/IvanYangDevHub/fridge-management-app/issues/17)、[#18](https://github.com/IvanYangDevHub/fridge-management-app/issues/18)、[#62](https://github.com/IvanYangDevHub/fridge-management-app/issues/62)、[#64](https://github.com/IvanYangDevHub/fridge-management-app/issues/64)、[#65](https://github.com/IvanYangDevHub/fridge-management-app/issues/65)
+- PR：[#2](https://github.com/IvanYangDevHub/fridge-management-app/pull/2)、[#3](https://github.com/IvanYangDevHub/fridge-management-app/pull/3)、[#20](https://github.com/IvanYangDevHub/fridge-management-app/pull/20)、[#63](https://github.com/IvanYangDevHub/fridge-management-app/pull/63)、[#66](https://github.com/IvanYangDevHub/fridge-management-app/pull/66)、[#67](https://github.com/IvanYangDevHub/fridge-management-app/pull/67)、[#68](https://github.com/IvanYangDevHub/fridge-management-app/pull/68)
+
+## 最後更新日期
+
+2027-01-02

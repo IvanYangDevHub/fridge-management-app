@@ -1,0 +1,68 @@
+# 導覽、同步、離線與 PWA
+
+## 目的
+
+讓家人在手機上把鮮日子當成日常工具：四個分頁的導覽、家人之間的清單同步與衝突提示、訊號不好時仍能開啟並瀏覽上次的清單，以及加到主畫面後以獨立視窗開啟。本文件記錄跨功能共用的外殼行為；各頁內容見 [inventory.md](inventory.md)、[shopping.md](shopping.md)、[recipes.md](recipes.md)、[household.md](household.md)。
+
+## 使用者看到的行為
+
+### 導覽
+
+- 四個分頁：今天（`/today`）、庫存（`/inventory`）、採買（`/shopping`）、家庭（`/household`）。手機版是底部分頁列，桌機版是側邊欄（側邊欄下方顯示家庭名稱與登入 Email）。目前頁面在導覽上標示。
+- 根網址與不存在的路徑都導向「今天」，並保留查詢字串與 hash。在任何子路徑重新整理或直接開啟連結都能顯示正確頁面；手機的返回鍵回到上一頁。
+- 頂部的家庭名稱晶片可以回到「家庭」頁。
+
+### 提示與衝突
+
+- 操作結果以底部提示條顯示，預設約 3 秒後消失；滑鼠移入或鍵盤焦點在提示條上時暫停倒數。需要「復原」的提示（刪除、用掉）顯示 5 秒。
+- 一般儲存衝突時顯示「儲存衝突」橫幅與「清單已被其他成員更新，正在重新載入…」，重新載入後改為「清單已被其他成員更新，已重新載入。請確認後再操作。」，可以「關閉」。個別食材的衝突提示見 [inventory.md](inventory.md)。
+
+### 同步
+
+- 第二階段：開著的畫面每 15 秒重新讀取一次庫存與採買清單。不是即時推送。
+- 第一階段（配對碼模式）只在開啟或重新連線時讀取，不會定時重新讀取。
+
+### 離線
+
+- 斷網時，清單上方顯示狀態列「離線模式・最後更新 {時間}・目前僅供瀏覽，連線後可編輯」。所有寫入動作停用並說明原因；加入食材或轉入庫存面板裡輸入的內容會保留（「目前離線，內容已保留，連線後可加入」）。
+- 恢復連線後顯示「已恢復連線，正在更新資料…」，成功時顯示「已更新至最新資料」；失敗時顯示「已恢復連線，但無法更新資料」與「重試」，期間仍只能瀏覽。
+- 「家庭」頁需要網路：離線時顯示「家庭設定需要網路連線」，說明「家庭設定與邀請需連線使用，為保護帳號安全不提供離線瀏覽。」，並提示可以先到「今天」「庫存」「採買」瀏覽上次的清單。
+- 從主畫面開啟而網路很差時，若這台裝置記得上次登入的帳號，啟動請求超過 10 秒沒回應就直接以離線模式開啟上次的清單；之後回應到了仍會接手。
+- 沒有網路也沒有快取時，顯示離線提示與重試入口。
+
+### 加到主畫面與版本更新
+
+- 可以加到手機主畫面，以獨立視窗（standalone）開啟，名稱「鮮日子」，主題與背景色 `#f4f7f1`，圖示 192×192、512×512 與 180×180 的 apple-touch-icon。頂部、底部分頁列與面板避開安全區。
+- 有新版本時，底部分頁列上方顯示「有新版本可用」，可以「稍後」或「更新」；不會自己重新整理頁面。離線時按更新顯示「目前沒有網路，連線後再更新。」。家庭頁有未儲存的編輯時，更新前會先詢問是否放棄。
+
+## 規則與邊界情況
+
+- 離線資料存在瀏覽器 `localStorage`，只在第二階段寫入：
+  - 離線提示：上次登入的使用者 id 與開啟的家庭 id、名稱（不含 Token、Email、成員、邀請或代碼）。
+  - 上次讀到的庫存、採買清單與料理推薦，依「帳號 × 家庭」分開存放。
+- 登出、任何 `401`、刪除帳號、另一個帳號登入時清除全部離線資料；切換家庭時清除其他家庭的清單快取。儲存空間無法使用時（私密瀏覽等）就不保留離線副本，其他功能照常。
+- 離線判斷：瀏覽器的 `offline` 事件、啟動時 `navigator.onLine` 為 false，或請求到不了伺服器。離線中沒有寫入佇列，不會在恢復連線後自動補送（見 [#55](https://github.com/IvanYangDevHub/fridge-management-app/issues/55)）。
+- Service Worker 只預快取 App Shell（建置後的 HTML、JS、CSS、manifest 與 PNG 圖示），不快取任何 API；`/api/`、`/webhook/`、`/health`、`/mcp`、`/.well-known/`、`/oauth/register|token|revoke` 不走 SPA 的離線回退。系統管理後台的程式不預快取。
+- 新版 Service Worker 等使用者按「更新」才接手（`registerType: 'prompt'`）。
+- 正式環境由 Caddy 提供前端：`/api/*`、`/webhook/line`、`/health`、`/mcp`、OAuth 探索與 `/oauth/register|token|revoke` 轉給後端，其他路徑回傳 `index.html`；未知的 `/.well-known/*` 回 `404`。前端回應加上 `Content-Security-Policy: frame-ancestors 'none'`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`；`/sw.js` 與 `/manifest.webmanifest` 為 `Cache-Control: no-cache`。部署步驟見 [DEPLOY_DIGITALOCEAN.md](../../DEPLOY_DIGITALOCEAN.md)。
+
+## API 與權限
+
+本功能沒有專屬 API。同步與衝突使用各清單的 API（見 [inventory.md](inventory.md)、[shopping.md](shopping.md)），修改與刪除帶 `version`，版本不符回 `409`。`GET /health` 回傳 `ok`，供部署健康檢查。
+
+## 已知限制
+
+- 同步是每 15 秒輪詢，不是即時推送；未登入首頁「全家即時共用」的文案與實際行為有落差，是否調整文案尚待產品決定。
+- 版本檢查只防止覆蓋，不會自動合併兩人的修改。
+- 離線只能瀏覽，不能新增、勾選或用掉（離線寫入佇列尚在規劃，[#55](https://github.com/IvanYangDevHub/fridge-management-app/issues/55)）。
+- 庫存新增成功的提示條出現時，右下角「＋」可能蓋住清單最後一列（[#89](https://github.com/IvanYangDevHub/fridge-management-app/issues/89)）。
+- 只執行單一後端實例。
+
+## 相關 Issue 和 PR
+
+- Issue：[#6](https://github.com/IvanYangDevHub/fridge-management-app/issues/6)、[#14](https://github.com/IvanYangDevHub/fridge-management-app/issues/14)、[#15](https://github.com/IvanYangDevHub/fridge-management-app/issues/15)、[#18](https://github.com/IvanYangDevHub/fridge-management-app/issues/18)、[#22](https://github.com/IvanYangDevHub/fridge-management-app/issues/22)、[#37](https://github.com/IvanYangDevHub/fridge-management-app/issues/37)、[#41](https://github.com/IvanYangDevHub/fridge-management-app/issues/41)、[#48](https://github.com/IvanYangDevHub/fridge-management-app/issues/48)、[#55](https://github.com/IvanYangDevHub/fridge-management-app/issues/55)、[#57](https://github.com/IvanYangDevHub/fridge-management-app/issues/57)、[#89](https://github.com/IvanYangDevHub/fridge-management-app/issues/89)
+- PR：[#4](https://github.com/IvanYangDevHub/fridge-management-app/pull/4)、[#5](https://github.com/IvanYangDevHub/fridge-management-app/pull/5)、[#20](https://github.com/IvanYangDevHub/fridge-management-app/pull/20)、[#28](https://github.com/IvanYangDevHub/fridge-management-app/pull/28)、[#38](https://github.com/IvanYangDevHub/fridge-management-app/pull/38)、[#42](https://github.com/IvanYangDevHub/fridge-management-app/pull/42)、[#47](https://github.com/IvanYangDevHub/fridge-management-app/pull/47)、[#52](https://github.com/IvanYangDevHub/fridge-management-app/pull/52)、[#75](https://github.com/IvanYangDevHub/fridge-management-app/pull/75)
+
+## 最後更新日期
+
+2027-01-02

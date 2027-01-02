@@ -39,7 +39,8 @@ backend/src/FreshDays/           ASP.NET Core API、PostgreSQL、登入與 LINE 
 backend/src/FreshDays.Migration/ 第一階段 SQLite 資料搬遷到 PostgreSQL 的工具
 backend/tests/FreshDays.Tests/   後端單元與整合測試
 LINE_WEBHOOK.md                  LINE Channel 與 Webhook 設定指南
-SPEC.md                          產品需求與實作狀態
+SPEC.md                          產品總覽，連到各功能文件
+docs/specs/                      各功能目前的實際行為
 .env.example                     環境變數名稱範本
 ```
 

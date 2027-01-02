@@ -1,0 +1,111 @@
+# MCP 與 AI 應用程式連線
+
+## 目的
+
+讓外部 AI Agent（例如 Claude、ChatGPT、Codex 等支援 MCP 的工具）查詢與操作一個家庭的庫存與採買清單。提供兩種認證方式，都只能存取「一位成員 × 一個家庭」：
+
+- 個人 MCP Token：使用者在家庭頁產生，貼到 Agent 設定。
+- OAuth 2.0：支援 MCP 授權的 App 會開啟鮮日子的授權頁，使用者選一個家庭後允許。
+
+## 使用者看到的行為
+
+### 家庭頁：「AI Agent 連線（MCP Token）」
+
+- 輸入「Token 名稱」（最多 50 字，用來分辨是哪個 Agent）後按「產生 Token」。成功後顯示「「名稱」的 Token 已產生」與警告「完整 Token 只會顯示這一次」，可以複製 Token、MCP 端點網址（`https://{網站}/mcp`），以及帶入 Token 的「連線設定範例」。按「我已複製，隱藏 Token」並確認後清除明碼。
+- 「已建立的 Token」清單顯示「N／10 把」、名稱、前綴、建立時間與最後使用時間（或「尚未使用」）。每把可以「撤銷」，需再按「確認撤銷」；撤銷後 Agent 無法再用這把 Token 發出新請求，且無法復原。
+- 已有 10 把時顯示「已達 10 把上限。撤銷不再使用的 Token 後，才能產生新的。」。
+- 說明「Token 只屬於你，家人看不到，也無法替你撤銷。」。
+- 網路中斷導致無法確認 Token 是否已產生時，提示使用者重新整理清單並核對建立時間與前綴。
+
+### 家庭頁：「已授權的 AI 應用程式」
+
+- 顯示可以複製的「MCP 連線網址」與說明：在 App 新增 MCP 伺服器時貼上這個網址，App 會開啟鮮日子授權頁；不支援授權的工具改用 MCP Token。
+- 列出自己在這個家庭的授權：App 名稱、授權時間、最後使用時間，以及「授權有效，若 App 連續 30 天未換發憑證，授權將自動失效。」。每筆可以「撤銷」並「確認撤銷」。
+- 說明「這裡只列出你本人的授權，家人看不到，也無法替你撤銷。」。
+
+### 授權頁（`/oauth/authorize`）
+
+- 標題「授權 AI 應用程式」，顯示「以下應用程式要求連線到你的鮮日子：」與 App 名稱，並提醒「名稱由應用程式自行提供，鮮日子無法驗證。請確認是你剛才操作的 App。」。
+- 「它可以」：查看庫存、即將到期的食材與採買清單；新增、消耗與修改庫存食材；新增採買項目、勾選已買。「它不能」：永久刪除食材或採買項目；管理成員、邀請或家庭設定；存取你沒有選擇的其他家庭。
+- 「要授權哪個家庭？」：一次授權只能存取一個家庭。沒有家庭時顯示「還沒有可以授權的家庭」，可以在新分頁開啟家庭頁，回來後自動重新檢查。
+- 按鈕：「允許授權」與「拒絕」；說明「若 App 連續 30 天未換發憑證，授權會自動失效。可隨時到「家庭」頁的「已授權的 AI 應用程式」撤銷。」；顯示「目前登入：…」與「切換帳號」。未登入時在同一頁顯示「登入以授權 AI 應用程式」與 Google 登入按鈕，登入後繼續同一個授權要求。
+- 參數無效、App 未註冊或返回網址不符時，顯示「無法處理這個授權要求」，不提供允許按鈕也不跳轉。授權頁被嵌在其他網站的框架中時拒絕顯示。第一階段或離線時顯示對應的說明。
+- 送出後登入帳號已變更時，要求重新確認帳號與家庭。
+
+## 規則與邊界情況
+
+### `/mcp` 與工具
+
+- `/mcp`（Streamable HTTP，無狀態模式），只接受 `Authorization: Bearer`，不看工作階段 Cookie。請求本文上限 4 MiB。
+- Token 無效、已撤銷、已過期、使用者已不是該家庭成員，或 OAuth Token 綁定的 resource 與本站 `/mcp` 不同時，回 `401` 與 `WWW-Authenticate: Bearer realm="FreshDays MCP", resource_metadata="{origin}/.well-known/oauth-protected-resource"`。
+- 家庭一律取自認證結果，Agent 無法指定其他家庭。每次工具呼叫都在交易中重新確認成員資格。
+- 工具（共 10 個）：
+
+| 工具 | 說明 |
+| --- | --- |
+| `list_inventory` | 依 `storageLocation`、`category`（不分大小寫）、`query`（名稱關鍵字，不分大小寫）篩選；預設不含已用完，`includeConsumed` 可包含。回傳 `{ count, items }`。 |
+| `list_expiring_items` | `days` 0–365，預設 3；回傳 `{ count, items, today, days }`，每項多 `expiryStatus`（`expired`／`today`／`upcoming`）與 `daysUntilExpiry`，以台北日期計算。 |
+| `add_inventory_item` | 名稱必填；省略時數量 1、單位「份」、`fridge`、`other`。 |
+| `consume_inventory_item` | 省略 `quantity` 時整項標成已用完；有 `quantity` 時扣減，扣到 0 以下即標成已用完（以十進位精確計算）。`expectedVersion` 可選。已用完的食材不能再用掉。 |
+| `update_inventory_item` | `version` 必填；只改有提供的欄位；`expiresAt` 傳空字串可清除。 |
+| `list_shopping_items` | 回傳 `{ count, items }`。 |
+| `add_shopping_item` | 新增未買的項目，名稱去空白後 1–100 字。 |
+| `toggle_shopping_item` | `completed` 省略時切換；`expectedVersion` 可選。 |
+| `suggest_inventory_defaults` | `names` 1–50 個、`baseDate` 可選；回傳 `{ count, suggestions }`，規則同 [inventory.md](inventory.md)。 |
+| `convert_shopping_to_inventory` | 1–50 項；`shoppingItemVersion` 可選；省略 `location`、`category`、`expiresAt` 時套用建議（到期日只在最後儲存區等於建議儲存區時套用），`expiresAt` 明確傳 `null` 表示不設到期日；省略品名沿用採買項目名稱。全部成功才寫入，並刪除對應的採買項目。 |
+
+- 規則錯誤（版本衝突、找不到、欄位不合法、成員資格失效）以 MCP 工具錯誤回報中文說明。
+- MCP 寫入後的單筆食材 JSON 超過 1,000,000 位元組時拒絕並回滾，讓網站之後仍能把整筆送回 REST API。
+- 沒有永久刪除食材或採買項目、成員管理、邀請、刪除家庭、LINE 綁定等工具。
+
+### 個人 MCP Token
+
+- 格式以 `fd_mcp_` 開頭，畫面保留前 11 個字元作為前綴；資料庫只存 SHA-256 雜湊，明碼只出現在建立的回應中。
+- 綁定「建立者 × 目前家庭」，每位成員在每個家庭最多 10 把未撤銷的 Token。名稱去空白後 1–50 字元、不可含 `\u0000`。
+- 每次使用更新最後使用時間。成員退出、被移除、刪除帳號或家庭被刪除時，Token 一併刪除。
+
+### OAuth 2.0
+
+- 授權碼 5 分鐘、只能用一次；Access Token 1 小時；Refresh Token 30 天，每次換發都輪替。唯一的 scope 是 `mcp`（對應「家庭日常操作」權限）。只支援 PKCE `S256`，`code_challenge` 與 `code_verifier` 為 43–128 個字元。
+- 重放已用過的授權碼，或使用已輪替或已撤銷的 Refresh Token，會撤銷整個授權（grant）的所有 Token。
+- `resource` 可省略；提供時必須是本站的 `/mcp`（可有結尾斜線）。授權時記錄的 resource 與本次請求不同時拒絕（`invalid_target`），不簽發也不輪替。
+- 動態註冊：全站每小時最多 200 個新用戶端（超過 `429`）；`redirect_uris` 1–10 個，必須是 https，或 loopback（`127.0.0.1`、`localhost`、`[::1]`）的 http，不可有 fragment、帳密或 `code`／`error`／`state` 參數；loopback 網址比對時接受任何 1–65535 的埠號。`client_name` 預設「MCP Client」，1–100 字元且不含控制字元。`token_endpoint_auth_method` 為 `none`（預設）或 `client_secret_post`。
+- 所有代碼、Token 與 client secret 只存雜湊。
+- 每日清理：啟動 5 分鐘後先跑一次，之後每天一次。整個授權已無可用憑證且結束滿 30 天時整組刪除；個人 Token 撤銷滿 30 天刪除；註冊滿 30 天且沒有任何憑證的用戶端刪除。分批執行（每批 50、單次最多 1,000；用戶端每批 5、單次最多 200，批次間隔 1 秒）。只在第二階段執行，設定 `CredentialCleanup__Enabled=false` 可停用，不受 `DisableWorker` 影響。
+
+## API 與權限
+
+| 方法與路徑 | 權限 | 說明 |
+| --- | --- | --- |
+| `/mcp` | Bearer（個人 Token 或 OAuth Access Token） | MCP Streamable HTTP。 |
+| `GET /api/households/{householdId}/mcp-tokens` | 成員（登入） | 自己在此家庭的未撤銷 Token：`[{ id, name, tokenPrefix, createdAt, lastUsedAt }]`。 |
+| `POST /api/households/{householdId}/mcp-tokens` | 成員（登入） | 請求 `{ "name" }`（上限 4 KiB）；名稱不合法 `400 { "error": "invalid_name" }`；已達上限 `409 { "error": "token_limit_reached" }`；成功 `201` 與 `{ id, name, tokenPrefix, createdAt, lastUsedAt, token, mcpEndpoint: "/mcp" }`。 |
+| `DELETE /api/households/{householdId}/mcp-tokens/{tokenId}` | 成員（登入） | 撤銷自己的 Token，`204`；找不到或已撤銷 `404`。 |
+| `GET /.well-known/oauth-protected-resource`（也接受 `/mcp` 結尾） | 公開 | `{ resource, authorization_servers, scopes_supported: ["mcp"], bearer_methods_supported: ["header"] }`。 |
+| `GET /.well-known/oauth-authorization-server` | 公開 | 授權伺服器 metadata（authorize、token、register、revoke 端點等）。 |
+| `POST /oauth/register` | 公開 | JSON，上限 16 KiB；成功 `201`；錯誤以 `{ error, error_description }` 回應。 |
+| `POST /oauth/token` | 用戶端 | `application/x-www-form-urlencoded`，上限 16 KiB；`grant_type` 為 `authorization_code` 或 `refresh_token`；成功回 `{ access_token, token_type: "Bearer", expires_in: 3600, refresh_token, scope }`。參數重複出現一律 `invalid_request`。 |
+| `POST /oauth/revoke` | 用戶端 | 撤銷 Token 所屬的整個授權；不認得的 Token 仍回 `200`。 |
+| `GET /api/oauth/authorize/context` | 授權頁 | 先驗證 OAuth 參數（錯誤 `400`，可跳轉時附 `redirectTo`），再檢查登入（`401`）；回 `{ userId, clientId, clientName, redirectUri, scopes, households, state }`。 |
+| `POST /api/oauth/authorize/decision` | 登入者 | JSON，上限 16 KiB，需要 `expectedUserId` 等欄位，鍵不可重複；登入帳號與 `expectedUserId` 不同 `409 account_changed`；拒絕回 `{ redirectTo }`（`error=access_denied`）；允許需要 `householdId` 且是成員（否則 `403`），回 `{ redirectTo }`（含 `code` 與 `state`）。 |
+| `GET /api/households/{householdId}/oauth-grants` | 成員（登入） | 自己在此家庭仍可換發的授權：`[{ grantId, clientId, clientName, scopes, createdAt, lastUsedAt, expiresAt }]`。 |
+| `DELETE /api/households/{householdId}/oauth-grants/{grantId}` | 成員（登入） | 撤銷，`204`；找不到 `404`。 |
+
+- 以上端點只在第二階段提供。管理員可以從後台撤銷任何人的 Token 或授權，見 [admin.md](admin.md)。
+- 正式環境的 Caddy 會把 `/mcp`、`/.well-known/oauth-*`、`/oauth/register|token|revoke` 轉給後端（`/mcp` 不壓縮、立即串流），`/oauth/authorize` 由前端處理（見 [app-shell.md](app-shell.md)）。
+
+## 已知限制
+
+- 授權頁「它不能：永久刪除食材或採買項目」與 `convert_shopping_to_inventory` 轉入後會刪除採買項目的行為並存；要改文案還是改行為尚待產品決定。
+- 權限只有一種（`mcp`），不能只授權唯讀。
+- OAuth 子表的 `client_id` 沒有索引，清理用戶端時成本較高，是否加索引待評估（[#76](https://github.com/IvanYangDevHub/fridge-management-app/issues/76)）。
+- 授權頁顯示的 App 名稱由 App 自己提供，無法驗證。
+
+## 相關 Issue 和 PR
+
+- Issue：[#24](https://github.com/IvanYangDevHub/fridge-management-app/issues/24)、[#43](https://github.com/IvanYangDevHub/fridge-management-app/issues/43)、[#44](https://github.com/IvanYangDevHub/fridge-management-app/issues/44)、[#45](https://github.com/IvanYangDevHub/fridge-management-app/issues/45)、[#48](https://github.com/IvanYangDevHub/fridge-management-app/issues/48)、[#49](https://github.com/IvanYangDevHub/fridge-management-app/issues/49)、[#50](https://github.com/IvanYangDevHub/fridge-management-app/issues/50)、[#56](https://github.com/IvanYangDevHub/fridge-management-app/issues/56)、[#57](https://github.com/IvanYangDevHub/fridge-management-app/issues/57)、[#58](https://github.com/IvanYangDevHub/fridge-management-app/issues/58)、[#76](https://github.com/IvanYangDevHub/fridge-management-app/issues/76)、[#80](https://github.com/IvanYangDevHub/fridge-management-app/issues/80)
+- PR：[#46](https://github.com/IvanYangDevHub/fridge-management-app/pull/46)、[#47](https://github.com/IvanYangDevHub/fridge-management-app/pull/47)、[#51](https://github.com/IvanYangDevHub/fridge-management-app/pull/51)、[#52](https://github.com/IvanYangDevHub/fridge-management-app/pull/52)、[#60](https://github.com/IvanYangDevHub/fridge-management-app/pull/60)、[#74](https://github.com/IvanYangDevHub/fridge-management-app/pull/74)、[#75](https://github.com/IvanYangDevHub/fridge-management-app/pull/75)、[#82](https://github.com/IvanYangDevHub/fridge-management-app/pull/82)
+
+## 最後更新日期
+
+2027-01-02
