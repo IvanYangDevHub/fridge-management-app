@@ -276,12 +276,13 @@ test.each([
   ['a character with two Shift_JIS pairs', '∵'],
   ['a character outside Shift_JIS', '😀'],
   ['a private-use character that marks no byte segment', '\ue005'],
-])('a code holding %s cannot be turned back into bytes and is skipped, not guessed', async (_, char) => {
+])('a code holding %s cannot be turned back into bytes: not guessed, and the photo is unreadable even beside a complete code', async (_, char) => {
   const invoice: Segment[] = [['byte', join(ascii(`${HEADER}:**********:1:1:1:`), utf8('鮮奶:1:65'))]];
   const broken: Segment[] = [['byte', ascii(`${HEADER}:**********:1:1:1:`)], ['alphanumeric', char], ['byte', utf8('香蕉:1:30')]];
-  // The broken code is a second left code: were it guessed into one, the two invoices would be rejected.
-  expect(await readInvoiceQr(image(), decoderOf(broken, invoice)))
-    .toEqual({ status: 'ok', items: [{ name: '鮮奶', quantity: 1, unit: '份' }] });
+  // The broken code is a second left code: the photo may hold two invoices, so the complete one is not taken alone (#99).
+  expect(await readInvoiceQr(image(), decoderOf(invoice))).toEqual({ status: 'ok', items: [{ name: '鮮奶', quantity: 1, unit: '份' }] });
+  expect(await readInvoiceQr(image(), decoderOf(broken, invoice))).toEqual(unreadable(true));
+  expect(await readInvoiceQr(image(), decoderOf(invoice, broken))).toEqual(unreadable(true));
 });
 
 test('an invoice code whose text cannot be turned back into bytes still counts as seen', async () => {

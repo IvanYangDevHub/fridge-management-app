@@ -74,7 +74,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function open(status: Response = json(available)) {
+async function open(status: Response | Promise<Response> = json(available)) {
   const lists = { scope: { householdId: 'home' }, owner: { userId: 'me' }, refused: 0, refuse: vi.fn(), setToast: vi.fn(),
     inventory: { token: () => ({ readSeq: 1 }), apply: vi.fn().mockResolvedValue('applied') } };
   const host = { lists, guard: { current: Boolean }, close: vi.fn(), showInventory: vi.fn() };
@@ -100,7 +100,7 @@ async function pick(files = [photo]) {
 }
 
 /** Opens a partial list: the codes recorded 7 of 12 lines, 3 of them read as items. */
-async function partial(status?: Response, qr: Response = json(listed()), excluded = 1) {
+async function partial(status?: Response | Promise<Response>, qr: Response = json(listed()), excluded = 1) {
   const host = await open(status);
   read.mockResolvedValue(partialRead(excluded));
   respond(qr);
@@ -436,6 +436,39 @@ test.each([
   expect(send).toHaveBeenCalledTimes(2);
   press('手動加一項');
   expect(submit()).toBeEnabled();
+});
+
+test('初次狀態比 QR 結果晚回來：只補上 aiAvailable，不覆蓋較新的次數', async () => {
+  const slow = deferred<Response>();
+  const newer = { ...quota, remaining: 20, used: 10 };
+  const { cached } = await partial(slow.promise, json(result(listed().items, 'qr', newer)));
+  expect(send.mock.calls[0][1]!.signal!.aborted).toBe(false);
+  expect(document.querySelector('#cap-partial-quota')!.textContent).toBe('補拍和用 AI 補充都會用 AI 辨識。今天還能用 AI 辨識 20 次。');
+  expect(button(SAME)).not.toHaveAttribute('aria-disabled');
+  slow.resolve(json({ quota, aiAvailable: false }));
+  await flush();
+  expect(cached.at(-1)).toEqual({ quota: newer, aiAvailable: false });
+  expect(document.querySelector('#cap-partial-quota')).toHaveTextContent(unavailable);
+  for (const name of [SAME, PHOTO]) {
+    expect(button(name)).toHaveAttribute('aria-disabled', 'true');
+    expect(button(name)).toHaveAccessibleDescription(unavailable);
+  }
+  const spy = vi.spyOn(picker(), 'click');
+  press(PHOTO);
+  press(SAME);
+  expect(spy).not.toHaveBeenCalled();
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
+test('初次狀態在 QR 結果之後失敗：保留 QR 帶回的次數', async () => {
+  const slow = deferred<Response>();
+  const newer = { ...quota, remaining: 20, used: 10 };
+  const { cached } = await partial(slow.promise, json(result(listed().items, 'qr', newer)));
+  slow.resolve(failure(500));
+  await flush();
+  expect(cached.at(-1)).toEqual({ quota: newer });
+  expect(document.querySelector('#cap-partial-quota')!.textContent).toBe('補拍和用 AI 補充都會用 AI 辨識。今天還能用 AI 辨識 20 次。');
+  expect(button(SAME)).not.toHaveAttribute('aria-disabled');
 });
 
 test('離線：補充鎖定寫著需要網路，手動加一項照常；補充中斷線立即停止，回線更新次數', async () => {

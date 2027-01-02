@@ -267,8 +267,28 @@ test('取消辨識與切換家庭中止，晚到回應不能進入清單', async
   pending.resolve(json(result()));
   await flush();
   expect(get('用說的')).toBeVisible();
+  // Cancelling the QR step spends nothing: the count is not read again.
+  expect(send).toHaveBeenCalledTimes(2);
   switchHome();
   expect(lists.setToast).not.toHaveBeenCalled();
+});
+
+test('取消進行中的 AI 辨識：回到選擇畫面並重新查詢剩餘次數', async () => {
+  await open();
+  read.mockResolvedValue(noQr);
+  const pending = deferred<Response>();
+  respond(pending.promise, json({ quota: { ...quota, remaining: 26, used: 4 }, aiAvailable: true }));
+  await pick();
+  expect(String(send.mock.calls[1][0])).toMatch(/recognition$/);
+  press('取消辨識');
+  expect(send.mock.calls[1][1]!.signal!.aborted).toBe(true);
+  expect(send).toHaveBeenCalledTimes(3);
+  expect(String(send.mock.calls[2][0])).toMatch(/recognition\/status$/);
+  await flush();
+  expect(document.querySelector('.capture-note')).toHaveTextContent('今天還能用 AI 辨識 26 次。');
+  pending.resolve(json(result()));
+  await flush();
+  expect(screen.queryByText('雞蛋')).toBeNull();
 });
 
 test('圖片壞掉與空結果可換方式，AI 失敗只手動重送', async () => {

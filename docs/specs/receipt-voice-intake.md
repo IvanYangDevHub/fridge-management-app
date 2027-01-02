@@ -21,11 +21,11 @@
 
 - 選好照片後先在手機上讀電子發票 QR 碼（「正在讀發票 QR 碼…，在手機上讀，不會上傳照片」），QR 讀取工具在這時才載入。
 - 讀到完整品項時，把品名與數量送到後端取得儲存區、分類與到期日建議（不經過 AI、不算次數），然後顯示確認清單（來源「發票 QR 碼」）。
-- 讀不到電子發票 QR 碼時自動改用 AI 看照片，進度顯示「讀不到發票 QR 碼，自動改用 AI 看照片」。照片上有發票 QR 碼但無法解碼時，改顯示「發票 QR 碼無法解碼，自動改用 AI 看照片上的品名」。AI 辨識中顯示縮圖與「照片會傳給 Google Gemini，辨識完不保存」，並說明「通常 10 到 20 秒，請稍候。超過 45 秒會停下來讓你重試。」，可按「取消辨識」。
+- 讀不到電子發票 QR 碼時自動改用 AI 看照片，進度顯示「讀不到發票 QR 碼，自動改用 AI 看照片」。照片上有發票 QR 碼但無法解碼時，改顯示「發票 QR 碼無法解碼，自動改用 AI 看照片上的品名」。AI 辨識中顯示縮圖與「照片會傳給 Google Gemini，辨識完不保存」，並說明「通常 10 到 20 秒，請稍候。超過 45 秒會停下來讓你重試。」，可按「取消辨識」回到選擇畫面。取消的是進行中的 AI 辨識時，後端可能已經計次，因此連線中會在背景重新查詢 `recognition/status` 更新剩餘次數；取消讀 QR 碼的階段不計次，不重新查詢。
 - 需要 AI 但次數已用完或 AI 不可用時，不送出照片，改顯示狀態卡：
   - 一般照片：次數用完時為「這張照片讀不到電子發票 QR 碼。可以重拍，讓 QR 碼清楚、完整入鏡，或改用手動新增。」；AI 不可用時為「這張照片讀不到電子發票 QR 碼。也可以重拍，讓 QR 碼清楚、完整入鏡。」。
   - QR 碼無法解碼：先說明「這張發票的 QR 碼無法解碼，可能是左邊的 QR 碼被蓋住。」，次數用完時接「可以重拍，讓兩個 QR 碼清楚、完整入鏡，或改用手動新增。」；AI 不可用時接「也可以重拍，讓兩個 QR 碼清楚、完整入鏡。」。
-- AI 沒有讀到任何品項：一般照片顯示「沒有找到可以入庫的品項，請重拍或再說一次。」與「拍照時讓整張發票或收據入鏡，字要清楚。電子發票請改拍列有商品名稱的交易明細。」；QR 碼無法解碼時顯示「發票 QR 碼無法解碼」與「可能是左邊的 QR 碼被文字、折痕或反光蓋住，AI 也沒有從照片讀到品項。請改拍列有商品名稱的交易明細。」，按鈕為「拍交易明細」，並說明「拍交易明細會用 AI 辨識，計 1 次。」。
+- AI 沒有讀到任何品項：一般照片顯示「沒有找到可以入庫的品項，請重拍或再說一次。」與「拍照時讓整張發票或收據入鏡，字要清楚。電子發票請改拍列有商品名稱的交易明細。」；QR 碼無法解碼時顯示「發票 QR 碼無法解碼」與「可能是左邊的 QR 碼被文字、折痕或反光蓋住，AI 也沒有從照片讀到品項。請改拍列有商品名稱的交易明細。」，按鈕為「拍交易明細」，並說明「拍交易明細會用 AI 辨識，計 1 次。」。按下「拍交易明細」後走和初次拍照相同的流程：仍會先在手機上讀 QR 碼，拍到可以完整讀取的電子發票 QR 碼時照樣只取得建議、不計次；讀不到才用 AI 辨識並計 1 次。
 - QR 讀取工具載入失敗時顯示「無法載入 QR 碼讀取工具」與「請重試。改用 AI 辨識會計入今日 AI 辨識次數。」，可「重試」或「改用 AI 辨識」（AI 不可用或次數用完時改為顯示原因）。
 - 照片無法讀取（或後端回 `400`／`413`／`415`）時顯示「這張照片無法讀取，請重拍。」。
 
@@ -123,7 +123,7 @@
 ### AI 辨識結果
 
 - 後端只請 AI 擷取品名、數量、單位（語音另外擷取明確說出的儲存位置）；分類、儲存區與到期日一律由後端的建議服務（家庭歷史紀錄與內建預設表，見庫存功能規格）提供。照片與錄音中的文字只當成資料，不當成指令。
-- AI 回覆不是指定格式、超過 200 項或任何品名超過 500 字時視為失敗（`502 ai_failed`）。品名空白的項目略過；數量缺少或無效時填 1 並標記 `quantityDefaulted`；單位缺少時填「份」。
+- 品名一律先去除前後空白再檢查，上限為去除前後空白後最多 500 個 UTF-16 code units。AI 回覆不是指定格式、超過 200 項或任何品名超過這個上限時視為失敗（`502 ai_failed`）。品名無效（空白、不是字串、含 `\u0000` 或不是有效的 UTF-16）的項目只略過該項，其他項目照常回傳；數量缺少或無效時填 1 並標記 `quantityDefaulted`；單位缺少時填「份」。
 - 品名超過 100 個 UTF-16 code units 的項目不查建議：冷藏、其他、不設效期，回應的 `warnings` 含 `name_too_long`；語音說出的位置在這種情況也會忽略。
 - 語音說出的位置優先（品名超過 100 個 UTF-16 code units 時除外）：和建議相同時沿用建議的到期日；說冷凍時到期日為今天加上預設表天數與 90 天中較長者；說其他位置時不設到期日。否定、含糊或矛盾的說法不採用。
 
@@ -141,7 +141,7 @@
 - 每一批在第一次送出前產生一個新的 `requestId`（UUID）。結果未確認時，再送一定使用同一個 `requestId` 與同一份內容（那一批在畫面上鎖住，不能修改或刪除）；沒有送過或確定沒寫入的批次，內容改過時才換新的 `requestId`。
 - 後端在每一筆新建的庫存項目內部記錄 `requestId`、位置與整批內容的雜湊（不會出現在 API 回應）。同一個 `requestId` 再送時：內容相同就回傳那一批目前還在的項目（`200`），不再新增；內容不同回 `409 request_conflict`。同一家庭的批次入庫以交易層級的鎖依序處理，同時重送也只會存一次。
 - 整批在一個交易內寫入：任何一項不符合庫存欄位規則時整批不寫入，回 `400` 並帶 `index`（從 0 起算的位置）。
-- 前端收到 4xx 時：這一批沒有送過就視為確定沒寫入；已是未確認的批次，只有 `409 request_conflict` 會解除鎖定，其他 4xx、5xx、逾時與網路錯誤都維持未確認並保持鎖定。
+- 前端收到 4xx 時：這一批沒有送過就視為確定沒寫入；已是未確認的批次，只有 `409 request_conflict` 會解除鎖定，其他 4xx（`401`、`403` 除外）、5xx、逾時與網路錯誤都維持未確認並保持鎖定。`401`、`403` 表示權限已失效，優先處理：`401` 關閉整個入庫畫面，`403` 改顯示沒有權限的畫面，兩者都不再保留這一批。
 
 ### 離線與權限
 
@@ -161,7 +161,7 @@
 | --- | --- |
 | `GET /api/households/{householdId}/inventory/recognition/status` | 回傳 `{ "aiAvailable": boolean, "quota": { "limit", "used", "remaining", "resetsAt" } }`。伺服器沒有設定 Gemini 金鑰時 `aiAvailable` 為 `false`。 |
 | `POST /api/households/{householdId}/inventory/recognition` | 請求本體直接是照片（`image/jpeg`）或錄音（`audio/wav`），限制見上方表格。成功回 `200` 與 `{ "source": "image"\|"voice", "date": "yyyy-MM-dd", "items": [...], "warnings": [...], "quota": {...} }`；每個項目含 `name`、`quantity`、`unit`、`quantityDefaulted`、`location`、`locationSource`（`suggested`／`spoken`）、`category`、`expiresAt`（或 `null`）、`suggestionSource`（`history`／`preset`／`none`）。錯誤：`503 ai_unavailable`、`415 unsupported_media_type`、`413 payload_too_large`、`400 invalid_request`、`400 audio_too_long`、`429 recognition_in_progress`、`503 recognition_busy`、`429 daily_limit_reached`（帶 `quota`）、`502 ai_failed`、`504 ai_timeout`。 |
-| `POST /api/households/{householdId}/inventory/recognition/qr` | 請求 `{ "items": [ { "name", "quantity", "unit" } ] }`，1–50 項，上限 64 KiB，`Content-Type` 必須是 `application/json`（否則 `415`）。不呼叫 AI、不計次。成功回 `200`，格式與上一列相同，`source` 為 `qr`，`quantityDefaulted` 一律 `false`。`items` 不是 1–50 項的陣列回 `400 invalid_request`；任何一項不可用（不是物件、品名空白或超過 500 字、含 `\u0000`、數量不是正數、缺少單位）回 `422 qr_unreadable`。 |
+| `POST /api/households/{householdId}/inventory/recognition/qr` | 請求 `{ "items": [ { "name", "quantity", "unit" } ] }`，1–50 項，上限 64 KiB，`Content-Type` 必須是 `application/json`（否則 `415`）。不呼叫 AI、不計次。成功回 `200`，格式與上一列相同，`source` 為 `qr`，`quantityDefaulted` 一律 `false`。`items` 不是 1–50 項的陣列回 `400 invalid_request`；品名與 AI 回應相同是去除前後空白後最多 500 個 UTF-16 code units，但和 AI 回應不同的是，無效品名不會只略過該項：任何一項不可用（不是物件；品名空白、不是字串、含 `\u0000`、不是有效的 UTF-16，或去除前後空白後超過 500 個 UTF-16 code units；數量不是正數；缺少單位）整批回 `422 qr_unreadable`。 |
 | `POST /api/households/{householdId}/inventory/batch` | 請求 `{ "requestId": "UUID", "items": [ { "name", "quantity", "unit", "location", "category", "expiresAt" } ] }`，1–50 項，每項六個欄位都必填（`expiresAt` 可為 `null`），上限 1 MiB，`Content-Type` 必須是 `application/json`。品名去前後空白後 1–100 個 UTF-16 字元，其他欄位規則與庫存相同。第一次成功回 `201`，同一 `requestId`、同內容重送回 `200`，兩者都是 `{ "requestId", "createdInventoryItems": [...] }`；同一 `requestId`、不同內容回 `409 request_conflict`；格式不符回 `400 invalid_request`，某一項不符時另帶 `index`（整批不寫入）。成功寫入會更新家庭的最後活動時間。 |
 
 ### 隱私

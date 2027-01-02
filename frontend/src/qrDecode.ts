@@ -116,8 +116,8 @@ export async function readInvoiceQr(image: QrPixels, load: () => Promise<QrDecod
       if (!found) break;
       paintWhite(pixels, found);
     }
-    const result = parseInvoiceQr(codes);
-    return result.status === 'unreadable' && brokenInvoiceCode ? { status: 'unreadable', seen: true } : result;
+    // An invoice code that cannot be restored makes the photo uncertain, even beside a complete one (#99).
+    return brokenInvoiceCode ? { status: 'unreadable', seen: true } : parseInvoiceQr(codes);
   } finally {
     pixels.data.fill(0);
   }

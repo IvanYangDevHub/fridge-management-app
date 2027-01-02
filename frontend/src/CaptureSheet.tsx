@@ -49,6 +49,8 @@ export function CaptureSheet({ host, householdName, manual, status, cache }: Pro
   const availability = useRef(status);
   const statusRequest = useRef<AbortController | undefined>(undefined);
   const loaded = useRef<Promise<void> | undefined>(undefined);
+  // A status request still in flight when a recognition result brought a newer count: it only fills in aiAvailable.
+  const superseded = useRef<AbortController | undefined>(undefined);
 
   function remember(next: Availability) {
     availability.current = next;
@@ -90,8 +92,10 @@ export function CaptureSheet({ host, householdName, manual, status, cache }: Pro
     statusRequest.current?.abort();
     const request = new AbortController();
     statusRequest.current = request;
-    loaded.current = getRecognitionStatus(home.id, request.signal).then(remember, error => {
-      if (!request.signal.aborted && !denied(error)) remember({});
+    loaded.current = getRecognitionStatus(home.id, request.signal).then(next => {
+      remember(superseded.current === request ? { ...availability.current, aiAvailable: next.aiAvailable } : next);
+    }, error => {
+      if (!request.signal.aborted && !denied(error) && superseded.current !== request) remember({});
     });
   }
 
@@ -139,6 +143,12 @@ export function CaptureSheet({ host, householdName, manual, status, cache }: Pro
     setVoice(next === 'ready');
   }
   const choose = () => show('choose');
+  // A cancelled AI request may already have been counted by the server: read the count again (#99).
+  const cancel = () => {
+    const spending = phase === 'ai';
+    choose();
+    if (spending) recount();
+  };
   const ready = () => show('ready');
   const exit = () => { reset(); close(); };
   const photo = () => input.current!.click();
@@ -167,7 +177,8 @@ export function CaptureSheet({ host, householdName, manual, status, cache }: Pro
 
   function finish(response: RecognitionResponse) {
     const { partial: info, file } = media.current;
-    statusRequest.current!.abort();
+    // The first status read may still be on its way (#99): keep it for aiAvailable, but not for the older count.
+    superseded.current = statusRequest.current;
     remember({ ...availability.current, quota: response.quota });
     if (response.items.length) present(response, info, info && file);
     else {
@@ -293,7 +304,7 @@ export function CaptureSheet({ host, householdName, manual, status, cache }: Pro
     : phase === 'ready' ? '需要網路。連線後再按「按一下開始說」。' : '需要網路';
   const actions = { lock, status, photo, ready };
   const footer = choosing ? <button type="button" className="btn secondary" onClick={manual}>{icons.back}改用手動新增</button>
-    : working ? <button type="button" className="btn ghost" onClick={choose}>取消辨識</button>
+    : working ? <button type="button" className="btn ghost" onClick={cancel}>取消辨識</button>
     : recording ? <button type="button" className="btn ghost" onClick={ready}>取消，不送出</button>
     : (phase === 'ready' || asking) && <button type="button" className="btn ghost" onClick={choose}>取消</button>;
   return <CaptureFrame phase={phase} title={general ? '拍照／用說的入庫' : voice ? '用說的' : '拍發票／收據'}
