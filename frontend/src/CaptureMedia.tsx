@@ -65,7 +65,9 @@ export function Recorder({ lock, recording, seconds, press }: {
   </div>;
 }
 
-export function WorkProgress({ file, seconds, qr, manualAI }: { manualAI?: boolean; file?: Blob; seconds: number; qr: boolean }) {
+export function WorkProgress({ file, seconds, qr, manualAI, qrSeen }: {
+  manualAI?: boolean; file?: Blob; seconds: number; qr: boolean; qrSeen: boolean;
+}) {
   const image = useRef<HTMLImageElement>(null);
   useLayoutEffect(() => {
     if (!file) return;
@@ -77,7 +79,9 @@ export function WorkProgress({ file, seconds, qr, manualAI }: { manualAI?: boole
     <figure className="cap-thumb">{file ? <><img ref={image} className="cap-thumb-img" alt="" /><figcaption>你拍的照片<small>只在這個畫面使用，不會保存</small></figcaption></>
       : <><span className="cap-option-icon">{icons.mic}</span><figcaption>你說的內容<small>錄了 {clock(seconds)}</small></figcaption></>}</figure>
     <ol className="cap-progress">
-      {file && !qr && <li className="is-skip"><span>{icons.qr}</span><div>{manualAI ? '無法載入 QR 碼讀取工具' : '讀不到發票 QR 碼'}<small>{manualAI ? '已選擇改用 AI 辨識' : '自動改用 AI 看照片'}</small></div></li>}
+      {file && !qr && <li className="is-skip"><span>{icons.qr}</span>{manualAI ? <div>無法載入 QR 碼讀取工具<small>已選擇改用 AI 辨識</small></div>
+        : qrSeen ? <div>發票 QR 碼無法解碼<small>自動改用 AI 看照片上的品名</small></div>
+        : <div>讀不到發票 QR 碼<small>自動改用 AI 看照片</small></div>}</li>}
       <li className="is-active"><span><i className="spinner" aria-hidden="true" /></span>
         {qr ? <div>正在讀發票 QR 碼…<small>在手機上讀，不會上傳照片</small></div>
           : file ? <div>AI 辨識中…<small>照片會傳給 Google Gemini，辨識完不保存</small></div>
@@ -107,8 +111,9 @@ function MicSteps() {
     </ol></>;
 }
 
-function cards(voice: boolean, offline: boolean) {
+function cards(voice: boolean, offline: boolean, seen: boolean) {
   const media = voice ? '錄音' : '照片';
+  const undecoded = '這張發票的 QR 碼無法解碼，可能是左邊的 QR 碼被蓋住。';
   return {
     permission: [icons.mic, '請允許使用麥克風', 'iPhone 會跳出詢問視窗，請按「允許」。錄音只用來辨識，不會保存。'],
     denied: [icons.micOff, '沒有麥克風權限', isStandalone() ? '要用說的，需要允許「鮮日子」使用麥克風。' : '要用說的，需要允許這個網站使用麥克風。'],
@@ -117,9 +122,12 @@ function cards(voice: boolean, offline: boolean) {
     missing: [icons.micOff, '找不到可以用的麥克風', '請確認麥克風可以使用。'],
     loader: [icons.qr, '無法載入 QR 碼讀取工具', '請重試。改用 AI 辨識會計入今日 AI 辨識次數。'],
     fail: [icons.alert, '辨識沒有成功，請再試一次。', offline ? media+'還在，連線後可以再試。' : voice ? '剛才的錄音還在，可以直接再試，或重新說一次。' : '照片還在，可以直接再試，或重拍一張。'],
-    limit: [icons.clock, limit, voice ? '' : '這張照片讀不到電子發票 QR 碼。可以重拍，讓 QR 碼清楚、完整入鏡，或改用手動新增。'],
-    noai: [icons.alert, unavailable, voice ? '' : '這張照片讀不到電子發票 QR 碼。也可以重拍，讓 QR 碼清楚、完整入鏡。'],
-    empty: [icons.receipt, '沒有找到可以入庫的品項，請重拍或再說一次。', voice ? '' : '拍照時讓整張發票或收據入鏡，字要清楚。'],
+    limit: [icons.clock, limit, voice ? '' : seen ? undecoded+'可以重拍，讓兩個 QR 碼清楚、完整入鏡，或改用手動新增。'
+      : '這張照片讀不到電子發票 QR 碼。可以重拍，讓 QR 碼清楚、完整入鏡，或改用手動新增。'],
+    noai: [icons.alert, unavailable, voice ? '' : seen ? undecoded+'也可以重拍，讓兩個 QR 碼清楚、完整入鏡。'
+      : '這張照片讀不到電子發票 QR 碼。也可以重拍，讓 QR 碼清楚、完整入鏡。'],
+    empty: [icons.receipt, '沒有找到可以入庫的品項，請重拍或再說一次。', voice ? '' : '拍照時讓整張發票或收據入鏡，字要清楚。電子發票請改拍列有商品名稱的交易明細。'],
+    emptyQr: [icons.qr, '發票 QR 碼無法解碼', '可能是左邊的 QR 碼被文字、折痕或反光蓋住，AI 也沒有從照片讀到品項。請改拍列有商品名稱的交易明細。'],
     bad: [icons.camera, voice ? '這段錄音無法使用，請再說一次。' : '這張照片無法讀取，請重拍。', voice ? '' : '可以再拍一張，或從相簿選另一張。'],
     busy: [icons.people, '現在辨識的人比較多，請等一下再試。', media+'還在，等幾秒再按「再試一次」。'],
     progress: [icons.people, '家人正在辨識，請等一下再試。', '同一個家庭一次只能辨識一筆。'+media+'還在，等一下再按「再試一次」。'],
@@ -128,10 +136,11 @@ function cards(voice: boolean, offline: boolean) {
 }
 export type Card = keyof ReturnType<typeof cards>;
 
-export function StateCard({ kind, voice, lock, status, photo, ready, retry, ai, manual, close, repeated }: Actions & {
-  kind: Card; voice: boolean; repeated: boolean; retry: () => void; ai: () => void; manual: () => void; close: () => void;
+export function StateCard({ kind, voice, seen, lock, status, photo, ready, retry, ai, manual, close, repeated }: Actions & {
+  kind: Card; voice: boolean; seen: boolean; repeated: boolean; retry: () => void; ai: () => void; manual: () => void; close: () => void;
 }) {
-  const [icon, title, text] = cards(voice, lock.readOnly)[kind];
+  const [icon, title, text] = cards(voice, lock.readOnly, seen)[kind];
+  const quota = currentQuota(status);
   const button = (label: string, press: () => void, symbol: keyof typeof icons, style = 'primary') =>
     <button type="button" className={'btn '+style} {...lockProps(lock)} onClick={() => { if (!lock.block()) press(); }}>{icons[symbol]}{label}</button>;
   const again = button('再試一次', retry, 'refresh');
@@ -145,6 +154,8 @@ export function StateCard({ kind, voice, lock, status, photo, ready, retry, ai, 
       case 'progress': case 'busy': return again;
       case 'limit': case 'noai': return !voice && redo();
       case 'bad': return redo();
+      case 'emptyQr': return <button type="button" className="btn primary" {...lockProps(lock, false, false, 'cap-state-quota')}
+        onClick={() => { if (!lock.block()) photo(); }}>{icons.camera}拍交易明細</button>;
       case 'empty': return voice ? <>{button('再說一次', ready, 'mic')}{alternate}</>
         : <>{redo()}{!block && isVoiceRecordingSupported() && button('改用說的', ready, 'mic', 'secondary')}</>;
       case 'denied': return <>{again}{alternate}</>;
@@ -159,5 +170,7 @@ export function StateCard({ kind, voice, lock, status, photo, ready, retry, ai, 
     {repeated && <p role="status">還是沒有麥克風權限</p>}
     {!permission && <div className="cap-state-actions">{forbidden ? <button type="button" className="btn secondary" onClick={close}>關閉</button>
       : <>{actions()}<button type="button" className="btn ghost" onClick={manual}>改用手動新增</button></>}</div>}
+    {kind === 'emptyQr' && <p className="capture-note" id="cap-state-quota">{icons.clock}<span>拍交易明細會用 AI 辨識，計 1 次。
+      {quota && <>今天還能用 AI 辨識 <strong>{quota.remaining}</strong> 次。</>}</span></p>}
   </div>;
 }

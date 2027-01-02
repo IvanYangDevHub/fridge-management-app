@@ -1,19 +1,25 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { CaptureConfirm, type CaptureHost, type Progress } from './CaptureConfirm';
+import type { PartialInfo } from './CapturePartial';
 import { CaptureFrame } from './CaptureFrame';
 import { CaptureOptions, Recorder, StateCard, WorkProgress, type Card } from './CaptureMedia';
-import { aiBlock, limit, switchMessage, type Availability } from './captureDraft';
+import { aiBlock, currentQuota, limit, switchMessage, type Availability, type CaptureResult } from './captureDraft';
+import { localDate } from './food';
 import { ListRequestError } from './listRequest';
 import { useSheetLock } from './offline';
 import { preparePhotoJpeg, readQrImageData } from './photoPrep';
 import { readInvoiceQr } from './qrDecode';
 import { getRecognitionStatus, recognizeMedia, RecognitionApiError, suggestQrItems,
-  type QrItemInput, type RecognitionResponse } from './recognitionApi';
+  type QrItemInput, type RecognitionResponse, type RecognizedItem } from './recognitionApi';
 import { icons } from './ui';
 import { createVoiceRecorder, type VoiceRecorderError } from './voiceRecorder';
 
 type Phase = 'choose' | 'ready' | 'recording' | 'qr' | 'ai' | Card;
-type Media = { manualAI?: boolean; file?: Blob; items?: QrItemInput[]; jpeg?: Blob; wav?: ArrayBuffer };
+type Media = {
+  manualAI?: boolean; file?: Blob; items?: QrItemInput[]; jpeg?: Blob; wav?: ArrayBuffer;
+  /** The QR codes recorded only some of the invoice's lines (#99): never sent to AI without the family asking. */
+  partial?: PartialInfo;
+};
 type Props = {
   host: CaptureHost; householdName: string; manual: () => void;
   status: Availability; cache: (status: Availability) => void;
@@ -26,7 +32,12 @@ export function CaptureSheet({ host, householdName, manual, status, cache }: Pro
   const [voice, setVoice] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [repeated, setRepeated] = useState(false);
-  const [result, setResult] = useState<RecognitionResponse>();
+  const [result, setResult] = useState<CaptureResult>();
+  const [partial, setPartial] = useState<PartialInfo>();
+  // The original photo of a partial list, kept for "用 AI 看這張照片補充" until it is used or the sheet closes.
+  const kept = useRef<Blob | undefined>(undefined);
+  // The photo carries an invoice QR code that could not be decoded (#99): the wording changes, not the flow.
+  const seen = useRef(false);
   const progress = useRef<Progress>({ done: 0, left: 0, uncertain: false });
   const lock = useSheetLock();
   const input = useRef<HTMLInputElement>(null);
@@ -54,6 +65,7 @@ export function CaptureSheet({ host, householdName, manual, status, cache }: Pro
     clearMedia();
     statusRequest.current!.abort();
     setResult(undefined);
+    kept.current = undefined;
     guard.current = Boolean;
   }
 
@@ -138,12 +150,34 @@ export function CaptureSheet({ host, householdName, manual, status, cache }: Pro
     }
   }, [lock.readOnly]);
 
+  function present(list: CaptureResult, info: PartialInfo | undefined, file: Blob | undefined) {
+    clearMedia();
+    setPhase('choose');
+    setResult(list);
+    setPartial(info);
+    kept.current = file;
+  }
+
   function finish(response: RecognitionResponse) {
+    const { partial: info, file } = media.current;
     statusRequest.current!.abort();
     remember({ ...availability.current, quota: response.quota });
-    clearMedia();
-    setPhase(response.items.length ? 'choose' : 'empty');
-    if (response.items.length) setResult(response);
+    if (response.items.length) present(response, info, info && file);
+    else {
+      clearMedia();
+      setPhase(seen.current ? 'emptyQr' : 'empty');
+    }
+  }
+
+  // Suggestions were refused for a partial list (#99 §2.1): show what the codes read, with no suggestions, and no AI.
+  function showLocal({ items, partial: info, file }: Media) {
+    const list: CaptureResult = { source: 'qr', date: localDate(), warnings: [], items: items!.map(({ name, quantity, unit }): RecognizedItem => ({
+      name, quantity, unit, location: 'fridge', category: 'other', expiresAt: null,
+      quantityDefaulted: false, locationSource: 'suggested', suggestionSource: 'none',
+    })) };
+    const quota = currentQuota(availability.current);
+    if (quota) list.quota = quota;
+    present(list, { ...info!, noSuggest: true }, file);
   }
 
   async function recognize(useAI: boolean) {
@@ -161,8 +195,10 @@ export function CaptureSheet({ host, householdName, manual, status, cache }: Pro
           signal.throwIfAborted();
           const read = await readInvoiceQr(pixels);
           signal.throwIfAborted();
+          seen.current = read.status === 'unreadable' && read.seen;
           if (read.status === 'loader_failed') { setPhase('loader'); return; }
-          if (read.status === 'ok') current.items = read.items;
+          if (read.status === 'ok' || read.status === 'partial') current.items = read.items;
+          if (read.status === 'partial') current.partial = { recorded: read.recorded, total: read.total, excluded: read.excluded };
         }
         if (current.items) {
           try {
@@ -172,6 +208,7 @@ export function CaptureSheet({ host, householdName, manual, status, cache }: Pro
             return;
           } catch (error) {
             if (!(error instanceof RecognitionApiError && error.status === 422 && error.code === 'qr_unreadable')) throw error;
+            if (current.partial) { showLocal(current); return; }
           }
         }
       }
@@ -206,6 +243,7 @@ export function CaptureSheet({ host, householdName, manual, status, cache }: Pro
 
   async function start() {
     clearMedia();
+    seen.current = false;
     setPhase('permission');
     const session = createVoiceRecorder(value => { setSeconds(value); setPhase('recording'); });
     recorder.current = session;
@@ -238,7 +276,8 @@ export function CaptureSheet({ host, householdName, manual, status, cache }: Pro
   }
 
   if (changed) return null;
-  if (result) return <CaptureConfirm result={result} progress={progress} host={host} denied={denied} />;
+  if (result) return <CaptureConfirm result={result} progress={progress} host={host} denied={denied} partial={partial}
+    photo={kept} availability={availability} remember={remember} refresh={refreshStatus} />;
   const choosing = phase === 'choose';
   const general = choosing || phase === 'forbidden';
   const offline = choosing ? '目前離線。連線後才能拍照或錄音辨識。可以先手動填寫，連線後再加入。'
@@ -262,10 +301,10 @@ export function CaptureSheet({ host, householdName, manual, status, cache }: Pro
       void recognize(false);
     }} />
     {choosing ? <CaptureOptions {...actions} />
-      : working ? <WorkProgress file={media.current.file} seconds={seconds} qr={phase === 'qr'} manualAI={media.current.manualAI} />
+      : working ? <WorkProgress file={media.current.file} seconds={seconds} qr={phase === 'qr'} manualAI={media.current.manualAI} qrSeen={seen.current} />
       : recording || phase === 'ready' ? <Recorder recording={recording} lock={lock} seconds={seconds}
         press={() => { if (recording) void recorder.current!.stop(); else void start(); }} />
-      : <StateCard {...actions} kind={phase} voice={voice} repeated={repeated} manual={manual} retry={retry}
+      : <StateCard {...actions} kind={phase} voice={voice} seen={seen.current} repeated={repeated} manual={manual} retry={retry}
         ai={() => void recognize(true)} close={exit} />}
   </CaptureFrame>;
 }

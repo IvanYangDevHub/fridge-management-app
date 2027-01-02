@@ -1301,3 +1301,57 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; a
 .capture-sheet .cap-thumb-img { object-fit: contain; }
 .capture-sheet, .capture-entry-block { overflow-wrap: anywhere; }
 .capture-sheet .segmented input { margin: 0; }
+
+/* ============================================================
+   #99 只新增這段，實作時原樣併入 styles.css（放在 #88 的 .cap-* 區段後）。
+   沿用既有 token；不用關係選擇器；字級一律 rem；觸控 ≥ 44px。
+   ============================================================ */
+
+/* ---- 1. 品項不完整面板（確認清單最上方） ---- */
+.cap-partial { display: grid; gap: var(--s3); min-width: 0; padding: var(--s4); border: 1px solid #e2c98f; border-radius: var(--r-md); background: #fffaf0; }
+.cap-partial.is-done { border-color: var(--border); background: var(--primary-soft); }
+.cap-partial-head { display: flex; align-items: flex-start; gap: var(--s2); min-width: 0; }
+.cap-partial-head svg { flex: none; width: 24px; height: 24px; margin-top: 3px; color: var(--warn-text); }
+.cap-partial.is-done .cap-partial-head svg { color: var(--primary); }
+.cap-partial h3 { flex: 1; min-width: 0; margin: 0; font-size: var(--fs-xl); line-height: 1.35; }
+.cap-partial p { margin: 0; font-size: var(--fs-md); line-height: 1.6; overflow-wrap: anywhere; }
+.cap-partial .cap-partial-aside { color: var(--text-muted); font-size: var(--fs-sm); }
+.cap-partial-actions { display: grid; gap: var(--s2); }
+.cap-partial-actions .btn { width: 100%; min-height: 52px; padding: var(--s2) var(--s4); justify-content: flex-start; border: 1px solid var(--border-strong);
+  background: #fff; color: var(--text); font-size: var(--fs-md); line-height: 1.4; text-align: left; }
+.cap-partial-actions .btn svg { flex: none; width: 20px; height: 20px; color: var(--primary); }
+.cap-partial-actions .btn > span { min-width: 0; }
+.cap-partial-actions .btn small { color: var(--text-muted); font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; }
+.cap-partial-actions .btn[aria-disabled="true"] { border-style: dashed; background: var(--surface-2); color: var(--text-muted); cursor: not-allowed; }
+.cap-partial-actions .btn[aria-disabled="true"] svg { color: var(--text-muted); }
+/* 結果句：同一位置一次一句；取得焦點時要看得到外框（VoiceOver 以外的鍵盤使用者） */
+.cap-partial-msg { display: flex; align-items: flex-start; gap: var(--s2); min-width: 0; padding: var(--s3); border-radius: var(--r-sm); background: #fff;
+  font-size: var(--fs-md); font-weight: 700; line-height: 1.55; }
+.cap-partial-msg > svg { flex: none; width: 20px; height: 20px; margin-top: 3px; color: var(--warn-text); }
+/* 結果區＝主句（一定有）＋第二句（選填）。焦點落在整個區塊，VoiceOver 依序念兩句 */
+.cap-partial-msg > div { display: grid; flex: 1; gap: var(--s1); min-width: 0; }
+.cap-partial .cap-partial-msg p { font-weight: inherit; line-height: 1.55; }
+.cap-partial .cap-partial-msg .cap-partial-msg-more { font-weight: 400; }
+.cap-partial-msg.is-error { color: var(--danger-text); }
+.cap-partial-msg.is-error > svg { color: var(--danger-text); }
+.cap-partial-msg.is-ok > svg { color: var(--primary); }
+.cap-partial-msg:focus { outline: none; }
+.cap-partial-msg:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+/* 補充進行中：清單留著，只有這一塊換成進度 */
+.cap-partial-work { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); min-width: 0; padding: var(--s3); border-radius: var(--r-sm); background: #fff; }
+.cap-partial-work > .spinner { flex: none; width: 22px; height: 22px; color: var(--primary); }
+/* 轉圈與狀態句同一行（文字可縮到 0 再換行），「取消補充」緊接在狀態句下方、自己一行，說明放最後。
+   順序是為了捲動規則（spec §8）：「狀態句＋取消補充」是必須一起完整露出的最小範圍，
+   320px＋200% 約 180px，任何設定都放得下；說明句是補充資訊，可以在下方。 */
+.cap-partial-work > div { flex: 1 1 0; min-width: 0; font-size: var(--fs-md); font-weight: 700; line-height: 1.45; overflow-wrap: anywhere; }
+.cap-partial-work > small { flex: 1 1 100%; min-width: 0; color: var(--text-muted); font-size: var(--fs-sm); line-height: 1.5; overflow-wrap: anywhere; }
+.cap-partial-work .btn { flex: 1 1 100%; min-height: 48px; border: 1px solid var(--border-strong); font-size: var(--fs-md); }
+
+/* ---- 2. 補上的品項 ---- */
+.source-tag.is-ai { background: var(--warn-bg); color: var(--warn-text); font-size: var(--fs-sm); }
+.source-tag.is-manual { background: var(--surface-2); color: var(--text); font-size: var(--fs-sm); }
+/* 這次補上／手動加的卡片：左側 4px 色條。無效時讓位給 #88 的紅框（不用關係選擇器，由元件加 class） */
+.cap-item.is-new:not(.is-invalid) { box-shadow: inset 4px 0 0 var(--primary); }
+
+/* ---- 3. 狀態卡上的次數說明 ---- */
+.cap-state .capture-note { justify-content: center; max-width: 22rem; text-align: left; }

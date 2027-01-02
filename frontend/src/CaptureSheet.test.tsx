@@ -36,6 +36,7 @@ const send = vi.fn<typeof fetch>();
 const read = vi.mocked(readInvoiceQr);
 const loader = { status: 'loader_failed', error: new Error() } as const;
 const unreadable = { status: 'unreadable', seen: true } as const;
+const noQr = { status: 'unreadable', seen: false } as const;
 const get = (text: string | RegExp) => screen.getByText(text);
 const click = (text: string | RegExp) => fireEvent.click(get(text));
 const button = (name: string) => getRole('button', { name });
@@ -275,7 +276,7 @@ test('圖片壞掉與空結果可換方式，AI 失敗只手動重送', async ()
   vi.mocked(readQrImageData).mockRejectedValueOnce(new Error());
   await pick();
   click('重拍');
-  read.mockResolvedValue(unreadable);
+  read.mockResolvedValue(noQr);
   respond(failure(502), failure(503,'recognition_busy'), failure(429,'recognition_in_progress'), json(result([], 'image')));
   await pick();
   for (const text of [/辨識沒有成功/, /現在辨識的人/, /家人正在辨識/]) {

@@ -89,14 +89,18 @@ export function CaptureItem({ row, householdId, date, locked, validate, rejected
   const setDate = (expiresAt: string, badDate: boolean) => edit({ expiresAt, badDate,
     pick: expiryPickFor(expiresAt, date), touched: { ...row.touched, expiresAt: true } });
   const editing = row.editing && !locked;
-  const classes = ['cap-item', editing && 'is-editing', (bad || rejected) ? 'is-invalid' : row.defaulted && 'is-warn'];
+  const added = row.origin === 'ai' || row.origin === 'manual';
+  const classes = ['cap-item', editing && 'is-editing', (bad || rejected) ? 'is-invalid' : row.defaulted && 'is-warn', added && 'is-new'];
   return <li className={classes.filter(Boolean).join(' ')}>
     <div className="cap-item-head">
       <h3 className={name ? 'cap-name' : 'cap-name is-empty'} id={id+'-n'}>{long ? [...name].slice(0,40).join('')+'…' : name || '（沒有品名）'}</h3>
       {!locked && <button type="button" className="btn cap-del" aria-label={`刪除 ${label}`}
         onClick={() => { focus.current = true; edit({ checked: false }); }}>{icons.trash}刪除</button>}
     </div>
-    {row.spoken && <div className="cap-tags"><span className="source-tag is-spoken">{icons.mic}依你說的位置</span></div>}
+    {(row.spoken || added) && <div className="cap-tags">
+      {row.spoken && <span className="source-tag is-spoken">{icons.mic}依你說的位置</span>}
+      {row.origin === 'ai' ? <span className="source-tag is-ai">{icons.receipt}AI 補充</span>
+        : added && <span className="source-tag is-manual">{icons.edit}手動加入</span>}</div>}
     {row.defaulted && <p id={id+'-w'} className="cap-warn">{icons.alert}沒辨識到數量，先填 1，請確認</p>}
     {rejected && <p className="field-error">{icons.alert}這一項沒有被接受，請檢查品名、數量與日期。</p>}
     {!editing ? <>
