@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { CaptureItem } from './CaptureItem';
 import { CapturePartial, revealRange, type Outcome, type PartialInfo, type SupplementKind } from './CapturePartial';
-import { aiBlock, captureRow, currentQuota, invalid, limit, manualRow, mergeSupplement, nextBatch, unavailable,
+import { aiBlock, captureRow, currentQuota, invalid, limit, manualRow, mergeSupplement, nextBatch, spent, unavailable,
   type Availability, type Batch, type CaptureResult } from './captureDraft';
 import { lockProps, useSheetLock } from './offline';
 import { preparePhotoJpeg } from './photoPrep';
@@ -22,7 +22,9 @@ export function CaptureConfirm({ result, host, progress, denied, partial, photo,
   result: CaptureResult; host: CaptureHost; progress: RefObject<Progress>; denied: (error: unknown) => boolean;
   /** Set when the QR codes recorded only some of the invoice's lines (#99). */
   partial?: PartialInfo; photo: RefObject<Blob | undefined>;
-  availability: RefObject<Availability>; remember: (next: Availability) => void; refresh: () => void;
+  availability: RefObject<Availability>; remember: (next: Availability) => void;
+  /** Reads the AI status again when online. */
+  refresh: () => void;
 }) {
   const { date, source } = result;
   const { lists, close, showInventory, guard } = host;
@@ -35,6 +37,8 @@ export function CaptureConfirm({ result, host, progress, denied, partial, photo,
   const [discard, setDiscard] = useState(false);
   const [done, setDone] = useState(0);
   const previous = useRef<Batch>(undefined);
+  // The row IDs behind `previous`. Deleted rows never go into a batch, so they stay restorable until the sheet closes.
+  const sent = useRef<number[]>([]);
   const sending = useRef<AbortController | null>(null);
   const focus = useRef('');
   const reveal = useRef(false);
@@ -60,7 +64,7 @@ export function CaptureConfirm({ result, host, progress, denied, partial, photo,
   const active = rows.filter(row => row.checked);
   const count = active.length;
   const errors = validate && active.filter(invalid).length;
-  const frozen = unknown ? previous.current!.items.length : 0;
+  const frozen = unknown ? sent.current : [];
   const origin = partial ? rows.some(row => row.origin === 'ai') ? '發票 QR 碼與 AI 補充' : '發票 QR 碼（不完整）'
     : { qr: '發票 QR 碼', image: '照片', voice: '你說的話' }[source];
 
@@ -153,6 +157,8 @@ export function CaptureConfirm({ result, host, progress, denied, partial, photo,
       if (signal.aborted || denied(error)) return;
       if (!(error instanceof RecognitionApiError) || [400,413,415].includes(error.status)) { end(unreadablePhoto); return; }
       if (error.quota) remember({ ...availability.current, quota: error.quota });
+      // The server counts a use before calling the AI and its failure carries no quota: read it again (#99).
+      if (spent(error)) refresh();
       if (error.code === 'daily_limit_reached') end({ tone: 'error', icon: 'clock', main: limit, more: afterLock });
       else if (error.code === 'ai_unavailable') {
         remember({ ...availability.current, aiAvailable: false });
@@ -209,10 +215,11 @@ export function CaptureConfirm({ result, host, progress, denied, partial, photo,
     setRejected(undefined);
     focus.current = '.capture-sheet h2';
     let remaining = active;
-    setRows(remaining);
     let total = done;
     const token = lists.inventory.token();
     while (remaining.length) {
+      // An uncertain batch is resent as it was; its rows are still the ones in `sent`.
+      if (!previous.current?.uncertain) sent.current = remaining.slice(0, 50).map(row => row.id);
       const batch = nextBatch(remaining, previous.current);
       previous.current = batch;
       progress.current = { done: total, left: remaining.length, uncertain: true };
@@ -228,7 +235,7 @@ export function CaptureConfirm({ result, host, progress, denied, partial, photo,
           (!batch.uncertain || (error.status === 409 && error.code === 'request_conflict'))) {
           batch.uncertain = false;
           setState(error.status === 409 ? 'conflict' : 'failed');
-          if (error.index !== undefined) setRejected(remaining[error.index]?.id);
+          if (error.index !== undefined) setRejected(sent.current[error.index]);
         } else {
           batch.uncertain = true;
           setState('unknown');
@@ -237,9 +244,10 @@ export function CaptureConfirm({ result, host, progress, denied, partial, photo,
       }
       previous.current = undefined;
       total += batch.items.length;
-      remaining = remaining.slice(batch.items.length);
+      const stored = new Set(sent.current);
+      remaining = remaining.filter(row => !stored.has(row.id));
       setDone(total);
-      setRows(remaining);
+      setRows(current => current.filter(row => !stored.has(row.id)));
       progress.current = { done: total, left: remaining.length, uncertain: false };
       await lists.inventory.apply(inventoryChange(response.createdInventoryItems, token, token.readSeq), token, Date.now() + 8000);
       if (controller.signal.aborted) return;
@@ -304,13 +312,13 @@ export function CaptureConfirm({ result, host, progress, denied, partial, photo,
       block={aiBlock(availability.current)} quota={currentQuota(availability.current)}
       retry={() => void supplement(outcome!.retry!, outcome!.retry === 'same' ? photo.current! : retained.current!)}
       same={() => void supplement('same', photo.current!)} manual={addManual} cancel={stopSupplement} picked={picked} />}
-    {!conflict && <div className="cap-summary"><p>{unknown ? count > frozen ? '結果未確認的這一批已鎖定，其他項目仍可修改或刪除。' : '清單已鎖定，確認入庫結果前不能修改或刪除。' : '請看一下每一項，不對的按「修改」，不要的按「刪除」。'}</p></div>}
+    {!conflict && <div className="cap-summary"><p>{unknown ? count > frozen.length ? '結果未確認的這一批已鎖定，其他項目仍可修改或刪除。' : '清單已鎖定，確認入庫結果前不能修改或刪除。' : '請看一下每一項，不對的按「修改」，不要的按「刪除」。'}</p></div>}
     {source !== 'voice' && !unknown && !conflict && <p className="cap-tip">{icons.bulb}<span>發票上的衛生紙、清潔用品等日用品，請按「刪除」，不要入庫。</span></p>}
     <fieldset className="cap-lock" disabled={saving}><legend className="sr-only">要入庫的食材</legend>
       <ul className="cap-list">
         {done > 0 && <li className="cap-done-group">{icons.check}<span>已加入庫存的 {done} 項（已完成，不能再修改）</span></li>}
-        {rows.map((row, index) => <CaptureItem key={row.id} row={row} householdId={householdId} date={date} denied={denied}
-          locked={saving || conflict || index < frozen} validate={validate} rejected={row.id === rejected}
+        {rows.map(row => <CaptureItem key={row.id} row={row} householdId={householdId} date={date} denied={denied}
+          locked={saving || conflict || frozen.includes(row.id)} validate={validate} rejected={row.id === rejected}
           change={transform => setRows(current => current.map(item => item.id === row.id ? transform(item) : item))} />)}
       </ul>
     </fieldset>

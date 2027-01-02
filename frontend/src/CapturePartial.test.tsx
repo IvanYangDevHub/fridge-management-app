@@ -356,6 +356,36 @@ test.each([
   expect(get('牛奶')).toBeVisible();
 });
 
+test.each([
+  ['ai_failed', () => failure(502, 'ai_failed')],
+  ['ai_timeout', () => failure(504, 'ai_timeout')],
+] as const)('補充回 %s 不帶次數：背景重查，次數說明跟著更新', async (_, reply) => {
+  await partial();
+  send.mockImplementationOnce(reply as never);
+  respond(json({ ...available, quota: { ...quota, remaining: 26 } }));
+  press(SAME);
+  await flush();
+  expect(url()).toMatch(/recognition\/status$/);
+  expect(message().textContent).toBe('補充沒有成功，清單維持原樣。可以再試一次。');
+  expect(message()).toHaveFocus();
+  expect(document.querySelector('#cap-partial-quota')!.textContent).toBe('補拍和用 AI 補充都會用 AI 辨識。今天還能用 AI 辨識 26 次。');
+});
+
+test('補充等候超過 45 秒：停下可再試，背景重查次數', async () => {
+  await partial();
+  vi.useFakeTimers();
+  send.mockImplementationOnce((_, init) => new Promise((_, reject) => {
+    init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason));
+  }));
+  respond(json({ ...available, quota: { ...quota, remaining: 0 } }));
+  press(SAME);
+  await act(() => vi.advanceTimersByTimeAsync(45000));
+  expect(send).toHaveBeenCalledTimes(4);
+  expect(url()).toMatch(/recognition\/status$/);
+  expect(message().textContent).toBe('補充沒有成功，清單維持原樣。可以再試一次。');
+  expect(document.querySelector('#cap-partial-quota')!.textContent).not.toMatch(/還能用 AI 辨識 27 次/);
+});
+
 test('照片轉檔失敗時不送出，清單不變', async () => {
   await partial();
   vi.mocked(preparePhotoJpeg).mockRejectedValueOnce(new Error());
@@ -550,6 +580,65 @@ test('入庫失敗時面板仍在；部分批次成功後隱藏', async () => {
   await flush();
   expect(get(/已加入 50 項，還有 1 項沒有完成/)).toBeVisible();
   expect(document.querySelector('.cap-partial')).toBeNull();
+});
+
+test('刪除的項目不送出；入庫被拒後仍可復原，之後補充也不會重複加入', async () => {
+  await partial();
+  press('刪除 可樂（中）');
+  respond(failure(400));
+  fireEvent.click(submit());
+  await flush();
+  expect(body().items.map((item: { name: string }) => item.name)).toEqual(['牛肉漢堡', '蘋果派']);
+  expect(get(/沒有入庫成功/)).toBeVisible();
+  expect(get('已刪除「可樂（中）」')).toBeVisible();
+  expect(button('復原 可樂（中）')).toBeVisible();
+  expect(get('共 2 項 · 來自發票 QR 碼（不完整）')).toBeVisible();
+  respond(json(result([food('可樂（中）'), food('雞塊')], 'image')));
+  press(SAME);
+  await flush();
+  expect(message().textContent).toBe('已補上 1 項，加在清單最後，標有「AI 補充」。有 1 項和清單上的品名相同，沒有重複加入。');
+  const names = [...document.querySelectorAll('.cap-list > li')].map(item => item.querySelector('h3, span')!.textContent);
+  expect(names).toEqual(['牛肉漢堡', '蘋果派', '已刪除「可樂（中）」', '雞塊']);
+  press('復原 可樂（中）');
+  respond(json({ createdInventoryItems: [] }, 201));
+  fireEvent.click(submit());
+  await flush();
+  expect(body().items.map((item: { name: string }) => item.name)).toEqual(['牛肉漢堡', '蘋果派', '可樂（中）', '雞塊']);
+});
+
+test('分批入庫：已存的一批離開清單，刪除的項目留著；未確認只鎖那一批', async () => {
+  const many = Array.from({ length: 53 }, (_, i) => ({ name: '品項'+i, quantity: 1, unit: '份' as const }));
+  const { close } = await open();
+  read.mockResolvedValue(partialRead(0, many));
+  respond(json(result(many.slice(0, 50).map(({ name }) => food(name)))), json(result(many.slice(50).map(({ name }) => food(name)))));
+  await pick();
+  press('刪除 品項3');
+  press('刪除 品項52');
+  respond(json({ createdInventoryItems: [] }, 201), failure(502));
+  fireEvent.click(submit());
+  await flush();
+  expect(body(-2).items).toHaveLength(50);
+  expect(body(-2).items.map((item: { name: string }) => item.name)).not.toContain('品項3');
+  expect(body().items.map((item: { name: string }) => item.name)).toEqual(['品項51']);
+  expect(get(/無法確認是否已入庫/)).toBeVisible();
+  const names = [...document.querySelectorAll('.cap-list > li:not(.cap-done-group)')].map(item => item.querySelector('h3, span')!.textContent);
+  expect(names).toEqual(['已刪除「品項3」', '品項51', '已刪除「品項52」']);
+  expect(get('清單已鎖定，確認入庫結果前不能修改或刪除。')).toBeVisible();
+  expect(button('復原 品項52')).toBeVisible();
+  press('復原 品項52');
+  expect(get('結果未確認的這一批已鎖定，其他項目仍可修改或刪除。')).toBeVisible();
+  expect(screen.queryByRole('button', { name: '刪除 品項51' })).toBeNull();
+  respond(json({ createdInventoryItems: [] }, 201));
+  fireEvent.click(submit());
+  await flush();
+  expect(body().items.map((item: { name: string }) => item.name)).toEqual(['品項51']);
+  const left = [...document.querySelectorAll('.cap-list > li:not(.cap-done-group)')].map(item => item.querySelector('h3, span')!.textContent);
+  expect(left).toEqual(['已刪除「品項3」', '品項52']);
+  respond(json({ createdInventoryItems: [] }, 201));
+  fireEvent.click(submit());
+  await flush();
+  expect(body().items.map((item: { name: string }) => item.name)).toEqual(['品項52']);
+  expect(close).toHaveBeenCalled();
 });
 
 test('補充開始與結束照捲動規則露出狀態句與結果句', async () => {

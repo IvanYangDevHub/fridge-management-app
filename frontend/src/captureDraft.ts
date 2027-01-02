@@ -84,6 +84,9 @@ export function nextBatch(rows: CaptureRow[], previous?: Batch): Batch {
   return { requestId: newBatchRequestId(), items, uncertain: false };
 }
 
+/** An AI request that failed after the server may already have counted it; its error carries no quota. */
+export const spent = (error: { code: string }) => ['ai_failed', 'ai_timeout', 'timeout'].includes(error.code);
+
 export function switchMessage(home: string, done: number, left: number, uncertain: boolean, hasList: boolean) {
   const added = `「${home}」已加入 ${done} 項`;
   if (left && uncertain) return done ? `${added}；另外 ${left} 項無法確認是否已入庫，請回到該家庭查看庫存`

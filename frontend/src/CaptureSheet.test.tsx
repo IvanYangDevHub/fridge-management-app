@@ -299,6 +299,38 @@ test.each(['daily_limit_reached','ai_unavailable'])('辨識回 %s 更新狀態',
   expect(get(code === 'ai_unavailable' ? unavailable : limit)).toBeVisible();
 });
 
+const last = () => String(send.mock.calls.at(-1)![0]);
+test.each([['ai_failed', 502], ['ai_timeout', 504]] as const)('AI 回 %s 不帶次數：失敗畫面不變，背景重查次數', async (code, status) => {
+  await open(json({ ...available, quota: { ...quota, remaining: 1 } }));
+  read.mockResolvedValue(noQr);
+  respond(failure(status, code), json(exhausted));
+  await pick();
+  expect(send).toHaveBeenCalledTimes(3);
+  expect(last()).toMatch(/recognition\/status$/);
+  expect(get(/辨識沒有成功/)).toBeVisible();
+  click('再試一次');
+  await flush();
+  expect(send).toHaveBeenCalledTimes(3);
+  expect(get(limit)).toBeVisible();
+});
+
+test('AI 等候超過 45 秒：停下讓你重試，背景重查次數', async () => {
+  await open();
+  vi.useFakeTimers();
+  read.mockResolvedValue(noQr);
+  send.mockImplementationOnce((_, init) => new Promise((_, reject) => {
+    init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason));
+  }));
+  respond(json({ ...available, quota: { ...quota, remaining: 26 } }));
+  await pick();
+  await act(() => vi.advanceTimersByTimeAsync(45000));
+  expect(get(/辨識沒有成功/)).toBeVisible();
+  expect(send).toHaveBeenCalledTimes(3);
+  expect(last()).toMatch(/recognition\/status$/);
+  press('回到選擇方式');
+  expect(get('26')).toBeVisible();
+});
+
 test('AI 等候期間斷線，恢復後可重送', async () => {
   const { offline } = await open();
   const pending = deferred<Response>();

@@ -3,7 +3,7 @@ import { CaptureConfirm, type CaptureHost, type Progress } from './CaptureConfir
 import type { PartialInfo } from './CapturePartial';
 import { CaptureFrame } from './CaptureFrame';
 import { CaptureOptions, Recorder, StateCard, WorkProgress, type Card } from './CaptureMedia';
-import { aiBlock, currentQuota, limit, switchMessage, type Availability, type CaptureResult } from './captureDraft';
+import { aiBlock, currentQuota, limit, spent, switchMessage, type Availability, type CaptureResult } from './captureDraft';
 import { localDate } from './food';
 import { ListRequestError } from './listRequest';
 import { useSheetLock } from './offline';
@@ -40,6 +40,8 @@ export function CaptureSheet({ host, householdName, manual, status, cache }: Pro
   const seen = useRef(false);
   const progress = useRef<Progress>({ done: 0, left: 0, uncertain: false });
   const lock = useSheetLock();
+  const online = useRef(!lock.readOnly);
+  online.current = !lock.readOnly;
   const input = useRef<HTMLInputElement>(null);
   const recorder = useRef<ReturnType<typeof createVoiceRecorder> | undefined>(undefined);
   const media = useRef<Media>({});
@@ -93,6 +95,11 @@ export function CaptureSheet({ host, householdName, manual, status, cache }: Pro
     });
   }
 
+  // Offline, a status request would only fail and wipe the cached count; it is read again on reconnect instead.
+  function recount() {
+    if (online.current) refreshStatus();
+  }
+
   useLayoutEffect(() => {
     guard.current = Boolean;
     refreshStatus();
@@ -121,7 +128,7 @@ export function CaptureSheet({ host, householdName, manual, status, cache }: Pro
     const timer = setTimeout(() => {
       remember({ ...availability.current, quota: undefined });
       setPhase(current => current === 'limit' ? 'choose' : current);
-      if (!lock.readOnly) refreshStatus();
+      recount();
     }, delay);
     return () => clearTimeout(timer);
   }, [changed, status.quota, lock.readOnly]);
@@ -231,6 +238,8 @@ export function CaptureSheet({ host, householdName, manual, status, cache }: Pro
       }
       if (error.quota) remember({ ...availability.current, quota: error.quota });
       if (current.items && !current.jpeg) { setPhase('fail'); return; }
+      // The server counts a use before calling the AI and its failure carries no quota: read it again (#99).
+      if (spent(error)) recount();
       switch (error.code) {
         case 'daily_limit_reached': setPhase('limit'); clearMedia(); break;
         case 'ai_unavailable': remember({ ...availability.current, aiAvailable: false }); setPhase('noai'); clearMedia(); break;
@@ -277,7 +286,7 @@ export function CaptureSheet({ host, householdName, manual, status, cache }: Pro
 
   if (changed) return null;
   if (result) return <CaptureConfirm result={result} progress={progress} host={host} denied={denied} partial={partial}
-    photo={kept} availability={availability} remember={remember} refresh={refreshStatus} />;
+    photo={kept} availability={availability} remember={remember} refresh={recount} />;
   const choosing = phase === 'choose';
   const general = choosing || phase === 'forbidden';
   const offline = choosing ? '目前離線。連線後才能拍照或錄音辨識。可以先手動填寫，連線後再加入。'
