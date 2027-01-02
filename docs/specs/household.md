@@ -24,6 +24,7 @@
 
 ### 邀請家人（只有擁有者看得到）
 
+- 先按「管理家庭邀請」載入待處理的邀請；載入成功後才出現建立邀請的表單與待處理清單，按鈕改為「重新載入待處理邀請」。
 - 輸入「受邀者的 Google Email」後按「建立邀請」，畫面顯示邀請連結 `https://{網站}/#invite={邀請碼}`，可以「複製」（顯示「已複製」）；瀏覽器支援分享時另有「分享」。
 - 下方列出待處理的邀請與到期時間，每筆可「撤銷邀請」。沒有時顯示「目前沒有待處理的邀請。」。
 - 邀請碼只在建立當下顯示一次；之後的清單只顯示 Email 與到期時間。
@@ -37,7 +38,7 @@
 
 - 角色只有 `owner`（擁有者）與 `member`（成員），每個家庭剛好一位擁有者。建立家庭的人成為擁有者；接受邀請的人成為成員。
 - 家庭名稱：去前後空白後 1–100 個 Unicode 碼點，不可含 `\u0000`（前端也不接受換行）。
-- 角色標籤：去前後空白後最多 20 個碼點，空白或 `null` 視為清除。
+- 角色標籤：去前後空白後最多 20 個碼點，不可含 `\u0000`，空白或 `null` 視為清除。
 - 家庭清單依家庭名稱排序；成員清單擁有者排第一，其餘依 Email 排序。
 - 成員可以退出；擁有者退出會被拒絕（`409`），要先轉移擁有權或刪除家庭。擁有者不能移除或轉移給自己（`409`）。被移除、退出或家庭被刪除後，該成員立即失去存取權，其 LINE 綁定、待使用的 LINE 綁定指令、MCP Token 與 OAuth 授權一併刪除。
 - 刪除家庭會刪除該家庭的庫存、採買、成員關係、邀請、LINE 綁定、MCP Token 與 OAuth 授權，需要 `confirm=true`。
@@ -51,23 +52,23 @@
 
 ## API 與權限
 
-全部只在第二階段提供，需要登入工作階段 Cookie（未登入 `401`），回應帶 `Cache-Control: no-store`。
+全部只在第二階段提供，需要登入工作階段 Cookie（未登入 `401`）。通過登入檢查、進入端點處理的回應帶 `Cache-Control: no-store`；未登入在授權階段就被擋下的 `401` 不保證有這個標頭。
 
 | 方法與路徑 | 權限 | 說明 |
 | --- | --- | --- |
 | `GET /api/households` | 登入者 | 列出自己所屬的家庭：`[{ id, name, role }]`。 |
 | `POST /api/households` | 登入者 | 請求 `{ "name" }`（上限 4 KiB）；不合法 `400`；成功 `201` 與 `{ id, name, role: "owner" }`。 |
-| `PUT /api/households/{householdId}` | 擁有者 | 改名，請求 `{ "name" }`；成員或非成員 `403`，不合法 `400`；成功 `200` 與 `{ id, name, role }`。 |
+| `PUT /api/households/{householdId}` | 擁有者 | 改名，請求 `{ "name" }`（上限 4 KiB）；成員或非成員 `403`，不合法 `400`；成功 `200` 與 `{ id, name, role }`。 |
 | `DELETE /api/households/{householdId}?confirm=true` | 擁有者 | 非擁有者 `403`；缺少 `confirm=true` `400`；成功 `204`。 |
 | `GET /api/households/{householdId}/members` | 成員 | `[{ userId, email, role, displayName, avatarId, roleLabel }]`。 |
-| `PUT /api/households/{householdId}/members/me` | 成員 | 請求 `{ "roleLabel": string \| null }`；不合法 `400`；成功 `200` 與自己的成員資料（同上欄位）。 |
+| `PUT /api/households/{householdId}/members/me` | 成員 | 請求 `{ "roleLabel": string \| null }`（上限 4 KiB）；不合法 `400`；成功 `200` 與自己的成員資料（同上欄位）。 |
 | `DELETE /api/households/{householdId}/members/me` | 成員 | 退出家庭，`204`；擁有者 `409`。 |
 | `DELETE /api/households/{householdId}/members/{userId}` | 擁有者 | 移除成員，`204`；非擁有者 `403`；移除自己 `409`；對象不是一般成員 `404`。 |
 | `POST /api/households/{householdId}/members/{userId}/transfer` | 擁有者 | 轉移擁有權，`204`；非擁有者 `403`；轉給自己 `409`；對象不是成員 `404`。 |
 | `GET /api/households/{householdId}/invitations` | 擁有者 | 待處理邀請：`[{ id, email, expiresAt }]`，依到期時間排序。 |
 | `POST /api/households/{householdId}/invitations` | 擁有者 | 請求 `{ "email" }`（上限 4 KiB）；不合法 `400`；成功 `201` 與 `{ id, email, expiresAt, token }`。 |
 | `DELETE /api/households/{householdId}/invitations/{invitationId}` | 擁有者 | 撤銷，`204`；找不到、已過期、已使用或已撤銷 `404`。 |
-| `POST /api/households/invitations/redeem` | 登入者 | 請求 `{ "token" }`；長度不是 43 `400`；無法使用 `404`；成功 `201` 與 `{ id, name, role: "member" }`。 |
+| `POST /api/households/invitations/redeem` | 登入者 | 請求 `{ "token" }`（上限 4 KiB）；長度不是 43 `400`；無法使用 `404`；成功 `201` 與 `{ id, name, role: "member" }`。 |
 
 - 成員管理端點的非成員與不存在的家庭都回 `403`。
 - 管理員可以從後台撤銷邀請，見 [admin.md](admin.md)。

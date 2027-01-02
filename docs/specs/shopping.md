@@ -28,7 +28,7 @@
 
 ## 規則與邊界情況
 
-- 採買項目只有 `id`、`name`、`completed`、`version` 四個欄位，沒有數量、單位或分類。
+- 後端維護的採買項目欄位只有 `id`、`name`、`completed`、`version`，App 與逐筆寫入的 API 都沒有數量、單位或分類。第一階段整份清單儲存時會把其他欄位原樣保存，第二階段讀取時也會一併回傳，所以舊資料的項目仍可能帶有 `quantity`、`unit` 等額外欄位；逐筆修改不會改動或移除這些欄位。
 - 名稱必填、不可全空白、最多 100 個 UTF-16 字元、不可含 `\u0000`。REST API 不會替名稱去空白（前端送出前會去空白）；MCP 的新增工具會去空白。
 - 後端依建立順序回傳清單，新項目排在最後。前端剛新增時先把項目顯示在最上方，下一次重新讀取清單後改依後端順序。
 - 第一階段資料的 `completed` 可能是任何 JSON 值；讀取時 `null`、`false`、`0`、空字串視為未買，其他視為已買。
@@ -41,12 +41,12 @@
 
 ## API 與權限
 
-需要第二階段的登入工作階段；家庭內任何成員都可操作，非成員回 `403`。回應帶 `Cache-Control: no-store`。
+需要第二階段的登入工作階段（未登入 `401`）；家庭內任何成員都可操作，非成員回 `403`。通過登入檢查、進入端點處理的回應帶 `Cache-Control: no-store`；未登入在授權階段就被擋下的 `401` 不保證有這個標頭。
 
 | 方法與路徑 | 說明 |
 | --- | --- |
-| `GET /api/households/{householdId}/shopping` | 回傳 JSON 陣列，每筆含 `id`、`name`、`completed`、`version`。 |
-| `POST /api/households/{householdId}/shopping` | 請求 `{ "name": string, "completed": boolean }`，兩者都必填，否則 `400`。請求上限 4 KiB。成功回 `201`、新項目，`Location` 標頭指向 `/shopping/item?id=...`。 |
+| `GET /api/households/{householdId}/shopping` | 回傳 JSON 陣列，每筆含 `id`、`name`、`completed`、`version`，以及資料本身帶有的其他欄位（見上方規則）。 |
+| `POST /api/households/{householdId}/shopping` | 請求 `{ "name": string, "completed": boolean }`，兩者都必填，否則 `400`。請求上限 4 KiB。成功回 `201`、新項目，`Location` 標頭為 `{PathBase}/api/households/{householdId}/shopping/item?id={id}`。 |
 | `PUT /api/households/{householdId}/shopping/item?id={id}` | 請求 `{ "name", "completed", "version" }`，三者都必填且 `version` 大於 0，否則 `400`；版本不符或項目不存在回 `409`；成功回 `200` 與新項目。請求上限 4 KiB。 |
 | `DELETE /api/households/{householdId}/shopping/item?id={id}&version={version}` | 版本不符或項目不存在回 `409`；成功回 `204`。 |
 | `POST /api/households/{householdId}/shopping/convert-to-inventory` | 請求 `{ "items": [ { "shoppingItemId", "shoppingItemVersion", "name"?, "quantity"?, "unit"?, "location"?, "category"?, "expiresAt"? } ] }`，1–50 項，`shoppingItemId` 不可重複，`shoppingItemVersion` 必填且大於 0。請求上限 1 MiB。成功回 `200` 與 `{ "createdInventoryItems": [...], "deletedShoppingItemIds": [...] }`（依輸入順序）；衝突回 `409` 與 `{ "shoppingItemIds": [...] }`；格式或欄位不符回 `400`。 |
@@ -56,7 +56,7 @@
 - 採買項目沒有數量、分類或「由哪道料理加入」的紀錄。
 - 移除採買項目沒有復原。
 - 轉入庫存的 `409` 只回傳衝突的 id，不回傳家人改過的內容；前端需要重新讀取清單。
-- 與舊版 `SPEC.md` 的差異：舊資料模型中的 `quantity`、`unit`、`addedFromRecipeId`、`householdId` 欄位在目前程式中不存在。
+- 與舊版 `SPEC.md` 的差異：舊資料模型中的 `quantity`、`unit`、`addedFromRecipeId`、`householdId` 不是目前程式維護的欄位，畫面與逐筆寫入 API 都不提供；只有舊資料本身帶著這些欄位時才會原樣出現在回應中。
 
 ## 相關 Issue 和 PR
 

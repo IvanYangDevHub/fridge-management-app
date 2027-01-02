@@ -84,10 +84,10 @@
 | `GET /.well-known/oauth-protected-resource`（也接受 `/mcp` 結尾） | 公開 | `{ resource, authorization_servers, scopes_supported: ["mcp"], bearer_methods_supported: ["header"] }`。 |
 | `GET /.well-known/oauth-authorization-server` | 公開 | 授權伺服器 metadata（authorize、token、register、revoke 端點等）。 |
 | `POST /oauth/register` | 公開 | JSON，上限 16 KiB；成功 `201`；錯誤以 `{ error, error_description }` 回應。 |
-| `POST /oauth/token` | 用戶端 | `application/x-www-form-urlencoded`，上限 16 KiB；`grant_type` 為 `authorization_code` 或 `refresh_token`；成功回 `{ access_token, token_type: "Bearer", expires_in: 3600, refresh_token, scope }`。參數重複出現一律 `invalid_request`。 |
+| `POST /oauth/token` | 用戶端 | `application/x-www-form-urlencoded`，上限 16 KiB；`grant_type` 為 `authorization_code` 或 `refresh_token`；成功回 `{ access_token, token_type: "Bearer", expires_in: 3600, refresh_token, scope }`。會讀取的參數（`grant_type`、`client_id`、`client_secret`、`scope`、`resource`，以及授權碼流程的 `code`、`code_verifier`、`redirect_uri` 或換發流程的 `refresh_token`）重複出現時回 `invalid_request`；流程不會讀取的參數（例如換發流程裡的 `code`）重複不檢查。 |
 | `POST /oauth/revoke` | 用戶端 | 撤銷 Token 所屬的整個授權；不認得的 Token 仍回 `200`。 |
 | `GET /api/oauth/authorize/context` | 授權頁 | 先驗證 OAuth 參數（錯誤 `400`，可跳轉時附 `redirectTo`），再檢查登入（`401`）；回 `{ userId, clientId, clientName, redirectUri, scopes, households, state }`。 |
-| `POST /api/oauth/authorize/decision` | 登入者 | JSON，上限 16 KiB，需要 `expectedUserId` 等欄位，鍵不可重複；登入帳號與 `expectedUserId` 不同 `409 account_changed`；拒絕回 `{ redirectTo }`（`error=access_denied`）；允許需要 `householdId` 且是成員（否則 `403`），回 `{ redirectTo }`（含 `code` 與 `state`）。 |
+| `POST /api/oauth/authorize/decision` | 登入者 | JSON，上限 16 KiB，需要 `expectedUserId` 等欄位，鍵不可重複；登入帳號與 `expectedUserId` 不同 `409 account_changed`；拒絕回 `{ redirectTo }`（`error=access_denied`）；允許時缺少 `householdId` 回 `400 invalid_request`，提供的家庭不是自己所屬的家庭回 `403`，回 `{ redirectTo }`（含 `code` 與 `state`）。 |
 | `GET /api/households/{householdId}/oauth-grants` | 成員（登入） | 自己在此家庭仍可換發的授權：`[{ grantId, clientId, clientName, scopes, createdAt, lastUsedAt, expiresAt }]`。 |
 | `DELETE /api/households/{householdId}/oauth-grants/{grantId}` | 成員（登入） | 撤銷，`204`；找不到 `404`。 |
 
