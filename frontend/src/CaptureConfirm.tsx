@@ -137,6 +137,8 @@ export function CaptureConfirm({ result, host, progress, denied, partial, photo,
     try {
       const jpeg = await preparePhotoJpeg(blob);
       signal.throwIfAborted();
+      // AI may have become unavailable, or the day's uses run out, while the photo was being prepared.
+      if (aiBlocked()) return;
       const response = await recognizeMedia(householdId, jpeg, 'image/jpeg', signal);
       signal.throwIfAborted();
       remember({ ...availability.current, quota: response.quota });
@@ -168,15 +170,20 @@ export function CaptureConfirm({ result, host, progress, denied, partial, photo,
     }
   }
 
+  function aiBlocked() {
+    const block = aiBlock(availability.current);
+    if (block === limit) end({ tone: 'error', icon: 'clock', main: limit, more: afterLock });
+    else if (block) end({ tone: 'error', icon: 'alert', main: unavailable, more: afterLock });
+    return !!block;
+  }
+
   function picked(file?: File) {
     // An old picker may report late, after another supplement already started.
     if (running.current) return;
     if (!file || lock.block()) { document.getElementById('cap-partial-photo')!.focus(); return; }
     // AI may have become unavailable, or the day's uses run out, while the picker was open.
-    const block = aiBlock(availability.current);
-    if (block === limit) end({ tone: 'error', icon: 'clock', main: limit, more: afterLock });
-    else if (block) end({ tone: 'error', icon: 'alert', main: unavailable, more: afterLock });
-    else if (!file.size) end(unreadablePhoto);
+    if (aiBlocked()) return;
+    if (!file.size) end(unreadablePhoto);
     else void supplement('photo', file);
   }
 

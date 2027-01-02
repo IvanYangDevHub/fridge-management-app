@@ -482,6 +482,39 @@ test.each([
   expect(actions()).not.toContain('cap-partial-retry');
 });
 
+test.each([
+  ['用 AI 補充', SAME, { quota: { ...quota, remaining: 0, used: 30 }, aiAvailable: true }, limit],
+  ['用 AI 補充', SAME, { quota, aiAvailable: false }, unavailable],
+  ['補拍', PHOTO, { quota: { ...quota, remaining: 0, used: 30 }, aiAvailable: true }, limit],
+  ['補拍', PHOTO, { quota, aiAvailable: false }, unavailable],
+])('%s轉 JPEG 期間不能用 AI 了：照片不送出，清單不變，結果區說明原因', async (_, name, status, text) => {
+  await partial();
+  const before = list();
+  const slow = deferred<Response>();
+  respond(deferred<Response>().promise, slow.promise);
+  press(SAME);
+  await flush();
+  press('取消補充');
+  expect(url()).toMatch(/recognition\/status$/);
+  const converting = deferred<Blob>();
+  vi.mocked(preparePhotoJpeg).mockReturnValueOnce(converting.promise);
+  press(name);
+  if (name === PHOTO) choose([receipt]);
+  await flush();
+  expect(button('取消補充')).toHaveFocus();
+  slow.resolve(json(status));
+  await flush();
+  converting.resolve(jpeg);
+  await flush();
+  expect(send).toHaveBeenCalledTimes(4);
+  expect(send.mock.calls.filter(([target]) => /recognition$/.test(String(target)))).toHaveLength(1);
+  expect(list()).toEqual(before);
+  expect(message().textContent).toBe(text+'清單維持原樣，可以手動加一項，或直接入庫。');
+  expect(message()).toHaveAttribute('role', 'alert');
+  expect(message()).toHaveFocus();
+  expect(actions()).not.toContain('cap-partial-retry');
+});
+
 test('初次狀態比 QR 結果晚回來：只補上 aiAvailable，不覆蓋較新的次數', async () => {
   const slow = deferred<Response>();
   const newer = { ...quota, remaining: 20, used: 10 };
