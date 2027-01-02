@@ -52,7 +52,9 @@ export function CaptureSheet({ host, householdName, manual, status, cache }: Pro
   // A status request still in flight when a recognition result brought a newer count: it only fills in aiAvailable.
   const superseded = useRef<AbortController | undefined>(undefined);
 
+  // A newer count from any recognition result or error (#99): a status request still in flight only fills in aiAvailable.
   function remember(next: Availability) {
+    if (next.quota && next.quota !== availability.current.quota) superseded.current = statusRequest.current;
     availability.current = next;
     cache(next);
   }
@@ -177,8 +179,6 @@ export function CaptureSheet({ host, householdName, manual, status, cache }: Pro
 
   function finish(response: RecognitionResponse) {
     const { partial: info, file } = media.current;
-    // The first status read may still be on its way (#99): keep it for aiAvailable, but not for the older count.
-    superseded.current = statusRequest.current;
     remember({ ...availability.current, quota: response.quota });
     if (response.items.length) present(response, info, info && file);
     else {

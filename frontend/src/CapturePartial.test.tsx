@@ -471,6 +471,27 @@ test('初次狀態在 QR 結果之後失敗：保留 QR 帶回的次數', async 
   expect(button(SAME)).not.toHaveAttribute('aria-disabled');
 });
 
+test('取消補充的背景重查比下一次補充晚回來：不退回較舊的次數', async () => {
+  const { cached } = await partial();
+  const first = deferred<Response>();
+  const slow = deferred<Response>();
+  respond(first.promise, slow.promise);
+  press(SAME);
+  await flush();
+  press('取消補充');
+  expect(url()).toMatch(/recognition\/status$/);
+  const newer = { ...quota, remaining: 4, used: 26 };
+  respond(json(result([food('牛奶')], 'image', newer)));
+  press(SAME);
+  await flush();
+  expect(get('牛奶')).toBeVisible();
+  expect(document.querySelector('#cap-partial-quota')!.textContent).toBe('補拍和用 AI 補充都會用 AI 辨識。今天還能用 AI 辨識 4 次。');
+  slow.resolve(json({ ...available, quota: { ...quota, remaining: 5, used: 25 } }));
+  await flush();
+  expect(cached.at(-1)).toEqual({ ...available, quota: newer });
+  expect(document.querySelector('#cap-partial-quota')!.textContent).toBe('補拍和用 AI 補充都會用 AI 辨識。今天還能用 AI 辨識 4 次。');
+});
+
 test('離線：補充鎖定寫著需要網路，手動加一項照常；補充中斷線立即停止，回線更新次數', async () => {
   const { offline } = await partial();
   offline(true);

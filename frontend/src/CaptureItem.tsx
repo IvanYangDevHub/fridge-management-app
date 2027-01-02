@@ -61,9 +61,10 @@ export function CaptureItem({ row, householdId, date, locked, validate, rejected
     return () => { clearTimeout(timeout); controller.abort(); };
   }, [name, retry]);
 
+  // A locked list (saving, or a 409 request_conflict) cannot be changed: restoring would also focus a field that is not there.
   if (!row.checked) return <li className="cap-removed" role="status"><span>已刪除「{label}」</span>
-    <button type="button" ref={action} className="btn ghost" aria-label={`復原 ${label}`}
-      onClick={() => { focus.current = true; edit({ checked: true, editing: false }); }}>{icons.undo}復原</button></li>;
+    {!locked && <button type="button" ref={action} className="btn ghost" aria-label={`復原 ${label}`}
+      onClick={() => { focus.current = true; edit({ checked: true, editing: false }); }}>{icons.undo}復原</button>}</li>;
 
   const suggestion = categoryOnly ? null : loading ? <p className="cap-suggest" role="status"><span className="spinner" aria-hidden="true" />正在依新品名更新建議…</p>
     : stale ? <div className="cap-suggest-stale">

@@ -923,6 +923,20 @@ test('未確認批次收到 request_conflict 時停止重送', async () => {
   expect(screen.queryByText('確認入庫結果')).toBeNull();
 });
 
+test('清單鎖定（入庫中、request_conflict）時已刪除的項目不能復原', async () => {
+  await review([egg, { ...egg, name: '牛奶' }]);
+  fireEvent.click(button('刪除 雞蛋'));
+  const pending = deferred<Response>();
+  respond(pending.promise);
+  await save();
+  expect(screen.queryByRole('button', { name: /復原/ })).toBeNull();
+  pending.resolve(failure(409, 'request_conflict'));
+  await flush();
+  expect(get(/這份清單剛才/)).toBeVisible();
+  expect(get('已刪除「雞蛋」')).toBeVisible();
+  expect(screen.queryByRole('button', { name: /復原/ })).toBeNull();
+});
+
 test('兩批之間斷線，下一批沒有送出，回線不自動送', async () => {
   const { offline, lists } = await review(many(51));
   const applying = deferred<void>();
