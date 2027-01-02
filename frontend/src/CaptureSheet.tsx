@@ -130,12 +130,15 @@ export function CaptureSheet({ host, householdName, manual, status, cache }: Pro
   useLayoutEffect(() => {
     if (changed || !status.quota) return;
     const delay = Date.parse(status.quota.resetsAt) - Date.now();
-    if (!(delay > 0)) return;
-    const timer = setTimeout(() => {
+    if (Number.isNaN(delay)) return;
+    const expire = () => {
       remember({ ...availability.current, quota: undefined });
       setPhase(current => current === 'limit' ? 'choose' : current);
       recount();
-    }, delay);
+    };
+    // A count whose reset has already passed is stale now, not later: lift the limit and read it again at once (#99).
+    if (delay <= 0) return expire();
+    const timer = setTimeout(expire, delay);
     return () => clearTimeout(timer);
   }, [changed, status.quota, lock.readOnly]);
 

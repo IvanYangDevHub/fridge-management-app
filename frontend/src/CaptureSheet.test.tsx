@@ -320,6 +320,25 @@ test.each(['daily_limit_reached','ai_unavailable'])('辨識回 %s 更新狀態',
 });
 
 const last = () => String(send.mock.calls.at(-1)![0]);
+
+test('辨識回上限但重設時間已過：立即回到選擇方式並重查次數', async () => {
+  await open();
+  read.mockResolvedValue(unreadable);
+  respond(json({ code: 'daily_limit_reached', quota: resetting(0, -1000).quota }, 429), json(available));
+  await pick();
+  expect(screen.queryByText(limit)).toBeNull();
+  expect(get('用說的')).toBeVisible();
+  expect(send).toHaveBeenCalledTimes(3);
+  expect(last()).toMatch(/recognition\/status$/);
+  expect(get('27')).toBeVisible();
+});
+
+test('重設時間無法解析時不顯示次數也不反覆重查', async () => {
+  await open(json({ ...available, quota: { ...quota, resetsAt: 'invalid' } }));
+  expect(screen.queryByText(/今天還能/)).toBeNull();
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
 test.each([['ai_failed', 502], ['ai_timeout', 504]] as const)('AI 回 %s 不帶次數：失敗畫面不變，背景重查次數', async (code, status) => {
   await open(json({ ...available, quota: { ...quota, remaining: 1 } }));
   read.mockResolvedValue(noQr);
