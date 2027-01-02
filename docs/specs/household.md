@@ -38,7 +38,7 @@
 
 - 角色只有 `owner`（擁有者）與 `member`（成員）。資料庫的唯一索引保證每個家庭最多一位擁有者；建立家庭的人成為擁有者，接受邀請的人成為成員，轉移擁有權時兩人角色互換。例外：資料庫初始化時建立的舊家庭（第一階段配對碼模式使用的家庭）在認領前沒有任何成員，也沒有擁有者，認領成功後認領者才成為擁有者（見 [auth.md](auth.md)）。
 - 家庭名稱：去前後空白後 1–100 個 Unicode 碼點，不可含 `\u0000`（前端也不接受換行）。
-- 角色標籤：去前後空白後最多 20 個碼點，不可含 `\u0000`，空白或 `null` 視為清除。
+- 角色標籤：去前後空白後最多 20 個碼點，不可含 `\u0000`（前端也不接受換行），空白或 `null` 視為清除。
 - 家庭清單依家庭名稱排序；成員清單擁有者排第一，其餘依 Email 排序。
 - 成員可以退出；擁有者退出會被拒絕（`409`），要先轉移擁有權或刪除家庭。擁有者不能移除或轉移給自己（`409`）。被移除、退出或家庭被刪除後，該成員立即失去存取權，其 LINE 綁定、待使用的 LINE 綁定指令、MCP Token 與 OAuth 授權一併刪除。
 - 刪除家庭會刪除該家庭的庫存、採買、成員關係、邀請、LINE 綁定、MCP Token 與 OAuth 授權，需要 `confirm=true`。
@@ -68,7 +68,7 @@
 | `GET /api/households/{householdId}/invitations` | 擁有者 | 待處理邀請：`[{ id, email, expiresAt }]`，依到期時間排序。 |
 | `POST /api/households/{householdId}/invitations` | 擁有者 | 請求 `{ "email" }`（上限 4 KiB）；不合法 `400`；成功 `201` 與 `{ id, email, expiresAt, token }`。 |
 | `DELETE /api/households/{householdId}/invitations/{invitationId}` | 擁有者 | 撤銷，`204`；找不到、已過期、已使用或已撤銷 `404`。 |
-| `POST /api/households/invitations/redeem` | 登入者 | 請求 `{ "token" }`（上限 4 KiB）；長度不是 43 `400`；無法使用 `404`；成功 `201` 與 `{ id, name, role: "member" }`。 |
+| `POST /api/households/invitations/redeem` | 登入者 | 請求 `{ "token" }`（上限 4 KiB）；缺少 `token` 或長度不是 43 個字元 `400`；無法使用 `404`；成功 `201` 與 `{ id, name, role: "member" }`。 |
 
 - 成員管理端點的非成員與不存在的家庭都回 `403`。三個邀請管理端點（`GET`／`POST`／`DELETE …/invitations`）只有擁有者能用，一般成員、非成員與不存在的家庭都回 `403`。
 - 管理員可以從後台撤銷邀請，見 [admin.md](admin.md)。

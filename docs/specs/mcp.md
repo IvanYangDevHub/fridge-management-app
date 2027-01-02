@@ -61,15 +61,16 @@
 ### 個人 MCP Token
 
 - 格式以 `fd_mcp_` 開頭，畫面保留前 11 個字元作為前綴；資料庫只存 SHA-256 雜湊，明碼只出現在建立的回應中。
-- 綁定「建立者 × 目前家庭」，每位成員在每個家庭最多 10 把未撤銷的 Token。名稱去空白後 1–50 字元、不可含 `\u0000`。
+- 綁定「建立者 × 目前家庭」，每位成員在每個家庭最多 10 把未撤銷的 Token。名稱去空白後 1–50 個 UTF-16 字元、不可含 `\u0000`。
 - 每次使用更新最後使用時間。成員退出、被移除、刪除帳號或家庭被刪除時，Token 一併刪除。
 
 ### OAuth 2.0
 
-- 授權碼 5 分鐘、只能用一次；Access Token 1 小時；Refresh Token 30 天，每次換發都輪替。唯一的 scope 是 `mcp`（對應「家庭日常操作」權限）。只支援 PKCE `S256`，`code_challenge` 與 `code_verifier` 為 43–128 個字元，且只能用英數字與 `-`、`.`、`_`、`~`。
+- 授權碼 5 分鐘、只能用一次；Access Token 1 小時；Refresh Token 30 天，每次換發都輪替。唯一的 scope 是 `mcp`，可以做的事即授權頁「它可以」列出的三項。只支援 PKCE `S256`，`code_challenge` 與 `code_verifier` 為 43–128 個字元，且只能用英數字與 `-`、`.`、`_`、`~`。
+- 換取 Token 時，授權碼一經取出就標記為已使用：用戶端、`redirect_uri` 或 `code_verifier` 與授權時不符而回 `invalid_grant` 時，這個授權碼也不能再用，要重新授權。
 - 重放已用過的授權碼，或使用已輪替或已撤銷的 Refresh Token，會撤銷整個授權（grant）的所有 Token。
 - `resource` 可省略；提供時必須是本站的 `/mcp`（可有結尾斜線）。授權時記錄的 resource 與本次請求不同時拒絕（`invalid_target`），不簽發也不輪替。
-- 動態註冊：全站每小時最多 200 個新用戶端（超過 `429`）；`redirect_uris` 1–10 個，每個是 1–2,000 個可列印 ASCII 字元（不可有空白、控制字元或 `#`，所以不能有 fragment），必須是絕對網址：https，或 loopback（`127.0.0.1`、`localhost`、`[::1]`）的 http，不可有帳密或 `code`／`error`／`state` 參數。授權時的 `redirect_uri` 原則上必須與註冊的網址完全相同；唯一例外是註冊的網址寫成 `http://127.0.0.1`、`http://localhost` 或 `http://[::1]`（小寫、可帶埠號，其後只能接 `/` 或 `?` 開頭的路徑）時，請求可以改用任何 1–65535 的埠號，主機與其後的路徑、查詢必須相同。https 網址一律完全比對，埠號 0 一律拒絕。`client_name` 預設「MCP Client」，1–100 字元且不含控制字元。`token_endpoint_auth_method` 為 `none`（預設）或 `client_secret_post`；`grant_types` 只能包含 `authorization_code`、`refresh_token`；`response_types` 有提供時必須是 `["code"]`。
+- 動態註冊：全站每小時最多 200 個新用戶端（超過 `429`）；`redirect_uris` 1–10 個，每個是 1–2,000 個可列印 ASCII 字元（不可有空白、控制字元或 `#`，所以不能有 fragment），必須是絕對網址：https，或 loopback（`127.0.0.1`、`localhost`、`[::1]`）的 http，不可有帳密或 `code`／`error`／`state` 參數。授權時的 `redirect_uri` 原則上必須與註冊的網址完全相同；唯一例外是註冊的網址寫成 `http://127.0.0.1`、`http://localhost` 或 `http://[::1]`（小寫、可帶埠號，其後只能接 `/` 或 `?` 開頭的路徑）時，請求可以改用任何 1–65535 的埠號，主機與其後的路徑、查詢必須相同。https 網址一律完全比對（例如註冊 `https://localhost:0/cb` 時，請求同一字串可以通過）。http loopback 網址的埠號 0 一律拒絕：不論大小寫或主機寫法（例如 `HTTP://LOCALHOST:0/cb`、`http://127.1:0/cb`），即使與註冊的網址完全相同也不行。`client_name` 預設「MCP Client」，1–100 字元且不含控制字元。`token_endpoint_auth_method` 為 `none`（預設）或 `client_secret_post`；`grant_types` 只能包含 `authorization_code`、`refresh_token`；`response_types` 有提供時必須是 `["code"]`。
 - 所有代碼、Token 與 client secret 只存雜湊。
 - 每日清理：啟動 5 分鐘後先跑一次，之後每天一次。整個授權已無可用憑證且結束滿 30 天時整組刪除；個人 Token 撤銷滿 30 天刪除；註冊滿 30 天且沒有任何憑證的用戶端刪除。分批執行（每批 50、單次最多 1,000；用戶端每批 5、單次最多 200，批次間隔 1 秒）。只在第二階段執行，設定 `CredentialCleanup__Enabled=false` 可停用，不受 `DisableWorker` 影響。
 
@@ -87,10 +88,11 @@
 | `POST /oauth/token` | 用戶端 | `application/x-www-form-urlencoded`，上限 16 KiB；`grant_type` 為 `authorization_code` 或 `refresh_token`；成功回 `{ access_token, token_type: "Bearer", expires_in: 3600, refresh_token, scope }`。會讀取的參數（`grant_type`、`client_id`、`client_secret`、`scope`、`resource`，以及授權碼流程的 `code`、`code_verifier`、`redirect_uri` 或換發流程的 `refresh_token`）重複出現時回 `invalid_request`；流程不會讀取的參數（例如換發流程裡的 `code`）重複不檢查。 |
 | `POST /oauth/revoke` | 用戶端 | `application/x-www-form-urlencoded`，上限 16 KiB，`token` 必填。只有 Token 所屬的用戶端才能撤銷：機密用戶端（`client_secret_post`）的 Token 要帶該用戶端的 `client_id` 與正確的 `client_secret`；公開用戶端的 Token 可以帶自己的 `client_id` 或完全不帶用戶端資訊。撤銷成功時撤銷 Token 所屬的整個授權。提供的用戶端憑證錯誤（不存在的 `client_id`、secret 不符、公開用戶端卻帶了 secret、只帶 secret 沒帶 `client_id`）回 `401 invalid_client`；不認得的 Token、別的用戶端的 Token，或沒帶用戶端憑證的機密用戶端 Token，都回 `200` 但不撤銷任何東西。 |
 | `GET /api/oauth/authorize/context` | 授權頁 | 先驗證 OAuth 參數（錯誤 `400`，可跳轉時附 `redirectTo`），再檢查登入（`401`）；回 `{ userId, clientId, clientName, redirectUri, scopes, households, state }`。 |
-| `POST /api/oauth/authorize/decision` | 登入者 | JSON 物件，上限 16 KiB：`{ expectedUserId, approved, householdId, clientId, redirectUri, state, codeChallenge, codeChallengeMethod, scope, resource }`，其中 OAuth 參數與授權頁相同，會重新驗證（錯誤 `400`）；鍵不分大小寫也不可重複；`expectedUserId` 必須是 GUID；`approved` 只有為 `true` 才是允許，省略視為拒絕；登入帳號與 `expectedUserId` 不同 `409 account_changed`；拒絕回 `{ redirectTo }`（`error=access_denied`）；允許時缺少 `householdId` 回 `400 invalid_request`，提供的家庭不是自己所屬的家庭回 `403`，回 `{ redirectTo }`（含 `code` 與 `state`）。 |
+| `POST /api/oauth/authorize/decision` | 登入者 | JSON 物件，上限 16 KiB：`{ expectedUserId, approved, householdId, clientId, redirectUri, state, codeChallenge, codeChallengeMethod, scope, resource }`，其中 OAuth 參數與授權頁相同，會重新驗證（錯誤 `400`）；鍵不分大小寫也不可重複；`expectedUserId` 必須是 GUID；`approved` 只有為 `true` 才是允許，省略視為拒絕；登入帳號與 `expectedUserId` 不同 `409 account_changed`；拒絕回 `{ redirectTo }`（`error=access_denied`）；允許時缺少 `householdId` 回 `400 invalid_request`，提供的家庭不是自己所屬的家庭回 `403`；允許成功回 `{ redirectTo }`（含 `code` 與 `state`）。 |
 | `GET /api/households/{householdId}/oauth-grants` | 成員（登入） | 自己在此家庭仍可換發的授權：`[{ grantId, clientId, clientName, scopes, createdAt, lastUsedAt, expiresAt }]`。 |
 | `DELETE /api/households/{householdId}/oauth-grants/{grantId}` | 成員（登入） | 撤銷，`204`；找不到 `404`。 |
 
+- `…/mcp-tokens` 與 `…/oauth-grants` 需要登入工作階段（未登入 `401`），非該家庭成員或不存在的家庭回 `403`；路徑中的 id 不是 GUID 時不符合路由，回 `404`。
 - 以上端點只在第二階段提供。管理員可以從後台撤銷任何人的 Token 或授權，見 [admin.md](admin.md)。
 - 正式環境的 Caddy 會把 `/mcp`、`/.well-known/oauth-*`、`/oauth/register|token|revoke` 轉給後端（`/mcp` 不壓縮、立即串流），`/oauth/authorize` 由前端處理（見 [app-shell.md](app-shell.md)）。
 

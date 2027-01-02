@@ -60,7 +60,7 @@
 
 | 方法與路徑 | 權限 | 說明 |
 | --- | --- | --- |
-| `POST /webhook/line` | LINE 平台（`x-line-signature` 簽章） | 簽章錯誤 `401`；JSON 格式錯誤或沒有 `events` 陣列 `400`；成功 `200`。 |
+| `POST /webhook/line` | LINE 平台（`x-line-signature` 簽章） | 簽章錯誤 `401`；JSON 無法解析，或根節點是物件但沒有 `events` 陣列（或 `events` 不是陣列）時 `400`；成功 `200`。根節點不是物件（例如 `[]`、`null`）的情況見「已知限制」。 |
 | `POST /api/households/{householdId}/line-binding` | 家庭成員（第二階段登入） | 回傳 `{ "command": "綁定 {指令}" }`；非成員 `403`。 |
 
 - 後端啟動時必須設定 `LINE_CHANNEL_SECRET` 與 `LINE_CHANNEL_ACCESS_TOKEN`，兩者只放在後端或部署平台。
@@ -72,7 +72,8 @@
 - 只能查詢與提醒，不能用 LINE 新增或修改食材；以自然語言操作的規劃見 [#24](https://github.com/IvanYangDevHub/fridge-management-app/issues/24)。
 - 家庭頁看不到綁定狀態，也不能從網站解除綁定（要在 LINE 傳「取消訂閱」）。
 - 服務不會自動換發 LINE access token，須在到期前手動更新（見 [LINE_WEBHOOK.md](../../LINE_WEBHOOK.md)）。
-- 只執行單一後端實例；多實例時每日推送的協調沒有設計。
+- 簽章正確但 JSON 根節點不是物件（例如 `[]`、`null`、數字）時，程式沒有處理這種情況，會回 `500`，不是 `400`。
+- 部署只執行單一後端實例。第二階段的每日推送與重新綁定說明，會依 LINE 使用者 ID 取得 PostgreSQL advisory lock（與綁定、取消訂閱使用同一把鎖），避免多個工作程序同時推送或與重新綁定交錯；第一階段的推送沒有這層鎖，只靠每天固定的 retry key 去重。多實例部署沒有經過完整驗證。
 
 ## 相關 Issue 和 PR
 
