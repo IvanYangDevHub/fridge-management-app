@@ -9,6 +9,18 @@ const svg = (strokeWidth: number, children: ReactNode) => <svg viewBox="0 0 24 2
   strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{children}</svg>;
 
 export const icons = {
+  camera: svg(1.75, <><path d="M3.5 8.5A1.5 1.5 0 0 1 5 7h2.2l1.6-2.5h6.4L16.8 7H19a1.5 1.5 0 0 1 1.5 1.5v9.5A1.5 1.5 0 0 1 19 19.5H5A1.5 1.5 0 0 1 3.5 18z"/><circle cx="12" cy="13" r="3.5"/></>),
+  mic: svg(1.75, <><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/></>),
+  micOff: svg(1.75, <><path d="M15 9.5V6a3 3 0 0 0-5.6-1.5M9 9v2a3 3 0 0 0 4.9 2.3"/><path d="M18.5 11a6.5 6.5 0 0 1-.9 3.3M5.5 11a6.5 6.5 0 0 0 10.2 5.4M12 17.5V21M8.5 21h7M3 3l18 18"/></>),
+  receipt: svg(1.75, <><path d="M6 2.5h12v19l-2-1.5-2 1.5-2-1.5-2 1.5-2-1.5-2 1.5z"/><path d="M9 7.5h6M9 11.5h6M9 15.5h3.5"/></>),
+  qr: svg(1.75, <><rect x="3.5" y="3.5" width="6.5" height="6.5" rx="1"/><rect x="14" y="3.5" width="6.5" height="6.5" rx="1"/><rect x="3.5" y="14" width="6.5" height="6.5" rx="1"/><path d="M14 14h2.5v2.5H14zM18 18h2.5v2.5H18zM14 20.5h2M20.5 14v2"/></>),
+  stop: <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor"/></svg>,
+  chevron: svg(1.75, <><path d="m9 6 6 6-6 6"/></>),
+  back: svg(1.75, <><path d="m15 6-6 6 6 6"/></>),
+  lock: svg(1.75, <><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/></>),
+  ban: svg(1.75, <><circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/></>),
+  clock: svg(1.75, <><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></>),
+  people: svg(1.75, <><circle cx="9" cy="8.5" r="3"/><path d="M3.5 19.5a5.5 5.5 0 0 1 11 0"/><circle cx="17" cy="9.5" r="2.5"/><path d="M15.5 14.6a4.5 4.5 0 0 1 5 4.9"/></>),
   today: svg(1.75, <><rect x="3.5" y="5" width="17" height="15.5" rx="2.5" /><path d="M3.5 10h17M8 3v4M16 3v4M9 15l2 2 4-4" /></>),
   inventory: svg(1.75, <><rect x="5.5" y="2.5" width="13" height="19" rx="2.5" /><path d="M5.5 10h13M9 5.5v2M9 13v3" /></>),
   shopping: svg(1.75, <><path d="M3.5 9.5h17l-1.7 9a2 2 0 0 1-2 1.6H7.2a2 2 0 0 1-2-1.6l-1.7-9z" /><path d="M8.5 9.5 12 4l3.5 5.5M9.5 13.5v3M14.5 13.5v3" /></>),
@@ -44,10 +56,11 @@ export const SheetBackdrop = ({ onClose }: { onClose: () => void }) => <div clas
  * A dialog the browser closes by itself (Chrome's CloseWatcher on a quick second Esc) is opened again and asked to
  * close the usual way, so a panel that holds unsaved work can still ask first.
  */
-export function Sheet({ title, subtitle, className, onClose, children, titleRef, closeDisabled = false }: {
+export function Sheet({ title, subtitle, className, onClose, children, titleRef, onBack, closeDisabled = false }: {
   title: string; subtitle?: string; className: string; onClose: () => void; children: ReactNode;
   /** The heading takes focus when the panel opens (it gets `tabIndex=-1`). */
   titleRef?: RefObject<HTMLHeadingElement | null>;
+  onBack?: () => void;
   closeDisabled?: boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -82,7 +95,8 @@ export function Sheet({ title, subtitle, className, onClose, children, titleRef,
     onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <div className="sheet-frame">
       <div className="sheet-head">
-        {subtitle === undefined ? <h2 id={titleId}>{title}</h2>
+        {onBack && <button type="button" className="icon-btn back" aria-label="回到選擇方式" onClick={onBack}>{icons.back}</button>}
+        {subtitle === undefined ? <h2 id={titleId} ref={titleRef} tabIndex={titleRef && -1}>{title}</h2>
           : <div><h2 id={titleId} ref={titleRef} tabIndex={-1}>{title}</h2><p id={`${titleId}-sub`}>{subtitle}</p></div>}
         <button type="button" className="icon-btn" aria-label="關閉" disabled={closeDisabled} onClick={onClose}>{icons.x}</button>
       </div>

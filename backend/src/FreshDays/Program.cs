@@ -17,6 +17,7 @@ builder.Services.AddHttpClient();
 builder.Services.AddAppSessions();
 builder.Services.AddFreshDaysMcp();
 builder.Services.AddAdmin();
+builder.Services.AddInventoryRecognition();
 builder.Services.AddSingleton(sp => {
     var config = sp.GetRequiredService<IConfiguration>();
     var code = config["HouseholdCode"] ?? config["HOUSEHOLD_CODE"] ?? "";

@@ -629,3 +629,18 @@ test('under "more fields" unit and category share one row, left and right, above
     }
   } finally { sheet.remove(); }
 });
+
+test('拍照／用說的入庫只在有家庭的新增面板顯示', () => {
+  const props = {
+    lists: { scope: { householdId: 'h' } } as never,
+    queue: { entries: [] } as never, moreOpen: { current: false }, guard: { current: Boolean },
+    close: vi.fn(), capture: vi.fn(),
+  };
+  const add = { mode: 'add', location: 'fridge', trigger: null } as const;
+  const { rerender } = render(<FoodSheet {...props} request={add} />);
+  expect(document.querySelector('.sheet-body > :first-child')).toHaveClass('capture-entry-block');
+  rerender(<FoodSheet {...props} key="edit" request={{ mode: 'edit', item, trigger: null }} />);
+  expect(screen.queryByText('拍照／用說的入庫')).toBeNull();
+  rerender(<FoodSheet {...props} key="paired" lists={{ scope: { code: 'paired' } } as never} request={add} />);
+  expect(screen.queryByText('拍照／用說的入庫')).toBeNull();
+});

@@ -71,6 +71,7 @@ internal static class HouseholdEndpoints
         });
 
         routes.MapInventory();
+        routes.MapInventoryRecognition();
         routes.MapShopping();
         routes.MapRecipes();
         routes.MapMcpTokens();
