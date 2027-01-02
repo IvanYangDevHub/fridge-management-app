@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
 import { act, fireEvent, render, screen, cleanup, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { StrictMode } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { FoodSheet } from './FoodSheet';
@@ -75,11 +76,14 @@ test('failed queued entries can be retried, put back, replaced, kept, or discard
   fireEvent.click(getRole('button', { name: '放回表單修改' }));
   fireEvent.click(getRole('button', { name: '取代' }));
   expect(queue.remove).toHaveBeenCalledWith('k');
+  // #100 A8: "取代" goes with the question; focus goes to the heading, not into the restored name field.
+  expect(getRole('heading', { name: '加入食材' })).toHaveFocus();
   fireEvent.change(screen.getByLabelText('食材名稱'), { target: { value: '未存內容' } });
   expect(guard.current()).toBe(true);
   fireEvent.click(getRole('button', { name: '關閉' }));
   fireEvent.click(getRole('button', { name: '留下' }));
-  expect(screen.getByLabelText('食材名稱')).toHaveFocus();
+  // #100 B5: "留下" means "do not close", not "type": focus goes to the heading.
+  expect(getRole('heading', { name: '加入食材' })).toHaveFocus();
   fireEvent.click(getRole('button', { name: '關閉' }));
   fireEvent.click(getRole('button', { name: '放棄並關閉' }));
   expect(queue.discardFailed).toHaveBeenCalled();
@@ -466,6 +470,9 @@ test('with the keyboard open, the focused field is scrolled into the panel\'s vi
   Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: scrolled });
   try {
     setup();
+    // #100: the panel opens on its heading; the person taps the name field, which brings up the keyboard.
+    expect(getRole('heading', { name: '加入食材' })).toHaveFocus();
+    screen.getByLabelText('食材名稱').focus();
     move(538, 0);
     await waitFor(() => expect(scrolled).toHaveBeenCalled());
     expect(scrolled.mock.contexts.at(-1)).toContainElement(screen.getByLabelText('食材名稱'));
@@ -502,17 +509,22 @@ test('when the keyboard opens while focus is outside the panel, nothing on the p
 
 test('at 320px with the keyboard open, the name field is scrolled back into view once the "added" row pushes it down', async () => {
   // 320 × 568 (iPhone SE 1st gen) with a 300px keyboard: so little is visible that the new row pushes the name field
-  // under the "加入清單" bar. Focus never leaves the name field, so no focusin can bring it back.
+  // under the "加入清單" bar. Focus stays in the name field, so no focusin can bring it back.
   const { move } = phoneViewport(320, 568);
   const scrolled = vi.fn();
   Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: scrolled });
   try {
     const { showQueue } = setup();
+    const name = screen.getByLabelText('食材名稱');
+    // #100: the person taps the name field; the panel did not put focus there.
+    name.focus();
     move(268, 0);
     await waitFor(() => expect(scrolled).toHaveBeenCalled());
-    const name = screen.getByLabelText('食材名稱');
     fireEvent.change(name, { target: { value: '鮮奶' } });
     submit();
+    // #100 A7: the emptied form focuses the heading; the person taps the name field again for the next food.
+    expect(getRole('heading', { name: '加入食材' })).toHaveFocus();
+    name.focus();
     expect(name).toHaveFocus();
     scrolled.mockClear();
 
@@ -627,5 +639,312 @@ test('under "more fields" unit and category share one row, left and right, above
       expect(pair.querySelectorAll('.field-head')).toHaveLength(2);
       cleanup();
     }
+  } finally { sheet.remove(); }
+});
+
+test('拍照／用說的入庫只在有家庭的新增面板顯示', () => {
+  const props = {
+    lists: { scope: { householdId: 'h' } } as never,
+    queue: { entries: [] } as never, moreOpen: { current: false }, guard: { current: Boolean },
+    close: vi.fn(), capture: vi.fn(),
+  };
+  const add = { mode: 'add', location: 'fridge', trigger: null } as const;
+  const { rerender } = render(<FoodSheet {...props} request={add} />);
+  expect(document.querySelector('.sheet-body > :first-child')).toHaveClass('capture-entry-block');
+  rerender(<FoodSheet {...props} key="edit" request={{ mode: 'edit', item, trigger: null }} />);
+  expect(screen.queryByText('拍照／用說的入庫')).toBeNull();
+  rerender(<FoodSheet {...props} key="paired" lists={{ scope: { code: 'paired' } } as never} request={add} />);
+  expect(screen.queryByText('拍照／用說的入庫')).toBeNull();
+});
+
+// #100: opening, emptying or restoring the form never puts focus in a field, so no keyboard pops up by itself.
+const addHeading = () => getRole('heading', { name: '加入食材' });
+const nameInput = () => screen.getByLabelText('食材名稱');
+const inNoField = () => {
+  expect(document.activeElement).not.toBe(document.body);
+  expect(document.activeElement).not.toBeInstanceOf(HTMLInputElement);
+  expect(document.activeElement).not.toBeInstanceOf(HTMLTextAreaElement);
+};
+
+test('#100 A1, A2, A4: the add and edit panels open on their heading, with or without a name filled in, also under StrictMode', () => {
+  setup();
+  expect(addHeading()).toHaveFocus();
+  expect(addHeading()).toHaveAttribute('tabindex', '-1');
+  inNoField();
+  cleanup();
+  setup('add', 'saved', [], [item], '鮮奶');
+  expect(nameInput()).toHaveValue('鮮奶');
+  expect(addHeading()).toHaveFocus();
+  cleanup();
+  setup('edit');
+  expect(getRole('heading', { name: '編輯食材' })).toHaveFocus();
+  expect(nameInput()).toHaveValue('鮮奶');
+  inNoField();
+  cleanup();
+  setup('add', 'saved', [], [item], undefined, item, true);
+  expect(addHeading()).toHaveFocus();
+});
+
+test('#100: a field the person taps takes focus and typing, and the heading stays out of the Tab order', async () => {
+  const user = userEvent.setup();
+  setup();
+  await user.click(nameInput());
+  expect(nameInput()).toHaveFocus();
+  await user.keyboard('蘋果');
+  expect(nameInput()).toHaveValue('蘋果');
+  // Shift+Tab from the first field never stops on the heading: it only takes focus from the panel itself.
+  await user.tab({ shift: true });
+  expect(addHeading()).not.toHaveFocus();
+});
+
+test('#100 A7: each of three adds empties the form and focuses the heading, also when sent with Enter from the name field', async () => {
+  const user = userEvent.setup();
+  const { queue } = setup();
+  const add = getRole('button', { name: '加入清單' });
+  await user.click(nameInput());
+  await user.keyboard('鮮奶');
+  await user.click(add);
+  expect(addHeading()).toHaveFocus();
+  expect(add).toBeDisabled();
+  await user.click(nameInput());
+  await user.keyboard('雞蛋');
+  await user.click(add);
+  expect(addHeading()).toHaveFocus();
+  await user.click(nameInput());
+  await user.keyboard('豆腐{Enter}');
+  expect(queue.add).toHaveBeenCalledTimes(3);
+  expect(nameInput()).toHaveValue('');
+  expect(add).toBeDisabled();
+  expect(addHeading()).toHaveFocus();
+  inNoField();
+});
+
+test('#100 A8: a failed item put back with "放回表單修改" or its pill focuses the heading', () => {
+  const failed = (key: string, name: string): QueuedFood => ({ key, item: { ...item, name }, status: 'failed', retried: false });
+  setup('add', 'saved', [failed('k', '壞掉的牛奶')]);
+  fireEvent.click(getRole('button', { name: '放回表單修改' }));
+  expect(nameInput()).toHaveValue('壞掉的牛奶');
+  expect(addHeading()).toHaveFocus();
+  cleanup();
+  setup('add', 'saved', [failed('a', '蘋果'), failed('b', '香蕉')]);
+  const pill = getRole('button', { name: '香蕉 沒加入' });
+  pill.focus();
+  fireEvent.click(pill);
+  expect(nameInput()).toHaveValue('香蕉');
+  expect(addHeading()).toHaveFocus();
+});
+
+/**
+ * Lays out the add panel's two scrollers: the frame shows 0–500 and holds the body 100px down, the body shows 300px,
+ * and the name's label starts 800px into the body with its field ending 70px below; "更多欄位" sits 1100–1140px into the
+ * body. `body: false` is the compact layout, where only the frame scrolls. With `failure`, a failed add's notice takes
+ * 790–1060px (its reason 790–830, "再試一次" 1010–1050) and pushes the name down by 280px. Returns the scroll positions
+ * and whether an element is fully inside both scrollers' views.
+ */
+function layOut({ frame: frameAt, body: bodyAt, failure = false }: { frame: number; body: number | false; failure?: boolean }) {
+  const frame = document.querySelector<HTMLElement>('.sheet-frame')!;
+  const body = document.querySelector<HTMLElement>('.sheet-body')!;
+  const at = new Map([[frame, frameAt], [body, bodyAt || 0]]);
+  const scrollers: [HTMLElement, number, number][] = bodyAt === false ? [[frame, 1400, 500]] : [[frame, 1400, 500], [body, 1300, 300]];
+  for (const [element, height, view] of scrollers) {
+    element.style.overflowY = 'auto';
+    Object.defineProperties(element, {
+      scrollHeight: { value: height }, clientHeight: { value: view }, clientTop: { value: 0 },
+      scrollTop: { get: () => at.get(element), set: (value: number) => { at.set(element, value); } },
+    });
+  }
+  const bodyTop = () => 100 - at.get(frame)!;
+  const inBody = (offset: number) => bodyTop() + offset - at.get(body)!;
+  const pushed = () => failure && document.querySelector('.sheet-error') ? 280 : 0;
+  const label = () => inBody(800 + pushed());
+  /** The top and bottom, inside the body's content, of the parts the tests read. */
+  const place = (element: HTMLElement): [number, number] | null => {
+    if (failure && element.matches('.sheet-error')) return [790, 1060];
+    if (failure && element.matches('.sheet-error strong')) return [790, 830];
+    if (failure && element.closest('.sheet-error') && element.textContent === '再試一次') return [1010, 1050];
+    if (element.matches('.more-toggle, .more-toggle *') || element.textContent === '更多欄位') return [1100 + pushed(), 1140 + pushed()];
+    return null;
+  };
+  const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const placed = place(this);
+    if (placed) return { top: inBody(placed[0]), bottom: inBody(placed[1]) } as DOMRect;
+    const top = this === frame ? 0 : this === body ? bodyTop() : this.matches('.field-block') && this.contains(nameInput()) ? label()
+      : this.matches('.name-row') ? label() + 30 : 0;
+    return { top, bottom: top + (this === frame ? 500 : this === body ? 300 : 40) } as DOMRect;
+  });
+  /** Whether `element` is fully inside the frame's view and, when the body scrolls, the body's. */
+  const shown = (element: HTMLElement) => {
+    const { top, bottom } = element.getBoundingClientRect();
+    const [viewTop, viewBottom] = bodyAt === false ? [0, 500] : [Math.max(0, bodyTop()), Math.min(500, bodyTop() + 300)];
+    return top >= viewTop && bottom <= viewBottom;
+  };
+  /** Where `element` is on screen, to compare before and after a render. */
+  const screenTop = (element: HTMLElement) => element.getBoundingClientRect().top;
+  return { frame: () => at.get(frame), body: () => at.get(body), scroll: (f: number, b: number) => { at.set(frame, f); at.set(body, b); }, shown, top: screenTop, restore: () => rect.mockRestore() };
+}
+
+test('#100 A7: the emptied form scrolls the body and the frame around it back to the name, with focus kept on the heading', () => {
+  setup();
+  const layout = layOut({ frame: 200, body: 1000 });
+  try {
+    fireEvent.change(nameInput(), { target: { value: '鮮奶' } });
+    submit();
+    expect(addHeading()).toHaveFocus();
+    // The body brings the label to 12px below its top (-88), then the frame brings that to 12px below its own top.
+    expect([layout.frame(), layout.body()]).toEqual([100, 788]);
+    inNoField();
+  } finally { layout.restore(); }
+});
+
+test('#100 A7: a compact panel, where only the frame scrolls, scrolls the frame back to the name', () => {
+  setup();
+  const layout = layOut({ frame: 1000, body: false });
+  try {
+    fireEvent.change(nameInput(), { target: { value: '鮮奶' } });
+    fireEvent.submit(nameInput());
+    expect(layout.frame()).toBe(888);
+    expect(addHeading()).toHaveFocus();
+  } finally { layout.restore(); }
+});
+
+test('#100 A8: a failed item put back from "放回表單修改" or its pill scrolls back to the restored name', () => {
+  const failed = (key: string, name: string): QueuedFood => ({ key, item: { ...item, name }, status: 'failed', retried: false });
+  setup('add', 'saved', [failed('k', '壞掉的牛奶')]);
+  let layout = layOut({ frame: 200, body: 1000 });
+  try {
+    fireEvent.click(getRole('button', { name: '放回表單修改' }));
+    expect(nameInput()).toHaveValue('壞掉的牛奶');
+    expect([layout.frame(), layout.body()]).toEqual([100, 788]);
+    expect(addHeading()).toHaveFocus();
+  } finally { layout.restore(); }
+  cleanup();
+  setup('add', 'saved', [failed('a', '蘋果'), failed('b', '香蕉')]);
+  layout = layOut({ frame: 0, body: 1000 });
+  try {
+    fireEvent.click(getRole('button', { name: '香蕉 沒加入' }));
+    expect(nameInput()).toHaveValue('香蕉');
+    expect([layout.frame(), layout.body()]).toEqual([0, 788]);
+    expect(addHeading()).toHaveFocus();
+  } finally { layout.restore(); }
+});
+
+const sendingAdd = (key: string, name: string): QueuedFood => ({ key, item: { ...item, name }, status: 'sending', retried: false });
+const moreToggle = () => getRole('button', { name: /更多欄位/ });
+
+// UX-S02: focus, the place a person scrolled to and a failure's notice are checked apart (#100 UX-01).
+test('#100 A7: as sending adds settle or fail, focus stays where it was: on the heading, or in the field the person tapped', () => {
+  const sending = sendingAdd('k', '雞蛋');
+  let { showQueue } = setup('add', 'saved', [sending]);
+  fireEvent.change(nameInput(), { target: { value: '鮮奶' } });
+  submit();
+  expect(addHeading()).toHaveFocus();
+  showQueue([{ ...sending, status: 'added' }]);
+  expect(addHeading()).toHaveFocus();
+  cleanup();
+  ({ showQueue } = setup('add', 'saved', [sending]));
+  fireEvent.change(nameInput(), { target: { value: '鮮奶' } });
+  submit();
+  showQueue([{ ...sending, status: 'failed' }]);
+  expect(addHeading()).toHaveFocus();
+  expect(getRole('alert')).toHaveTextContent('「雞蛋」沒有加入');
+  cleanup();
+  ({ showQueue } = setup('add', 'saved', [sending]));
+  fireEvent.change(nameInput(), { target: { value: '鮮奶' } });
+  submit();
+  nameInput().focus();
+  fireEvent.change(nameInput(), { target: { value: '下一筆' } });
+  showQueue([{ ...sending, status: 'added' }]);
+  showQueue([{ ...sending, key: 'k2' }]);
+  expect(nameInput()).toHaveFocus();
+  expect(nameInput()).toHaveValue('下一筆');
+});
+
+test('#100 A7: the emptied form shows the name once; a person who scrolls on keeps their place as one or several adds settle', () => {
+  const first = sendingAdd('a', '雞蛋');
+  const second = sendingAdd('b', '豆腐');
+  let { showQueue } = setup('add', 'saved', [first]);
+  let layout = layOut({ frame: 0, body: 1000 });
+  try {
+    fireEvent.change(nameInput(), { target: { value: '鮮奶' } });
+    submit();
+    expect(layout.shown(nameInput().closest('.name-row')!)).toBe(true);
+    expect(layout.shown(moreToggle())).toBe(false);
+    // The person scrolls down to "更多欄位" while the add is still sending; focus stays on the heading.
+    layout.scroll(0, 1000);
+    const before = layout.top(moreToggle());
+    expect(layout.shown(moreToggle())).toBe(true);
+    showQueue([{ ...first, status: 'added' }]);
+    expect(layout.shown(moreToggle())).toBe(true);
+    expect(layout.top(moreToggle())).toBe(before);
+    expect(addHeading()).toHaveFocus();
+  } finally { layout.restore(); }
+  cleanup();
+  ({ showQueue } = setup('add', 'saved', [first, second]));
+  layout = layOut({ frame: 0, body: 1000 });
+  try {
+    fireEvent.change(nameInput(), { target: { value: '鮮奶' } });
+    submit();
+    layout.scroll(0, 1000);
+    const before = layout.top(moreToggle());
+    // Each add settling on its own leaves the page where the person put it.
+    showQueue([{ ...first, status: 'added' }, second]);
+    expect(layout.top(moreToggle())).toBe(before);
+    showQueue([{ ...first, status: 'added' }, { ...second, status: 'added' }]);
+    expect(layout.top(moreToggle())).toBe(before);
+    expect(layout.shown(moreToggle())).toBe(true);
+  } finally { layout.restore(); }
+});
+
+test('#100 A7: a failed add leaves its reason and "再試一次" in view instead of scrolling to the emptied name', () => {
+  const sending = sendingAdd('k', '雞蛋');
+  const { showQueue } = setup('add', 'saved', [sending]);
+  const layout = layOut({ frame: 0, body: 1000, failure: true });
+  try {
+    fireEvent.change(nameInput(), { target: { value: '鮮奶' } });
+    submit();
+    expect(layout.shown(nameInput().closest('.name-row')!)).toBe(true);
+    showQueue([{ ...sending, status: 'failed' }]);
+    const notice = getRole('alert');
+    expect(layout.shown(notice.querySelector('strong')!)).toBe(true);
+    expect(layout.shown(getRole('button', { name: '再試一次' }))).toBe(true);
+    // Putting it back is the person's own step: the restored name is shown then.
+    fireEvent.click(getRole('button', { name: '放回表單修改' }));
+    expect(nameInput()).toHaveValue('雞蛋');
+    expect(layout.shown(nameInput().closest('.name-row')!)).toBe(true);
+    expect(addHeading()).toHaveFocus();
+  } finally { layout.restore(); }
+});
+
+test('#100 B2, B3: a blank name or a bad quantity on submit still focuses the field to fix', () => {
+  setup();
+  submit();
+  expect(nameInput()).toHaveFocus();
+  fireEvent.change(nameInput(), { target: { value: '蘋果' } });
+  fireEvent.change(screen.getByLabelText('數量'), { target: { value: '0' } });
+  submit();
+  expect(screen.getByLabelText('數量')).toHaveFocus();
+  cleanup();
+  setup('edit');
+  fireEvent.change(nameInput(), { target: { value: ' ' } });
+  submit();
+  expect(nameInput()).toHaveFocus();
+});
+
+test('#100: the focused add and edit headings show no outline, as before', () => {
+  const sheet = document.createElement('style');
+  sheet.textContent = styles;
+  document.head.append(sheet);
+  // jsdom computes no outline, so the rule is read from the stylesheet and its selector checked against the heading.
+  const outlineNone = (element: Element) => [...sheet.sheet!.cssRules].some((rule) => rule instanceof CSSStyleRule
+    && rule.selectorText.includes(':focus') && element.matches(rule.selectorText) && rule.style.getPropertyValue('outline') === 'none');
+  try {
+    setup();
+    expect(addHeading()).toHaveFocus();
+    expect(outlineNone(addHeading())).toBe(true);
+    cleanup();
+    setup('edit');
+    const heading = getRole('heading', { name: '編輯食材' });
+    expect(heading).toHaveFocus();
+    expect(outlineNone(heading)).toBe(true);
   } finally { sheet.remove(); }
 });

@@ -1,3 +1,6 @@
+import { CaptureEntry } from './CaptureEntry';
+import { revealRange } from './CapturePartial';
+import type { Availability } from './captureDraft';
 import { flushSync } from 'react-dom';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import type { AddQueue, QueuedFood } from './addQueue';
@@ -86,7 +89,8 @@ const Spinner = () => <span className="spinner" aria-hidden="true" />;
  * Adds food (one queued POST per item, the panel stays open) or edits one item.
  * `close` leaves the panel's history entry; `guard` lets the Shell ask before the back button closes it.
  */
-export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
+export function FoodSheet({ request, lists, queue, moreOpen, guard, close, capture, status = {} }: {
+  capture?: () => void; status?: Availability;
   request: SheetRequest; lists: Lists; queue: AddQueue; moreOpen: RefObject<boolean>;
   guard: RefObject<() => boolean>; close: () => void;
 }) {
@@ -97,12 +101,14 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
     : rename(blank(request.location), request.name ?? '', today));
   const [more, setMore] = useState(editing ? true : moreOpen.current);
   const [nameError, setNameError] = useState(false);
+  const [switching, setSwitching] = useState(false);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [replacing, setReplacing] = useState<QueuedFood | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
   const [editConflict, setEditConflict] = useState<FoodItem | null>(null);
   const [editDeleted, setEditDeleted] = useState(false);
+  const title = useRef<HTMLHeadingElement>(null);
   const nameField = useRef<HTMLInputElement>(null);
   const quantityField = useRef<HTMLInputElement>(null);
   const dateField = useRef<HTMLInputElement>(null);
@@ -120,11 +126,13 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
   const [live, setLive] = useState('');
   const announced = useRef(new Set<string>());
   const smartFocus = useRef<'undo' | 'apply' | null>(null);
+  /** Set when the form is emptied or refilled with focus on the heading: the next render scrolls the name into view, once. */
+  const revealName = useRef(false);
 
   useEffect(() => {
     // StrictMode mounts, cleans up and mounts again, so a remount must undo the cleanup.
+    // The panel opens on its heading (the Sheet focuses it), never in a field: the keyboard waits for the person (#100).
     mounted.current = true;
-    nameField.current!.focus();
     return () => { mounted.current = false; };
   }, []);
 
@@ -140,6 +148,7 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
   }
   /** Asks first when closing would throw away food that was not added. */
   function holdOpen() {
+    setSwitching(false);
     const question = leaving();
     setConfirming(question);
     return question !== null;
@@ -217,7 +226,9 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
       setForm(blank(form.location));
       setApplied(null);
       setConfirming(null);
-      nameField.current!.focus();
+      // The emptied form disables "加入清單": focus goes to the heading, not into a field or the page (#100).
+      title.current!.focus();
+      revealName.current = true;
       return;
     }
     // An edit panel starts from its item and only ever replaces it with the family's newer version.
@@ -282,7 +293,9 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
     // The restored entry is another food: the earlier form's "套用" and its "復原" leave with it, even under the same name.
     setApplied(null);
     setForm(fromItem(entry.item, form.home, today));
-    nameField.current!.focus();
+    // The pressed button leaves with the failed item or the question: focus goes to the heading (#100).
+    title.current!.focus();
+    revealName.current = true;
   }
 
   // §4.3–§4.5: the household's suggestion only ever offers itself; it never writes a field by itself.
@@ -309,16 +322,26 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
     // After "套用" there is a "復原" (it wrote at least one field), and after "復原" a "套用" again, unless the
     // suggestion changed in between (a new day, say). Then the pressed button is gone with it, and nothing new can be
     // shown in the same commit (a new key's answer only arrives in a later render), so focus that fell to the page
-    // goes to the name field; focus the person put somewhere else stays there.
+    // goes to the heading; focus the person put somewhere else stays there.
     const button = document.getElementById(`${ids}-smart-${target}`);
     if (button) button.focus();
-    else if (document.activeElement === document.body) nameField.current!.focus();
+    else if (document.activeElement === document.body) title.current!.focus();
+  });
+  useLayoutEffect(() => {
+    if (!revealName.current) return;
+    // Focusing the name field used to scroll it into view; the heading sits above the scrolling form, so once the
+    // emptied or restored form is drawn, every scroller around the name is moved to show its label and field (#100).
+    // Only that once: the adds settling or failing later never scroll, so a person who scrolled on keeps their place
+    // and a failure's reason and "再試一次" stay where they appear (#100 UX-01).
+    revealName.current = false;
+    const name = nameField.current!;
+    revealRange(name.closest<HTMLElement>('.field-block')!, name.closest<HTMLElement>('.name-row')!, true);
   });
 
   function applySuggestion() {
     // `remote` is the suggestion for the last render's household, day and name; the day may have turned since (§4.2).
     if (!stillValid()) {
-      // The pressed button goes with the suggestion: its fallen focus goes to the name field.
+      // The pressed button goes with the suggestion: its fallen focus goes to the heading.
       smartFocus.current = 'apply';
       return;
     }
@@ -394,9 +417,15 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
     form.sources.expiresAt === 'suggested' && `${suggestion.days} 天後到期`,
   ].filter(Boolean);
 
-  return <Sheet title={editing ? '編輯食材' : '加入食材'} className={editing ? 'edit' : 'add'} onClose={requestClose}>
+  return <Sheet title={editing ? '編輯食材' : '加入食材'} className={editing ? 'edit' : 'add'} titleRef={title} onClose={requestClose}>
     <form className="sheet-form" onSubmit={(event) => void submit(event)} noValidate>
       <div className="sheet-body">
+        {!editing && lists.scope?.householdId && <CaptureEntry status={status} open={() => {
+          const question = leaving() || ((amountChanged || Object.values(form.sources).includes('user')) && '剛剛輸入的內容還沒加入，要放棄嗎？');
+          if (!question) { capture!(); return; }
+          setSwitching(true);
+          setConfirming(question);
+        }} />}
         {editConflict && <div className="edit-conflict" role="alert"><strong>家人剛更新了這筆，請重新確認</strong><p>你的修改還沒有存。家人改過的地方：</p>
           <table><thead><tr><th>欄位</th><th>家人的版本</th><th>你的修改</th></tr></thead><tbody>{comparisonRows(editConflict).map(([label, family, mine]) => <tr key={label}><th>{label}</th><td>{family}</td><td>{mine}</td></tr>)}</tbody></table>
           <div className="sheet-error-actions"><button type="button" className="btn secondary" onClick={() => acceptFamilyVersion(editConflict)}>改用家人的版本</button><button type="button" className="btn primary" {...lockProps(lock)} onClick={() => resaveMyVersion(editConflict)}>用我的修改再存一次</button></div>
@@ -516,8 +545,12 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close }: {
         {confirming ? <div className="sheet-confirm" role="alert">
           <p>{confirming}</p>
           <div className="sheet-foot-actions">
-            <button type="button" className="btn danger" onClick={() => { queue.discardFailed(); close(); }}>放棄並關閉</button>
-            <button type="button" className="btn primary" onClick={() => { setConfirming(null); nameField.current!.focus(); }}>留下</button>
+            <button type="button" className="btn danger" {...(switching && lockProps(lock))} onClick={() => {
+              if (switching && lock.block()) return;
+              queue.discardFailed();
+              if (switching) capture!(); else close();
+            }}>放棄並關閉</button>
+            <button type="button" className="btn primary" onClick={() => { setConfirming(null); title.current!.focus(); }}>留下</button>
           </div>
         </div> : editing ? <div className="sheet-foot-actions">
           <button type="button" className="btn secondary" onClick={close}>取消編輯</button>

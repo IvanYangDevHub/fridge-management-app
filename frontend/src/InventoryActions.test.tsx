@@ -70,6 +70,8 @@ test('search offers a quick add for missing foods and Escape clears the query', 
   expect(screen.getByText('找不到「豆腐」')).toBeInTheDocument();
   fireEvent.click(getRole('button', { name: '加入「豆腐」' }));
   expect(await screen.findByLabelText('食材名稱')).toHaveValue('豆腐');
+  // #100 A2: the searched name is filled in, but focus is on the heading, not in the field.
+  expect(getRole('heading', { name: '加入食材' })).toHaveFocus();
   fireEvent.click(getRole('button', { name: '關閉' }));
   fireEvent.keyDown(search, { key: 'Escape' });
   expect(search).toHaveValue('');
@@ -948,7 +950,9 @@ test.each([['加入食材', () => fireEvent.click(document.querySelector<HTMLBut
   await act(async () => {});
   expect(screen.getAllByRole('dialog')).toHaveLength(1);
   expect(getRole('dialog', { name: title })).toBeInTheDocument();
-  expect(screen.getByLabelText('食材名稱')).toHaveFocus();
+  // #100 A1, A4: the add and edit panels open on their heading, not in the name field.
+  expect(getRole('heading', { name: title }, getRole('dialog', { name: title }))).toHaveFocus();
+  expect(screen.getByLabelText('食材名稱')).not.toHaveFocus();
   fireEvent.click(getRole('button', { name: '關閉' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 });

@@ -258,6 +258,8 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; a
 .sheet-frame, .sheet-form { display: flex; flex-direction: column; min-height: 0; max-height: 92dvh; }
 .sheet-head { display: flex; align-items: center; justify-content: space-between; flex: none; min-height: 52px; padding: 0 max(var(--s4), var(--sar)) 0 max(var(--s4), var(--sal)); border-bottom: 1px solid var(--border); }
 .sheet-head h2 { font-size: var(--fs-lg); }
+/* #100 加入／編輯面板開啟時焦點在標題（只由程式聚焦，不顯示外框，畫面不變） */
+.sheet.add .sheet-head h2:focus, .sheet.edit .sheet-head h2:focus { outline: none; }
 .sheet-body { flex: 1; overflow: auto; padding: var(--s4) max(var(--s4), var(--sar)) var(--s4) max(var(--s4), var(--sal)); }
 /* The food form is compact: its blocks are spaced by one 12px gap instead of their own margins. */
 .sheet-form > .sheet-body { display: flex; flex-direction: column; gap: var(--s3); padding: var(--s3) max(var(--s4), var(--sar)) var(--s3) max(var(--s4), var(--sal)); }
@@ -1083,3 +1085,276 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; a
 .recipes > .sk-recipe { padding: var(--s3) 0; }
 .recipes > .sk-recipe + .sk-recipe { border-top: 1px solid var(--border); }
 @media (prefers-reduced-motion: reduce) { .recipe-toggle > svg { transition: none; } }
+
+/* ============================================================
+   #88 拍照／用說的入庫 — 只新增這段，沿用 styles.css 的 token 與元件。
+   不用 has 偽類；字級一律 rem，觸控 ≥ 44px。
+   ============================================================ */
+
+/* ---- 1. FoodSheet 頂端入口 ---- */
+.capture-entry { display: flex; align-items: center; gap: var(--s3); width: 100%; min-height: 72px; padding: var(--s3); border: 1px solid var(--primary);
+  border-radius: var(--r-md); background: var(--primary-soft); color: var(--text); text-align: left; }
+.capture-entry-icons { display: grid; grid-auto-flow: column; gap: 2px; place-items: center; flex: none; padding: 10px; border-radius: var(--r-sm); background: var(--primary); color: #fff; }
+.capture-entry-icons svg { width: 22px; height: 22px; }
+.capture-entry-text { display: grid; flex: 1; gap: 2px; min-width: 0; }
+.capture-entry-text strong { color: var(--primary); font-size: var(--fs-lg); line-height: 1.35; }
+.capture-entry-text small { font-size: var(--fs-sm); line-height: 1.45; }
+.capture-entry > svg { flex: none; width: 20px; height: 20px; color: var(--primary); }
+.capture-entry[aria-disabled="true"] { border-color: var(--border-strong); background: var(--surface-2); cursor: not-allowed; }
+.capture-entry[aria-disabled="true"] .capture-entry-icons { background: var(--border-strong); }
+.capture-entry[aria-disabled="true"] strong, .capture-entry[aria-disabled="true"] > svg { color: var(--text-muted); }
+.capture-note { display: flex; align-items: flex-start; gap: 6px; color: var(--text-muted); font-size: var(--fs-sm); line-height: 1.5; }
+.capture-note svg { flex: none; width: 16px; height: 16px; margin-top: 3px; }
+.capture-note.is-offline { color: var(--text); font-weight: 700; }
+.capture-note.is-offline svg, .capture-note.is-limit svg { color: var(--warn-text); }
+.capture-note.is-limit { color: var(--warn-text); font-weight: 700; }
+.capture-or { display: flex; align-items: center; gap: var(--s3); color: var(--text-muted); font-size: var(--fs-sm); font-weight: 600; }
+.capture-or::before, .capture-or::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+.capture-entry-block { display: grid; gap: var(--s2); }
+
+/* ---- 2. 面板本體（與 TransferSheet 同尺寸規則） ---- */
+.capture-sheet .sheet-head > div { min-width: 0; padding-block: var(--s2); }
+.capture-sheet .sheet-head h2:focus { outline: none; }
+.capture-sheet .sheet-head p { color: var(--text-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.capture-sheet .sheet-head .icon-btn.back { margin-left: calc(-1 * var(--s2)); }
+.capture-head-main { display: flex; align-items: center; gap: var(--s1); min-width: 0; flex: 1; }
+.capture-sheet .sheet-body { display: flex; flex-direction: column; gap: var(--s4); }
+.capture-sheet .sheet-body > * { flex: none; }
+.capture-sheet .sheet-form > .sheet-body:last-child { padding-bottom: calc(var(--s5) + env(safe-area-inset-bottom)); }
+.capture-sheet .sheet-foot-actions > .ghost { flex: 1 1 5.5rem; }
+.capture-sheet .sheet-foot-actions > .primary { flex: 3 1 12rem; min-height: 56px; font-size: var(--fs-lg); line-height: 1.35; text-align: center; }
+.capture-sheet .sheet-foot-actions > .primary svg { width: 22px; height: 22px; }
+.capture-sheet .btn { line-height: 1.35; text-align: center; }
+.capture-sheet .btn .spinner, .capture-sheet .primary .spinner { flex: none; width: 18px; height: 18px; }
+@media (min-width: 600px) and (max-width: 959px) { .capture-sheet { width: min(100%, 600px); margin-inline: auto; } }
+@media (min-width: 960px) { .capture-sheet { width: 480px; } }
+.capture-sheet.is-compact .sheet-frame { overflow-y: auto; }
+.capture-sheet.is-compact :is(.sheet-form, .sheet-body) { flex: none; max-height: none; overflow: visible; }
+
+/* ---- 3. 選擇方式 ---- */
+.cap-lead { font-size: var(--fs-md); line-height: 1.6; }
+.cap-options { display: grid; gap: var(--s3); }
+.cap-option-wrap { display: grid; gap: var(--s2); }
+.cap-option { display: flex; align-items: center; gap: var(--s3); width: 100%; min-height: 96px; padding: var(--s4); border: 1px solid var(--border-strong);
+  border-radius: var(--r-lg); background: #fff; color: var(--text); text-align: left; }
+.cap-option-icon { display: grid; place-items: center; flex: none; width: 56px; height: 56px; border-radius: var(--r-md); background: var(--primary-soft); color: var(--primary); }
+.cap-option-icon svg { width: 30px; height: 30px; }
+.cap-option-text { display: grid; flex: 1; gap: 4px; min-width: 0; }
+.cap-option-text strong { font-size: var(--fs-xl); line-height: 1.3; }
+.cap-option-text small { font-size: var(--fs-md); line-height: 1.45; }
+.cap-option > svg { flex: none; width: 22px; height: 22px; color: var(--text-muted); }
+.cap-option[aria-disabled="true"] { border-style: dashed; background: var(--surface-2); cursor: not-allowed; }
+.cap-option[aria-disabled="true"] .cap-option-icon { background: var(--border); color: var(--text-muted); }
+.cap-option[aria-disabled="true"] strong { color: var(--text-muted); }
+.cap-facts-small { display: grid; gap: var(--s2); padding: var(--s3); border-radius: var(--r-md); background: var(--surface-2); }
+
+/* ---- 4. 狀態卡（錯誤、權限、空結果、處理中） ---- */
+.cap-state { display: grid; justify-items: center; gap: var(--s3); padding: var(--s5) var(--s2) var(--s2); text-align: center; }
+.cap-state:focus { outline: none; }
+.cap-state-icon { display: grid; place-items: center; width: 64px; height: 64px; border-radius: var(--r-lg); background: var(--primary-soft); color: var(--primary); }
+.cap-state-icon svg { width: 34px; height: 34px; }
+.cap-state.is-error .cap-state-icon { background: var(--danger-soft); color: var(--danger-text); border: 1px solid #f1cfc7; }
+.cap-state.is-warn .cap-state-icon { background: var(--warn-bg); color: var(--warn-text); }
+.cap-state h3 { margin: 0; font-size: var(--fs-xl); line-height: 1.4; text-wrap: balance; }
+.cap-state > p { max-width: 30ch; color: var(--text-muted); font-size: var(--fs-md); line-height: 1.6; }
+.cap-state-actions { display: grid; gap: var(--s2); width: 100%; max-width: 22rem; margin-top: var(--s2); }
+.cap-state-actions .btn { min-height: 52px; font-size: var(--fs-md); }
+.cap-state-actions .btn svg { width: 20px; height: 20px; }
+.cap-steps { display: grid; gap: var(--s2); width: 100%; max-width: 24rem; margin: 0; padding: var(--s3) var(--s3) var(--s3) 2.25em; border-radius: var(--r-md);
+  background: var(--surface-2); text-align: left; font-size: var(--fs-md); line-height: 1.55; }
+.cap-steps strong { color: var(--primary); }
+.cap-steps-title { width: 100%; max-width: 24rem; text-align: left; font-size: var(--fs-sm); font-weight: 700; color: var(--text); }
+
+/* ---- 5. 處理中 ---- */
+.cap-work { display: grid; gap: var(--s4); padding-top: var(--s3); }
+.cap-thumb { display: flex; align-items: center; gap: var(--s3); margin: 0; padding: var(--s3); border: 1px solid var(--border); border-radius: var(--r-md); background: #fff; }
+.cap-thumb-img { flex: none; width: 56px; height: 72px; border-radius: 6px; border: 1px solid var(--border-strong);
+  background: linear-gradient(#fff 0 18%, #e9ede8 18% 22%, #fff 22% 34%, #e9ede8 34% 38%, #fff 38% 50%, #e9ede8 50% 54%, #fff 54%); }
+.cap-thumb figcaption { min-width: 0; font-size: var(--fs-md); }
+.cap-thumb figcaption small { display: block; font-size: var(--fs-sm); }
+.cap-progress { display: grid; gap: var(--s3); margin: 0; padding: 0; list-style: none; }
+.cap-progress li { display: flex; align-items: flex-start; gap: var(--s3); font-size: var(--fs-lg); font-weight: 700; line-height: 1.45; }
+.cap-progress li > :first-child { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--surface-2); color: var(--text-muted); }
+.cap-progress li svg { width: 18px; height: 18px; }
+.cap-progress li.is-done > :first-child { background: var(--primary-soft); color: var(--primary); }
+.cap-progress li.is-skip > :first-child { background: var(--warn-bg); color: var(--warn-text); }
+.cap-progress li.is-active > :first-child { background: var(--primary); color: #fff; }
+.cap-progress li.is-active .spinner { width: 16px; height: 16px; }
+.cap-progress li > div { display: grid; gap: 2px; min-width: 0; }
+.cap-progress small { color: var(--text-muted); font-size: var(--fs-sm); font-weight: 400; }
+.cap-wait { color: var(--text-muted); font-size: var(--fs-md); }
+
+/* ---- 6. 錄音 ---- */
+.cap-rec { display: grid; justify-items: center; gap: var(--s4); padding-top: var(--s3); text-align: center; }
+.cap-rec-status { display: inline-flex; align-items: center; gap: var(--s2); padding: 4px 14px; border-radius: var(--r-pill); background: var(--danger-soft); color: var(--danger-text); font-size: var(--fs-md); font-weight: 700; }
+.cap-rec-status.is-ready { background: var(--primary-soft); color: var(--primary); }
+.cap-rec-status svg { flex: none; width: 18px; height: 18px; }
+.rec-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--danger); }
+.cap-timer { font-size: 3rem; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+.cap-timer span { color: var(--text-muted); font-size: var(--fs-lg); font-weight: 600; letter-spacing: 0; }
+.cap-meter { width: 100%; max-width: 22rem; height: 10px; overflow: hidden; border-radius: var(--r-pill); background: var(--surface-2); border: 1px solid var(--border); }
+.cap-meter > span { display: block; height: 100%; border-radius: inherit; background: var(--primary); }
+.cap-meter.is-ending > span { background: var(--warn-text); }
+.cap-round { display: grid; justify-items: center; align-content: center; gap: 6px; width: 9rem; max-width: 100%; aspect-ratio: 1; padding: var(--s2); border: 0; border-radius: 50%;
+  background: var(--primary); color: #fff; font-size: var(--fs-lg); font-weight: 700; line-height: 1.3; box-shadow: var(--shadow-float); }
+.cap-round svg { width: 40px; height: 40px; }
+.cap-round.is-stop { background: var(--danger); }
+.cap-round[aria-disabled="true"] { background: var(--surface-2); color: var(--text-muted); border: 1px solid var(--border-strong); box-shadow: none; cursor: not-allowed; }
+.cap-levels { display: flex; align-items: center; justify-content: center; gap: 5px; height: 28px; }
+.cap-levels i { width: 6px; border-radius: 3px; background: var(--danger); }
+.cap-hint { max-width: 28ch; color: var(--text-muted); font-size: var(--fs-md); line-height: 1.6; }
+.cap-hint q { color: var(--text); font-weight: 600; }
+.cap-hint q::before, .cap-hint q::after { content: none; }
+.cap-ending { color: var(--warn-text); font-size: var(--fs-md); font-weight: 700; }
+@media (prefers-reduced-motion: no-preference) {
+  .rec-dot { animation: rec-blink 1.2s ease-in-out infinite; }
+  @keyframes rec-blink { 50% { opacity: .25; } }
+}
+
+/* ---- 7. 大字確認清單 ---- */
+.cap-summary { display: grid; gap: var(--s2); }
+.cap-summary p { font-size: var(--fs-md); }
+.cap-summary strong { font-variant-numeric: tabular-nums; }
+.cap-tip { display: flex; align-items: flex-start; gap: var(--s2); padding: var(--s3); border-radius: var(--r-md); background: var(--warn-bg); color: var(--text); font-size: var(--fs-md); line-height: 1.55; }
+.cap-tip svg { flex: none; width: 20px; height: 20px; margin-top: 3px; color: var(--warn-text); }
+.cap-list { display: grid; gap: var(--s3); margin: 0; padding: 0; list-style: none; }
+.cap-lock { min-width: 0; margin: 0; padding: 0; border: 0; }
+.cap-lock:disabled :is(button, input, select, label) { cursor: progress; }
+.cap-lock:disabled button:disabled { opacity: 1; }
+.cap-item { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s3); min-width: 0; padding: var(--s4); border: 1px solid var(--border); border-radius: var(--r-md); background: #fff; }
+.cap-item.is-warn { border-color: #e2c98f; background: #fffaf0; }
+.cap-item.is-invalid { border-color: var(--danger); box-shadow: inset 0 0 0 1px var(--danger); }
+.cap-item.is-done { border-style: dashed; background: var(--surface-2); }
+.cap-item-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--s2); min-width: 0; }
+.cap-name { flex: 1 1 8rem; min-width: 0; margin: 0; padding-top: 4px; font-size: 1.5rem; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
+.cap-name.is-empty { color: var(--danger-text); font-size: var(--fs-lg); }
+.cap-name:focus { outline: none; }
+.cap-del { flex: none; margin-left: auto; padding-inline: var(--s3); color: var(--danger-text); background: transparent; border: 1px solid #e6c3bb; font-size: var(--fs-md); }
+.cap-del svg { width: 20px; height: 20px; }
+.cap-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: calc(-1 * var(--s1)); }
+.source-tag.is-spoken { background: var(--primary-soft); color: var(--primary); font-size: var(--fs-sm); }
+.source-tag.is-done { background: var(--primary-soft); color: var(--primary); font-size: var(--fs-sm); }
+.cap-warn { display: flex; align-items: flex-start; gap: 6px; color: var(--warn-text); font-size: var(--fs-md); font-weight: 700; line-height: 1.5; }
+.cap-warn svg { flex: none; width: 20px; height: 20px; margin-top: 2px; }
+.cap-item .field-error { display: flex; align-items: flex-start; gap: 6px; margin: 0; font-size: var(--fs-md); font-weight: 700; line-height: 1.5; }
+.cap-item .field-error svg { flex: none; width: 20px; height: 20px; margin-top: 2px; }
+.cap-facts { display: grid; gap: var(--s2); margin: 0; }
+.cap-facts > div { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--s3); min-width: 0; }
+.cap-facts dt { flex: none; min-width: 3em; color: var(--text-muted); font-size: var(--fs-md); }
+.cap-facts dd { flex: 1 1 8em; min-width: 0; margin: 0; font-size: var(--fs-lg); font-weight: 700; line-height: 1.45; overflow-wrap: anywhere; }
+.cap-facts dd small { color: var(--text-muted); font-size: var(--fs-md); font-weight: 400; }
+.cap-edit { justify-self: start; min-height: 48px; padding-inline: var(--s4); font-size: var(--fs-md); }
+.cap-edit svg { width: 20px; height: 20px; }
+.cap-editor { display: grid; gap: var(--s4); padding-top: var(--s3); border-top: 1px solid var(--border); }
+.cap-editor .field-block { margin: 0; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.cap-editor .field-head { flex-wrap: wrap; justify-content: space-between; column-gap: var(--s3); row-gap: 2px; }
+.cap-editor :is(.field-head label, .segmented legend, .cap-label) { color: var(--text); font-size: var(--fs-md); font-weight: 700; }
+.cap-editor .field { min-height: 52px; font-size: var(--fs-lg); }
+.cap-editor .field[aria-invalid="true"] { border-color: var(--danger); box-shadow: inset 0 0 0 1px var(--danger); }
+.cap-editor .mini-quantity { height: 52px; }
+.cap-editor .mini-quantity .step { height: 50px; }
+.cap-editor .mini-quantity .quantity { height: 50px; font-size: var(--fs-lg); }
+/* 無效數量：框線跟品名欄同一種紅框（不用 has 偽類，由元件加 .is-invalid） */
+.cap-editor .mini-quantity.is-invalid { border-color: var(--danger); box-shadow: inset 0 0 0 1px var(--danger); }
+.cap-editor .transfer-qty select { width: auto; min-width: 5.5rem; }
+.cap-count { color: var(--text-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.cap-count.is-over { color: var(--danger-text); font-weight: 700; }
+.cap-editor .segmented { flex-wrap: wrap; }
+.cap-editor .segmented legend { width: 100%; }
+.cap-editor .segmented label { flex: 1 1 4em; min-height: 52px; font-size: var(--fs-lg); color: var(--text); }
+.cap-chips { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.cap-chips .quick { flex: 1 1 auto; min-width: 4.5em; min-height: 48px; padding: 0 var(--s3); font-size: var(--fs-md); }
+/* 日期欄位的內在寬度在根字級 200% 會撐寬整欄（320px 時多出約 47px）；允許縮到欄寬。 */
+.cap-editor .transfer-date .field { width: min(12rem, 100%); min-width: 0; font-size: var(--fs-md); } /* 日期在下方 .date-text 以大字重述；欄位用 fs-md，320px＋200% 才放得下完整日期 */
+.cap-editor .date-text { font-size: var(--fs-md); color: var(--text); }
+.cap-suggest { display: flex; align-items: flex-start; gap: var(--s2); color: var(--text-muted); font-size: var(--fs-md); line-height: 1.5; }
+.cap-suggest svg, .cap-suggest .spinner { flex: none; width: 18px; height: 18px; margin-top: 4px; color: var(--primary); }
+.cap-suggest.is-failed { color: var(--warn-text); font-weight: 700; }
+.cap-suggest.is-failed svg { color: var(--warn-text); }
+.cap-suggest-stale { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); min-width: 0; }
+.cap-suggest-stale .cap-suggest { flex: 1 1 14rem; min-width: 0; margin: 0; }
+.cap-removed { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2); padding: var(--s2) var(--s2) var(--s2) var(--s4);
+  border: 1px dashed var(--border-strong); border-radius: var(--r-md); background: var(--surface-2); font-size: var(--fs-md); }
+.cap-removed span { flex: 1 1 8em; min-width: 0; color: var(--text-muted); }
+.cap-removed .btn { flex: none; color: var(--primary); font-size: var(--fs-md); }
+.cap-done-group { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); padding: var(--s3) var(--s4); border-radius: var(--r-md); background: var(--primary-soft); font-size: var(--fs-md); }
+.cap-done-group svg { flex: none; width: 20px; height: 20px; color: var(--primary); }
+.cap-done-group span { flex: 1 1 10em; min-width: 0; }
+.capture-sheet .transfer-notice > strong { font-size: var(--fs-lg); }
+.capture-sheet .transfer-notice p, .capture-sheet .sheet-error p { font-size: var(--fs-md); }
+.capture-sheet .sheet-error strong { font-size: var(--fs-lg); }
+.capture-sheet .transfer-foot-msg { font-size: var(--fs-md); }
+.capture-sheet .sheet-offline-note { font-size: var(--fs-md); }
+.capture-sheet .sheet-confirm p { font-size: var(--fs-md); color: var(--text); }
+/* 放棄確認：兩個選擇同寬，窄時上下排；否則 .danger 的 flex-basis 0 會被 .primary（12rem）擠成直排。 */
+.capture-sheet .sheet-confirm .sheet-foot-actions > * { flex: 1 1 8rem; min-height: 56px; font-size: var(--fs-lg); }
+.capture-sheet .sheet-confirm .sheet-foot-actions > .secondary { background: #fff; }
+.cap-privacy { display: flex; align-items: flex-start; gap: var(--s2); color: var(--text-muted); font-size: var(--fs-sm); line-height: 1.55; }
+.cap-privacy svg { flex: none; width: 16px; height: 16px; margin-top: 3px; }
+
+/* 原型用：狀態索引 */
+.proto-index { max-width: 720px; margin: 0 auto; padding: var(--s5) var(--s4); }
+.proto-index ul { columns: 2 14rem; padding-left: 1.2em; }
+.proto-index a { display: inline-flex; min-height: 44px; align-items: center; color: var(--primary); }
+.capture-sheet .sheet-head > h2 { flex: 1; padding-block: var(--s2); }
+.capture-sheet .sheet-head .back { margin-right: var(--s1); }
+.capture-sheet .sheet-foot:empty { display: none; }
+.capture-sheet .mini-quantity .step { flex: none; }
+.capture-sheet .transfer-qty select { max-width: 100%; }
+.capture-sheet .cap-thumb-img { object-fit: contain; }
+.capture-sheet, .capture-entry-block { overflow-wrap: anywhere; }
+.capture-sheet .segmented input { margin: 0; }
+
+/* ============================================================
+   #99 只新增這段，實作時原樣併入 styles.css（放在 #88 的 .cap-* 區段後）。
+   沿用既有 token；不用關係選擇器；字級一律 rem；觸控 ≥ 44px。
+   ============================================================ */
+
+/* ---- 1. 品項不完整面板（確認清單最上方） ---- */
+.cap-partial { display: grid; gap: var(--s3); min-width: 0; padding: var(--s4); border: 1px solid #e2c98f; border-radius: var(--r-md); background: #fffaf0; }
+.cap-partial.is-done { border-color: var(--border); background: var(--primary-soft); }
+.cap-partial-head { display: flex; align-items: flex-start; gap: var(--s2); min-width: 0; }
+.cap-partial-head svg { flex: none; width: 24px; height: 24px; margin-top: 3px; color: var(--warn-text); }
+.cap-partial.is-done .cap-partial-head svg { color: var(--primary); }
+.cap-partial h3 { flex: 1; min-width: 0; margin: 0; font-size: var(--fs-xl); line-height: 1.35; }
+.cap-partial p { margin: 0; font-size: var(--fs-md); line-height: 1.6; overflow-wrap: anywhere; }
+.cap-partial .cap-partial-aside { color: var(--text-muted); font-size: var(--fs-sm); }
+.cap-partial-actions { display: grid; gap: var(--s2); }
+.cap-partial-actions .btn { width: 100%; min-height: 52px; padding: var(--s2) var(--s4); justify-content: flex-start; border: 1px solid var(--border-strong);
+  background: #fff; color: var(--text); font-size: var(--fs-md); line-height: 1.4; text-align: left; }
+.cap-partial-actions .btn svg { flex: none; width: 20px; height: 20px; color: var(--primary); }
+.cap-partial-actions .btn > span { min-width: 0; }
+.cap-partial-actions .btn small { color: var(--text-muted); font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; }
+.cap-partial-actions .btn[aria-disabled="true"] { border-style: dashed; background: var(--surface-2); color: var(--text-muted); cursor: not-allowed; }
+.cap-partial-actions .btn[aria-disabled="true"] svg { color: var(--text-muted); }
+/* 結果句：同一位置一次一句；取得焦點時要看得到外框（VoiceOver 以外的鍵盤使用者） */
+.cap-partial-msg { display: flex; align-items: flex-start; gap: var(--s2); min-width: 0; padding: var(--s3); border-radius: var(--r-sm); background: #fff;
+  font-size: var(--fs-md); font-weight: 700; line-height: 1.55; }
+.cap-partial-msg > svg { flex: none; width: 20px; height: 20px; margin-top: 3px; color: var(--warn-text); }
+/* 結果區＝主句（一定有）＋第二句（選填）。焦點落在整個區塊，VoiceOver 依序念兩句 */
+.cap-partial-msg > div { display: grid; flex: 1; gap: var(--s1); min-width: 0; }
+.cap-partial .cap-partial-msg p { font-weight: inherit; line-height: 1.55; }
+.cap-partial .cap-partial-msg .cap-partial-msg-more { font-weight: 400; }
+.cap-partial-msg.is-error { color: var(--danger-text); }
+.cap-partial-msg.is-error > svg { color: var(--danger-text); }
+.cap-partial-msg.is-ok > svg { color: var(--primary); }
+.cap-partial-msg:focus { outline: none; }
+.cap-partial-msg:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+/* 補充進行中：清單留著，只有這一塊換成進度 */
+.cap-partial-work { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); min-width: 0; padding: var(--s3); border-radius: var(--r-sm); background: #fff; }
+.cap-partial-work > .spinner { flex: none; width: 22px; height: 22px; color: var(--primary); }
+/* 轉圈與狀態句同一行（文字可縮到 0 再換行），「取消補充」緊接在狀態句下方、自己一行，說明放最後。
+   順序是為了捲動規則（spec §8）：「狀態句＋取消補充」是必須一起完整露出的最小範圍，
+   320px＋200% 約 180px，任何設定都放得下；說明句是補充資訊，可以在下方。 */
+.cap-partial-work > div { flex: 1 1 0; min-width: 0; font-size: var(--fs-md); font-weight: 700; line-height: 1.45; overflow-wrap: anywhere; }
+.cap-partial-work > small { flex: 1 1 100%; min-width: 0; color: var(--text-muted); font-size: var(--fs-sm); line-height: 1.5; overflow-wrap: anywhere; }
+.cap-partial-work .btn { flex: 1 1 100%; min-height: 48px; border: 1px solid var(--border-strong); font-size: var(--fs-md); }
+
+/* ---- 2. 補上的品項 ---- */
+.source-tag.is-ai { background: var(--warn-bg); color: var(--warn-text); font-size: var(--fs-sm); }
+.source-tag.is-manual { background: var(--surface-2); color: var(--text); font-size: var(--fs-sm); }
+/* 這次補上／手動加的卡片：左側 4px 色條。無效時讓位給 #88 的紅框（不用關係選擇器，由元件加 class） */
+.cap-item.is-new:not(.is-invalid) { box-shadow: inset 4px 0 0 var(--primary); }
+
+/* ---- 3. 狀態卡上的次數說明 ---- */
+.cap-state .capture-note { justify-content: center; max-width: 22rem; text-align: left; }

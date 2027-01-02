@@ -1,3 +1,5 @@
+import { CaptureSheet } from './CaptureSheet';
+import type { Availability } from './captureDraft';
 import { useCallback, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Link, matchPath, Navigate, NavLink, Route, Routes, ScrollRestoration, useLocation, useNavigate } from 'react-router';
 import { useAddQueue, type QueuedFood } from './addQueue';
@@ -200,6 +202,9 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
   const navigate = useNavigate();
   const lastPage = useRef<string>(null);
   const inventoryFilter = useRef<'all' | Location>('all');
+  const [capture, setCapture] = useState(false);
+  const [recognitionStatus, setRecognitionStatus] = useState<Availability>({});
+  useEffect(() => setRecognitionStatus({}), [lists.scope.householdId, lists.owner?.userId, lists.refused]);
   const [sheet, setSheet] = useState<SheetRequest | null>(null);
   const [useItem, setUseItem] = useState<{ item: FoodItem; trigger: HTMLElement | null } | null>(null);
   const [transfer, setTransfer] = useState<TransferRequest | null>(null);
@@ -252,11 +257,12 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
    */
   function keepsCurrentPanel(next: PanelKind) {
     if (closing.current) return true;
-    if (transfer !== null) return guard.current();
+    if (capture || transfer !== null) return guard.current();
     return sheet?.mode === 'add' && next !== 'add' && guard.current();
   }
   function openSheet(request: SheetRequest) {
     if (keepsCurrentPanel(request.mode)) return;
+    setCapture(false);
     setTransfer(null);
     headingFallback.current = false;
     returnFocus.current = request.trigger;
@@ -275,6 +281,7 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
   const openEdit = (item: FoodItem, trigger: HTMLElement | null) => openSheet({ mode: 'edit', item, trigger });
   function openUse(item: FoodItem, trigger: HTMLElement | null) {
     if (keepsCurrentPanel('use')) return;
+    setCapture(false);
     setTransfer(null);
     useReturnFocus.current = trigger;
     setUseItem({ item, trigger });
@@ -286,6 +293,7 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
   function openTransfer(items: ShoppingItem[], trigger: HTMLElement | null) {
     if (keepsCurrentPanel('transfer')) return;
     returnFocus.current = trigger;
+    setCapture(false);
     headingFallback.current = true;
     useReturnFocus.current = null;
     setSheet(null);
@@ -535,7 +543,7 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
         navigate(sameAddress, { state: { sheet: transfer ? 'transfer' : sheet!.mode } });
       }
       else {
-        setSheet(null); setUseItem(null); setTransfer(null);
+        setSheet(null); setUseItem(null); setTransfer(null); setCapture(false);
         const then = afterClose.current;
         afterClose.current = null;
         then?.();
@@ -598,7 +606,12 @@ export function Shell({ lists, householdName, email, unset, notice, household }:
         if (lock.block(event)) return;
         openAdd(event.currentTarget);
       }}>{icons.plus}</button>}
-    {sheet && <FoodSheet key={sheet.mode === 'edit' ? `edit:${sheet.item.id}` : 'add'} request={sheet} lists={lists} queue={queue}
+    {capture && <CaptureSheet householdName={householdName} host={{ lists, guard, close: closeSheetEntry, showInventory }}
+      status={recognitionStatus} cache={setRecognitionStatus} manual={() => setCapture(false)} />}
+    {sheet && !capture && <FoodSheet capture={() => {
+      setSheet({ mode: 'add', trigger: returnFocus.current, location: 'fridge' });
+      setCapture(true);
+    }} status={recognitionStatus} key={sheet.mode === 'edit' ? `edit:${sheet.item.id}` : 'add'} request={sheet} lists={lists} queue={queue}
       moreOpen={moreOpen} guard={guard} close={() => closeSheetEntry()} />}
     {useItem && <UseFoodSheet item={useItem.item} close={() => closeSheetEntry()} submit={(quantity) => useFood(useItem.item, quantity)} />}
     {transfer && <TransferSheet key={transfer.key} request={transfer} host={transferHost} />}

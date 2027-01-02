@@ -477,6 +477,7 @@ test('putting back a failed entry under the same name drops the earlier form\'s 
   expect(getRole('button', { name: '復原' })).toBeInTheDocument();
   fireEvent.click(getRole('button', { name: '放回表單修改' }));
   fireEvent.click(getRole('button', { name: '取代' }));
+  expect(getRole('heading', { name: '加入食材' })).toHaveFocus();
   expect(screen.getByLabelText('數量')).toHaveValue(2);
   expect(getRole('radio', { name: '冷藏' })).toBeChecked();
   expect(screen.queryByRole('button', { name: '復原' })).not.toBeInTheDocument();
@@ -484,7 +485,7 @@ test('putting back a failed entry under the same name drops the earlier form\'s 
   expect(screen.getByLabelText('分類')).toHaveValue('other');
 });
 
-test('a "套用" pressed as the day changes takes its fallen focus to the name field, and leaves focus moved elsewhere', async () => {
+test('a "套用" pressed as the day changes takes its fallen focus to the heading (#100 B6), and leaves focus moved elsewhere', async () => {
   setup();
   type('冷凍水餃');
   await wait(350);
@@ -494,7 +495,7 @@ test('a "套用" pressed as the day changes takes its fallen focus to the name f
   apply.focus();
   fireEvent.click(apply);
   expect(smart()).toBeNull();
-  expect(nameField()).toHaveFocus();
+  expect(getRole('heading', { name: '加入食材' })).toHaveFocus();
 
   await wait(350);
   apply = getRole('button', { name: '套用' });
@@ -524,7 +525,8 @@ test('DR-04: "套用" pressed after midnight with nothing rendered since writes 
   expect(getRole('radio', { name: '冷藏' })).toBeChecked();
   expect(screen.queryByRole('button', { name: '復原' })).not.toBeInTheDocument();
   expect(smart()).toBeNull();
-  expect(nameField()).toHaveFocus();
+  // #100 B6: the pressed button is gone; its fallen focus goes to the heading, not into the name field.
+  expect(getRole('heading', { name: '加入食材' })).toHaveFocus();
   // The name is asked again for the new day, and that answer can be applied.
   await wait(350);
   expect(calls.at(-1)).toMatchObject({ names: ['冷凍水餃'], baseDate: '2026-12-27' });
