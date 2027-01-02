@@ -113,6 +113,41 @@ test.each([
   expect(parseInvoiceQr([ascii(code)])).toEqual(unreadable(true));
 });
 
+// Some sellers pad the last code with spaces after the last price (#99).
+test('a convenience-store invoice whose right code ends in padding spaces reads both items', () => {
+  const code = join(ascii(`${head(2, 0)}1`), utf8('測試氣泡水ｌｉｇｈ:1:39'));
+  expect(parseInvoiceQr([code, right(utf8(':測試鮮牛乳:1:45' + ' '.repeat(40)))]))
+    .toEqual(ok(item('測試氣泡水ｌｉｇｈ'), item('測試鮮牛乳')));
+});
+
+test('padding spaces after the last price are dropped for a lone left code and for Big5 split across codes', () => {
+  expect(parseInvoiceQr([left(1, 1, '1', utf8('鮮奶:1:65   '))])).toEqual(ok(item('鮮奶')));
+  const text = big5('牛奶:1:50:香蕉:3:40');
+  expect(parseInvoiceQr([left(2, 2, '0', text.slice(0, 1)), right(join(text.slice(1), ascii('    ')))]))
+    .toEqual(ok(item('牛奶'), item('香蕉', 3)));
+});
+
+test('padding spaces after Base64 text are dropped before decoding', () => {
+  const encoded = ascii(btoa(String.fromCharCode(...utf8('鮮奶:1.5:65'))));
+  expect(parseInvoiceQr([left(1, 1, '2', encoded.slice(0, 5)), right(join(encoded.slice(5), ascii('   ')))]))
+    .toEqual(ok(item('鮮奶', 1.5)));
+});
+
+test('spaces at the end of a left code that a right code continues are part of the items', () => {
+  expect(parseInvoiceQr([left(2, 2, '1', utf8('鮮奶:1:65:測試  ')), right(utf8('香蕉:2:30  '))]))
+    .toEqual(ok(item('鮮奶'), item('測試  香蕉', 2)));
+});
+
+test.each([
+  ['a padded last price is not a number', [left(1, 1, '1', utf8('鮮奶:1:6x   '))]],
+  ['a padded Base64 text is broken', [left(1, 1, '2', ascii('abc   '))]],
+  ['an earlier price carries a space', [left(2, 2, '1', utf8('鮮奶:1:65 :香蕉:2:30   '))]],
+  ['a left code ends on a space inside a price that the right code continues', [left(1, 1, '1', utf8('鮮奶:1:6 ')), right(utf8('5   '))]],
+  ['the items are only padding', [left(1, 1, '1', ascii('     '))]],
+])('padding is only dropped at the very end, so the invoice is unreadable when %s', (_, codes) => {
+  expect(parseInvoiceQr(codes)).toEqual(unreadable(true));
+});
+
 // A fast-food invoice: 7 of 12 lines recorded, the first a zero-quantity delivery line.
 const FAST_FOOD = '外送訂單:0:0:牛肉漢堡:1:89:薯條:1:45:可樂:2:30:雞塊:1:60:蘋果派:1:35:玉米湯:1:40';
 

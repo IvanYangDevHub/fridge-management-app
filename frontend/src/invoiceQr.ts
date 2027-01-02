@@ -6,7 +6,8 @@
  * 8, seller ID 8, verification 24), then `:`-separated fields: the seller's own 10-character area, the number of items
  * recorded in the QR codes, the invoice's total number of items, the text encoding (`0` Big5, `1` UTF-8, `2` Base64),
  * and the items as `name:quantity:unit price` triples. Right code: `**` and the rest of the items, continuing the
- * left code's bytes exactly, so a character may be split between the two codes.
+ * left code's bytes exactly, so a character may be split between the two codes. The last code may end in padding
+ * spaces.
  */
 
 export type InvoiceItem = { name: string; quantity: number; unit: '份' };
@@ -19,6 +20,7 @@ const HEADER_LENGTH = 77;
 const HEADER = /^[A-Z]{2}\d{8}\d{7}\d{4}[0-9A-Fa-f]{16}\d{16}[A-Za-z0-9+/=]{24}$/;
 const SELF_USE_LENGTH = 10;
 const COLON = 0x3a;
+const SPACE = 0x20;
 const NUMBER = /^-?\d+(?:\.\d+)?$/;
 const CONTROL = /[\u0000-\u001f\u007f]/;
 const ENCODINGS = ['0', '1', '2'];
@@ -92,6 +94,17 @@ function joinItems(leftCode: Uint8Array, itemsAt: number, rightCode: Uint8Array 
 }
 
 /**
+ * The item bytes without the spaces some sellers pad the last code with after the last price (#99). Only the very end
+ * is trimmed, before decoding: a space is never part of a Big5 or UTF-8 multi-byte character nor of Base64 text, and
+ * spaces at the end of a left code that a right code continues stay, as they belong to the items.
+ */
+function withoutPadding(bytes: Uint8Array) {
+  let end = bytes.length;
+  while (end > 0 && bytes[end - 1] === SPACE) end--;
+  return bytes.subarray(0, end);
+}
+
+/**
  * The invoice's food-list candidates from the raw bytes of every QR code read off one photo, in any order; codes that
  * are not e-invoice codes are ignored.
  *
@@ -115,7 +128,7 @@ export function parseInvoiceQr(codes: Uint8Array[]): InvoiceQrResult {
   const { recorded, total } = fields;
   if (recorded < 1 || (total > 0 && recorded > total)) return unreadable;
 
-  const text = decodeText(joinItems(leftCode, fields.itemsAt, rightCode), fields.encoding);
+  const text = decodeText(withoutPadding(joinItems(leftCode, fields.itemsAt, rightCode)), fields.encoding);
   if (text === null) return unreadable;
   const parts = text.split(':');
   if (parts.length < recorded * 3) return unreadable;

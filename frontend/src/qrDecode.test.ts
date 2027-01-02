@@ -165,6 +165,25 @@ test('item bytes in kanji segments are turned back into their UTF-8 bytes (real 
   });
 });
 
+// The same convenience-store format as on the test phone (#99): the right code ends in padding spaces after the
+// last price.
+test('a convenience-store invoice with kanji segments and padding after the last price reads both items (real codes)', async () => {
+  const left: Segment[] = [
+    ['alphanumeric', 'AB12345678'], ['numeric', '1151231123400000'],
+    ['byte', ascii(`${HEADER.slice(26)}:**********:2:0:1`)], ...kanjiSegments(utf8('測試氣泡水ｌｉｇｈ')),
+    ['alphanumeric', ':1:39'],
+  ];
+  const right: Segment[] = [
+    ['byte', ascii('**')], ['alphanumeric', ':'], ...kanjiSegments(utf8('測試鮮牛乳')),
+    ['alphanumeric', `:1:45${' '.repeat(60)}`],
+  ];
+  expect(right.some(([mode]) => mode === 'kanji')).toBe(true);
+  expect(await readInvoiceQr(draw(segmentedCode(left), segmentedCode(right)))).toEqual({
+    status: 'ok',
+    items: [{ name: '測試氣泡水ｌｉｇｈ', quantity: 1, unit: '份' }, { name: '測試鮮牛乳', quantity: 1, unit: '份' }],
+  });
+});
+
 test('Big5 item bytes in a kanji segment are turned back too (real code, qr package)', async () => {
   const big5Name = Uint8Array.of(0xb3, 0x4a, 0xe3, 0x5f); // 蛋粿
   const left: Segment[] = [['byte', ascii(`${HEADER}:**********:1:1:0:`)], ...kanjiSegments(big5Name), ['byte', ascii(':1:30')]];
