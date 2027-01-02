@@ -35,7 +35,7 @@ const jpeg = new Blob(['jpeg'], { type: 'image/jpeg' });
 const send = vi.fn<typeof fetch>();
 const read = vi.mocked(readInvoiceQr);
 const loader = { status: 'loader_failed', error: new Error() } as const;
-const unreadable = { status: 'unreadable' } as const;
+const unreadable = { status: 'unreadable', seen: true } as const;
 const get = (text: string | RegExp) => screen.getByText(text);
 const click = (text: string | RegExp) => fireEvent.click(get(text));
 const button = (name: string) => getRole('button', { name });
