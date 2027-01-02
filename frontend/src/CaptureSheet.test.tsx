@@ -351,20 +351,44 @@ test('AI 等候超過 45 秒：停下讓你重試，背景重查次數', async (
   expect(get('26')).toBeVisible();
 });
 
-test('AI 等候期間斷線，恢復後可重送', async () => {
-  const { offline } = await open();
+test('AI 等候期間斷線，恢復後重查次數並可重送', async () => {
+  const { offline } = await open(json({ ...available, quota: { ...quota, remaining: 5 } }));
   const pending = deferred<Response>();
   read.mockResolvedValue(unreadable);
-  respond(pending.promise, json(result()));
+  respond(pending.promise, json({ ...available, quota: { ...quota, remaining: 4 } }), json(result()));
   await pick();
   expect(get(/AI 辨識中/)).toBeVisible();
   offline(true);
   pending.resolve(json(result()));
   await flush();
+  expect(send).toHaveBeenCalledTimes(2);
   offline(false);
-  click('再試一次');
   await flush();
+  expect(send).toHaveBeenCalledTimes(3);
+  expect(last()).toMatch(/recognition\/status$/);
+  offline(true);
+  offline(false);
+  await flush();
+  expect(send).toHaveBeenCalledTimes(3);
+  press('回到選擇方式');
+  expect(get('4')).toBeVisible();
+  await pick();
   expect(get('雞蛋')).toBeVisible();
+});
+
+test('讀 QR 碼時斷線不計次，恢復連線不重查次數', async () => {
+  const { offline } = await open();
+  const pending = deferred<Response>();
+  respond(pending.promise);
+  await pick();
+  expect(send).toHaveBeenCalledTimes(2);
+  offline(true);
+  expect(get('照片還在，連線後可以再試。')).toBeVisible();
+  pending.resolve(json(result()));
+  await flush();
+  offline(false);
+  await flush();
+  expect(send).toHaveBeenCalledTimes(2);
 });
 
 test('錄音權限、開始與停止、60 秒、重試與空結果', async () => {

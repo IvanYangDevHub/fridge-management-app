@@ -58,7 +58,13 @@ function microphone() {
     }
   }
   vi.stubGlobal('MediaRecorder', Recorder);
-  return { Recorder, Context, getUserMedia, stream, stop, close, decode, started, fail: () => recorder.onerror() };
+  // The browser stops on its own when the microphone stream ends (device unplugged, permission revoked).
+  const end = () => {
+    recorder.state = 'inactive';
+    recorder.ondataavailable({ data: new Blob(['audio']) });
+    recorder.onstop();
+  };
+  return { Recorder, Context, getUserMedia, stream, stop, close, decode, started, end, fail: () => recorder.onerror() };
 }
 
 it('checks capture, decoding (including WebKit) and recording support', () => {
@@ -180,4 +186,18 @@ it('clears both timers synchronously while cancellation awaits onstop', async ()
   expect(stop).toHaveBeenCalledTimes(1);
   finish();
   expect(await pending).toBeNull();
+});
+
+it('discards a recording the microphone ended unexpectedly as a recording failure', async () => {
+  const mic = microphone();
+  const recorder = voice.createVoiceRecorder();
+  const pending = recorder.start();
+  await Promise.resolve();
+  vi.advanceTimersByTime(3000);
+  mic.end();
+  await expect(pending).rejects.toMatchObject({ code: 'other' });
+  expect(mic.decode).not.toHaveBeenCalled();
+  expect(mic.stop).toHaveBeenCalledTimes(1);
+  expect(vi.getTimerCount()).toBe(0);
+  await expect(recorder.stop()).rejects.toMatchObject({ code: 'other' });
 });

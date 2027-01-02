@@ -68,6 +68,8 @@ export function createVoiceRecorder(onSeconds?: (seconds: number) => void) {
   let cancelled = false;
   let recorder: MediaRecorder | undefined;
   let result: Promise<ArrayBuffer | null> | undefined;
+  // Set by "停止並送出", the 60-second deadline or cancel; any other stop means the microphone stream ended.
+  let requested = false;
 
   let deadline: ReturnType<typeof setTimeout> | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -78,7 +80,10 @@ export function createVoiceRecorder(onSeconds?: (seconds: number) => void) {
   }
 
   function stop() {
-    if (recorder?.state === 'recording') recorder.stop();
+    if (recorder?.state === 'recording') {
+      requested = true;
+      recorder.stop();
+    }
     return result;
   }
 
@@ -90,7 +95,8 @@ export function createVoiceRecorder(onSeconds?: (seconds: number) => void) {
       await new Promise<void>((resolve, reject) => {
         recorder = new MediaRecorder(stream);
         recorder.ondataavailable = event => chunks.push(event.data);
-        recorder.onstop = () => resolve();
+        // A device unplugged or permission revoked also fires stop: the partial recording is discarded as a failure.
+        recorder.onstop = () => requested ? resolve() : reject(new VoiceRecorderError('other'));
         recorder.onerror = () => reject(new Error('錄音失敗'));
         recorder.start();
         const started = Date.now();

@@ -158,12 +158,18 @@ export function CaptureSheet({ host, householdName, manual, status, cache }: Pro
   const working = phase === 'qr' || phase === 'ai';
   const recording = phase === 'recording';
   const asking = phase === 'permission';
+  // An AI request stopped by a dropped connection may already have been counted: read the count again on reconnect (#99).
+  const lost = useRef(false);
   useLayoutEffect(() => {
-    if (!lock.readOnly || result) return;
-    if (recording || asking) {
+    if (!lock.readOnly) {
+      if (lost.current) recount();
+      lost.current = false;
+    } else if (result) return;
+    else if (recording || asking) {
       clearMedia();
       setPhase('disconnected');
     } else if (working) {
+      lost.current = phase === 'ai';
       work.current!.abort();
       setPhase('fail');
     }
