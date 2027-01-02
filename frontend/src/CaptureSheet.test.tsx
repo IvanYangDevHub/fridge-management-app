@@ -333,6 +333,30 @@ test('辨識回上限但重設時間已過：立即回到選擇方式並重查�
   expect(get('27')).toBeVisible();
 });
 
+test('裝置時鐘比伺服器快、狀態一直帶回同一個已過期的重設時間：只立即重查一次', async () => {
+  const past = resetting(0, -1000);
+  respond(json(past));
+  await open(json(past));
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(last()).toMatch(/recognition\/status$/);
+  await flush();
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText(/今天還能/)).toBeNull();
+});
+
+test('辨識回上限且狀態仍帶回同一個已過期的重設時間：解除限制且不再重查', async () => {
+  await open();
+  read.mockResolvedValue(unreadable);
+  const past = resetting(0, -1000);
+  respond(json({ code: 'daily_limit_reached', quota: past.quota }, 429), json(past));
+  await pick();
+  await flush();
+  expect(screen.queryByText(limit)).toBeNull();
+  expect(get('用說的')).toBeVisible();
+  expect(send).toHaveBeenCalledTimes(3);
+  expect(last()).toMatch(/recognition\/status$/);
+});
+
 test('重設時間無法解析時不顯示次數也不反覆重查', async () => {
   await open(json({ ...available, quota: { ...quota, resetsAt: 'invalid' } }));
   expect(screen.queryByText(/今天還能/)).toBeNull();

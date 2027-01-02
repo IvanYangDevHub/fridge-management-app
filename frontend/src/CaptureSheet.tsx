@@ -127,13 +127,18 @@ export function CaptureSheet({ host, householdName, manual, status, cache }: Pro
     } else if (lists.refused !== home.refused) forbidden();
   }, [changed, lists.refused]);
 
+  // The reset time already read again once: a device clock ahead of the server would otherwise get the same past time back and ask forever (#99).
+  const rechecked = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     if (changed || !status.quota) return;
-    const delay = Date.parse(status.quota.resetsAt) - Date.now();
+    const { resetsAt } = status.quota;
+    const delay = Date.parse(resetsAt) - Date.now();
     if (Number.isNaN(delay)) return;
     const expire = () => {
       remember({ ...availability.current, quota: undefined });
       setPhase(current => current === 'limit' ? 'choose' : current);
+      if (rechecked.current === resetsAt) return;
+      rechecked.current = resetsAt;
       recount();
     };
     // A count whose reset has already passed is stale now, not later: lift the limit and read it again at once (#99).
