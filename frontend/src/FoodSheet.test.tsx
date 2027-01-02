@@ -736,10 +736,12 @@ test('#100 A8: a failed item put back with "放回表單修改" or its pill focu
 
 /**
  * Lays out the add panel's two scrollers: the frame shows 0–500 and holds the body 100px down, the body shows 300px,
- * and the name's label starts 800px into the body with its field ending 70px below. `body: false` is the compact
- * layout, where only the frame scrolls. Returns the scroll positions.
+ * and the name's label starts 800px into the body with its field ending 70px below; "更多欄位" sits 1100–1140px into the
+ * body. `body: false` is the compact layout, where only the frame scrolls. With `failure`, a failed add's notice takes
+ * 790–1060px (its reason 790–830, "再試一次" 1010–1050) and pushes the name down by 280px. Returns the scroll positions
+ * and whether an element is fully inside both scrollers' views.
  */
-function layOut({ frame: frameAt, body: bodyAt }: { frame: number; body: number | false }) {
+function layOut({ frame: frameAt, body: bodyAt, failure = false }: { frame: number; body: number | false; failure?: boolean }) {
   const frame = document.querySelector<HTMLElement>('.sheet-frame')!;
   const body = document.querySelector<HTMLElement>('.sheet-body')!;
   const at = new Map([[frame, frameAt], [body, bodyAt || 0]]);
@@ -752,13 +754,33 @@ function layOut({ frame: frameAt, body: bodyAt }: { frame: number; body: number 
     });
   }
   const bodyTop = () => 100 - at.get(frame)!;
-  const label = () => bodyTop() + 800 - at.get(body)!;
+  const inBody = (offset: number) => bodyTop() + offset - at.get(body)!;
+  const pushed = () => failure && document.querySelector('.sheet-error') ? 280 : 0;
+  const label = () => inBody(800 + pushed());
+  /** The top and bottom, inside the body's content, of the parts the tests read. */
+  const place = (element: HTMLElement): [number, number] | null => {
+    if (failure && element.matches('.sheet-error')) return [790, 1060];
+    if (failure && element.matches('.sheet-error strong')) return [790, 830];
+    if (failure && element.closest('.sheet-error') && element.textContent === '再試一次') return [1010, 1050];
+    if (element.matches('.more-toggle, .more-toggle *') || element.textContent === '更多欄位') return [1100 + pushed(), 1140 + pushed()];
+    return null;
+  };
   const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const placed = place(this);
+    if (placed) return { top: inBody(placed[0]), bottom: inBody(placed[1]) } as DOMRect;
     const top = this === frame ? 0 : this === body ? bodyTop() : this.matches('.field-block') && this.contains(nameInput()) ? label()
       : this.matches('.name-row') ? label() + 30 : 0;
     return { top, bottom: top + (this === frame ? 500 : this === body ? 300 : 40) } as DOMRect;
   });
-  return { frame: () => at.get(frame), body: () => at.get(body), scroll: (f: number, b: number) => { at.set(frame, f); at.set(body, b); }, restore: () => rect.mockRestore() };
+  /** Whether `element` is fully inside the frame's view and, when the body scrolls, the body's. */
+  const shown = (element: HTMLElement) => {
+    const { top, bottom } = element.getBoundingClientRect();
+    const [viewTop, viewBottom] = bodyAt === false ? [0, 500] : [Math.max(0, bodyTop()), Math.min(500, bodyTop() + 300)];
+    return top >= viewTop && bottom <= viewBottom;
+  };
+  /** Where `element` is on screen, to compare before and after a render. */
+  const screenTop = (element: HTMLElement) => element.getBoundingClientRect().top;
+  return { frame: () => at.get(frame), body: () => at.get(body), scroll: (f: number, b: number) => { at.set(frame, f); at.set(body, b); }, shown, top: screenTop, restore: () => rect.mockRestore() };
 }
 
 test('#100 A7: the emptied form scrolls the body and the frame around it back to the name, with focus kept on the heading', () => {
@@ -806,38 +828,90 @@ test('#100 A8: a failed item put back from "放回表單修改" or its pill scro
   } finally { layout.restore(); }
 });
 
-test('#100 A7: while adds are sending, the name is shown again as they settle, until focus leaves the heading', () => {
-  const sending: QueuedFood = { key: 'k', item: { ...item, name: '雞蛋' }, status: 'sending', retried: false };
-  const added: QueuedFood = { ...sending, status: 'added' };
+const sendingAdd = (key: string, name: string): QueuedFood => ({ key, item: { ...item, name }, status: 'sending', retried: false });
+const moreToggle = () => getRole('button', { name: /更多欄位/ });
+
+// UX-S02: focus, the place a person scrolled to and a failure's notice are checked apart (#100 UX-01).
+test('#100 A7: as sending adds settle or fail, focus stays where it was: on the heading, or in the field the person tapped', () => {
+  const sending = sendingAdd('k', '雞蛋');
   let { showQueue } = setup('add', 'saved', [sending]);
+  fireEvent.change(nameInput(), { target: { value: '鮮奶' } });
+  submit();
+  expect(addHeading()).toHaveFocus();
+  showQueue([{ ...sending, status: 'added' }]);
+  expect(addHeading()).toHaveFocus();
+  cleanup();
+  ({ showQueue } = setup('add', 'saved', [sending]));
+  fireEvent.change(nameInput(), { target: { value: '鮮奶' } });
+  submit();
+  showQueue([{ ...sending, status: 'failed' }]);
+  expect(addHeading()).toHaveFocus();
+  expect(getRole('alert')).toHaveTextContent('「雞蛋」沒有加入');
+  cleanup();
+  ({ showQueue } = setup('add', 'saved', [sending]));
+  fireEvent.change(nameInput(), { target: { value: '鮮奶' } });
+  submit();
+  nameInput().focus();
+  fireEvent.change(nameInput(), { target: { value: '下一筆' } });
+  showQueue([{ ...sending, status: 'added' }]);
+  showQueue([{ ...sending, key: 'k2' }]);
+  expect(nameInput()).toHaveFocus();
+  expect(nameInput()).toHaveValue('下一筆');
+});
+
+test('#100 A7: the emptied form shows the name once; a person who scrolls on keeps their place as one or several adds settle', () => {
+  const first = sendingAdd('a', '雞蛋');
+  const second = sendingAdd('b', '豆腐');
+  let { showQueue } = setup('add', 'saved', [first]);
   let layout = layOut({ frame: 0, body: 1000 });
   try {
     fireEvent.change(nameInput(), { target: { value: '鮮奶' } });
     submit();
-    expect(layout.body()).toBe(788);
-    // The settled add's "已加入" line pushes the form down; the name is brought back once more.
+    expect(layout.shown(nameInput().closest('.name-row')!)).toBe(true);
+    expect(layout.shown(moreToggle())).toBe(false);
+    // The person scrolls down to "更多欄位" while the add is still sending; focus stays on the heading.
     layout.scroll(0, 1000);
-    showQueue([added]);
-    expect(layout.body()).toBe(788);
-    // Nothing is sending any more: later renders leave the scroll where the person put it.
-    layout.scroll(0, 1000);
-    showQueue([added]);
-    expect(layout.body()).toBe(1000);
+    const before = layout.top(moreToggle());
+    expect(layout.shown(moreToggle())).toBe(true);
+    showQueue([{ ...first, status: 'added' }]);
+    expect(layout.shown(moreToggle())).toBe(true);
+    expect(layout.top(moreToggle())).toBe(before);
     expect(addHeading()).toHaveFocus();
   } finally { layout.restore(); }
   cleanup();
-  ({ showQueue } = setup('add', 'saved', [sending]));
+  ({ showQueue } = setup('add', 'saved', [first, second]));
   layout = layOut({ frame: 0, body: 1000 });
   try {
     fireEvent.change(nameInput(), { target: { value: '鮮奶' } });
     submit();
-    expect(layout.body()).toBe(788);
-    // The person taps a field: the form stays where it is, and stays there after the add settles.
-    nameInput().focus();
     layout.scroll(0, 1000);
-    showQueue([added]);
-    showQueue([{ ...sending, key: 'k2' }]);
-    expect(layout.body()).toBe(1000);
+    const before = layout.top(moreToggle());
+    // Each add settling on its own leaves the page where the person put it.
+    showQueue([{ ...first, status: 'added' }, second]);
+    expect(layout.top(moreToggle())).toBe(before);
+    showQueue([{ ...first, status: 'added' }, { ...second, status: 'added' }]);
+    expect(layout.top(moreToggle())).toBe(before);
+    expect(layout.shown(moreToggle())).toBe(true);
+  } finally { layout.restore(); }
+});
+
+test('#100 A7: a failed add leaves its reason and "再試一次" in view instead of scrolling to the emptied name', () => {
+  const sending = sendingAdd('k', '雞蛋');
+  const { showQueue } = setup('add', 'saved', [sending]);
+  const layout = layOut({ frame: 0, body: 1000, failure: true });
+  try {
+    fireEvent.change(nameInput(), { target: { value: '鮮奶' } });
+    submit();
+    expect(layout.shown(nameInput().closest('.name-row')!)).toBe(true);
+    showQueue([{ ...sending, status: 'failed' }]);
+    const notice = getRole('alert');
+    expect(layout.shown(notice.querySelector('strong')!)).toBe(true);
+    expect(layout.shown(getRole('button', { name: '再試一次' }))).toBe(true);
+    // Putting it back is the person's own step: the restored name is shown then.
+    fireEvent.click(getRole('button', { name: '放回表單修改' }));
+    expect(nameInput()).toHaveValue('雞蛋');
+    expect(layout.shown(nameInput().closest('.name-row')!)).toBe(true);
+    expect(addHeading()).toHaveFocus();
   } finally { layout.restore(); }
 });
 

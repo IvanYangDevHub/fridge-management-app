@@ -126,7 +126,7 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close, captu
   const [live, setLive] = useState('');
   const announced = useRef(new Set<string>());
   const smartFocus = useRef<'undo' | 'apply' | null>(null);
-  /** Set when the form is emptied or refilled with focus on the heading: the name field is scrolled back into view. */
+  /** Set when the form is emptied or refilled with focus on the heading: the next render scrolls the name into view, once. */
   const revealName = useRef(false);
 
   useEffect(() => {
@@ -331,10 +331,9 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close, captu
     if (!revealName.current) return;
     // Focusing the name field used to scroll it into view; the heading sits above the scrolling form, so once the
     // emptied or restored form is drawn, every scroller around the name is moved to show its label and field (#100).
-    // An add's "已加入" line only fills in when it settles, pushing the form down: the name is shown again then, until
-    // the person moves focus away from the heading.
-    revealName.current = document.activeElement === title.current && queue.entries.some((entry) => entry.status === 'sending');
-    if (document.activeElement !== title.current) return;
+    // Only that once: the adds settling or failing later never scroll, so a person who scrolled on keeps their place
+    // and a failure's reason and "再試一次" stay where they appear (#100 UX-01).
+    revealName.current = false;
     const name = nameField.current!;
     revealRange(name.closest<HTMLElement>('.field-block')!, name.closest<HTMLElement>('.name-row')!, true);
   });
