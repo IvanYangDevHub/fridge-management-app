@@ -58,11 +58,11 @@ docs/specs/                      各功能目前的實際行為
 
 | 變數 | 必填 | 說明 |
 | --- | --- | --- |
-| `LINE_CHANNEL_SECRET` | 是 | Messaging API Channel 的 secret，用來驗證 Webhook 簽章。 |
-| `LINE_CHANNEL_ACCESS_TOKEN` | 是 | 後端呼叫 LINE Reply／Push API 的 token。 |
+| `LINE_CHANNEL_SECRET` | 是 | Messaging API Channel 的 secret，用來驗證 Webhook 簽章。也可改設 `Line__ChannelSecret`，兩者都設定時優先使用 `Line__ChannelSecret`。 |
+| `LINE_CHANNEL_ACCESS_TOKEN` | 是 | 後端呼叫 LINE Reply／Push API 的 token。也可改設 `Line__AccessToken`，兩者都設定時優先使用 `Line__AccessToken`。 |
 | `ConnectionStrings__FreshDays` | 是 | Npgsql 連線字串，指向已建立的 PostgreSQL 資料庫。首次啟動所用的資料庫角色須能建立資料表。 |
 | `Product__PhaseTwo` | 否 | `true` 啟用第二階段（Google 登入、多家庭、逐筆 API）；未設定或 `false` 為第一階段配對碼模式。正式環境使用 `true`。 |
-| `HOUSEHOLD_CODE` | 第一階段必填 | 第一階段的家庭配對碼，用於網站連線與 LINE 訂閱；建議使用長且隨機的值。第二階段不使用。 |
+| `HOUSEHOLD_CODE` | 第一階段必填 | 第一階段的家庭配對碼，用於網站連線與 LINE 訂閱；建議使用長且隨機的值。第二階段不使用。也可改設 `HouseholdCode`，兩者都設定時優先使用 `HouseholdCode`。 |
 | `Auth__GoogleClientId` | 第二階段必填 | Google OAuth Web application 用戶端 ID。 |
 | `Auth__LegacyOwnerEmail` | 否 | 第二階段有權認領舊家庭的 Google Email。 |
 | `ADMIN_EMAILS` | 否 | 第二階段系統管理後台（`/api/admin/*`）的管理員 Google Email，以逗號分隔、不分大小寫並忽略空白；未設定或空值時沒有任何管理員。 |

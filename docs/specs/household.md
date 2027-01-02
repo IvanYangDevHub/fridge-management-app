@@ -70,6 +70,7 @@
 | `DELETE /api/households/{householdId}/invitations/{invitationId}` | 擁有者 | 撤銷，`204`；找不到、已過期、已使用或已撤銷 `404`。 |
 | `POST /api/households/invitations/redeem` | 登入者 | 請求 `{ "token" }`（上限 4 KiB）；缺少 `token` 或長度不是 43 個字元 `400`；無法使用 `404`；成功 `201` 與 `{ id, name, role: "member" }`。 |
 
+- 路徑中的 `householdId`、`userId`、`invitationId` 不是 GUID 時不符合路由，回 `404`。
 - 成員管理端點的非成員與不存在的家庭都回 `403`。三個邀請管理端點（`GET`／`POST`／`DELETE …/invitations`）只有擁有者能用，一般成員、非成員與不存在的家庭都回 `403`。
 - 管理員可以從後台撤銷邀請，見 [admin.md](admin.md)。
 

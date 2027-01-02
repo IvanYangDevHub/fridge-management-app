@@ -12,7 +12,7 @@
 ### 家庭頁：「AI Agent 連線（MCP Token）」
 
 - 輸入「Token 名稱」（最多 50 字，用來分辨是哪個 Agent）後按「產生 Token」。成功後顯示「「名稱」的 Token 已產生」與警告「完整 Token 只會顯示這一次」，可以複製 Token、MCP 端點網址（`https://{網站}/mcp`），以及帶入 Token 的「連線設定範例」。按「我已複製，隱藏 Token」並確認後清除明碼。
-- 「已建立的 Token」清單顯示「N／10 把」、名稱、前綴、建立時間與最後使用時間（或「尚未使用」）。每把可以「撤銷」，需再按「確認撤銷」；撤銷後 Agent 無法再用這把 Token 發出新請求，且無法復原。
+- 「已建立的 Token」清單顯示「N／10 把」（達上限時接「・已達上限」）、名稱、前綴、建立時間與最後使用時間（或「尚未使用」）。每把可以「撤銷」，需再按「確認撤銷」；撤銷後 Agent 無法再用這把 Token 發出新請求，且無法復原。
 - 已有 10 把時顯示「已達 10 把上限。撤銷不再使用的 Token 後，才能產生新的。」。
 - 說明「Token 只屬於你，家人看不到，也無法替你撤銷。」。
 - 網路中斷導致無法確認 Token 是否已產生時，提示使用者重新整理清單並核對建立時間與前綴。
@@ -49,10 +49,10 @@
 | `consume_inventory_item` | 省略 `quantity` 時整項標成已用完；有 `quantity` 時扣減，扣到 0 以下即標成已用完（以十進位精確計算）。`expectedVersion` 可選。已用完的食材不能再用掉。 |
 | `update_inventory_item` | `version` 必填；只改有提供的欄位；`expiresAt` 傳空字串可清除。 |
 | `list_shopping_items` | 回傳 `{ count, items }`。 |
-| `add_shopping_item` | 新增未買的項目，名稱去空白後 1–100 字。 |
+| `add_shopping_item` | 新增未買的項目，名稱去前後空白後 1–100 個 UTF-16 字元，不可含 `\u0000`。 |
 | `toggle_shopping_item` | `completed` 省略時切換；`expectedVersion` 可選。 |
 | `suggest_inventory_defaults` | `names` 1–50 個、`baseDate` 可選；回傳 `{ count, suggestions }`，規則同 [inventory.md](inventory.md)。 |
-| `convert_shopping_to_inventory` | 1–50 項；`shoppingItemVersion` 可選；省略 `location`、`category`、`expiresAt` 時套用建議（到期日只在最後儲存區等於建議儲存區時套用），`expiresAt` 明確傳 `null` 表示不設到期日；省略品名沿用採買項目名稱。全部成功才寫入，並刪除對應的採買項目。 |
+| `convert_shopping_to_inventory` | 1–50 項；`shoppingItemVersion` 可選；省略 `location`、`category`、`expiresAt` 時套用建議（到期日只在最後儲存區等於建議儲存區時套用），`expiresAt` 明確傳 `null` 表示不設到期日；省略品名沿用採買項目名稱，有提供時先去前後空白。全部成功才寫入，並刪除對應的採買項目。 |
 
 - 規則錯誤（版本衝突、找不到、欄位不合法、成員資格失效）以 MCP 工具錯誤回報中文說明。
 - MCP 寫入後的單筆食材 JSON 超過 1,000,000 位元組時拒絕並回滾，讓網站之後仍能把整筆送回 REST API。
@@ -70,7 +70,8 @@
 - 換取 Token 時，授權碼一經取出就標記為已使用：用戶端、`redirect_uri` 或 `code_verifier` 與授權時不符而回 `invalid_grant` 時，這個授權碼也不能再用，要重新授權。
 - 重放已用過的授權碼，或使用已輪替或已撤銷的 Refresh Token，會撤銷整個授權（grant）的所有 Token。
 - `resource` 可省略；提供時必須是本站的 `/mcp`（可有結尾斜線）。授權時記錄的 resource 與本次請求不同時拒絕（`invalid_target`），不簽發也不輪替。
-- 動態註冊：全站每小時最多 200 個新用戶端（超過 `429`）；`redirect_uris` 1–10 個，每個是 1–2,000 個可列印 ASCII 字元（不可有空白、控制字元或 `#`，所以不能有 fragment），必須是絕對網址：https，或 loopback（`127.0.0.1`、`localhost`、`[::1]`）的 http，不可有帳密或 `code`／`error`／`state` 參數。授權時的 `redirect_uri` 原則上必須與註冊的網址完全相同；唯一例外是註冊的網址寫成 `http://127.0.0.1`、`http://localhost` 或 `http://[::1]`（小寫、可帶埠號，其後只能接 `/` 或 `?` 開頭的路徑）時，請求可以改用任何 1–65535 的埠號，主機與其後的路徑、查詢必須相同。https 網址一律完全比對（例如註冊 `https://localhost:0/cb` 時，請求同一字串可以通過）。http loopback 網址的埠號 0 一律拒絕：不論大小寫或主機寫法（例如 `HTTP://LOCALHOST:0/cb`、`http://127.1:0/cb`），即使與註冊的網址完全相同也不行。`client_name` 預設「MCP Client」，1–100 字元且不含控制字元。`token_endpoint_auth_method` 為 `none`（預設）或 `client_secret_post`；`grant_types` 只能包含 `authorization_code`、`refresh_token`；`response_types` 有提供時必須是 `["code"]`。
+- 動態註冊：全站每小時最多 200 個新用戶端（超過 `429`）；`redirect_uris` 1–10 個，每個是 1–2,000 個可列印 ASCII 字元（不可有空白、控制字元或 `#`，所以不能有 fragment），必須是絕對網址：https，或 loopback（`127.0.0.1`、`localhost`、`[::1]`）的 http，不可有帳密或 `code`／`error`／`state` 參數。埠號只受網址格式限制（超過 65535 無法解析），所以 http loopback 網址帶埠號 `0`（例如 `http://localhost:0/cb`）也能註冊成功，但授權時一律被拒絕（見下一條）。`client_name` 預設「MCP Client」，1–100 字元且不含控制字元。`token_endpoint_auth_method` 為 `none`（預設）或 `client_secret_post`；`grant_types` 只能包含 `authorization_code`、`refresh_token`；`response_types` 有提供時必須是 `["code"]`。
+- 授權時的 `redirect_uri` 比對：原則上必須與註冊的網址完全相同；唯一例外是註冊的網址寫成 `http://127.0.0.1`、`http://localhost` 或 `http://[::1]`（小寫、可帶埠號，其後只能接 `/` 或 `?` 開頭的路徑）時，請求可以改用任何 1–65535 的埠號，主機與其後的路徑、查詢必須相同。https 網址一律完全比對（例如註冊 `https://localhost:0/cb` 時，請求同一字串可以通過）。http loopback 網址的埠號 0 一律拒絕：不論大小寫或主機寫法（例如 `HTTP://LOCALHOST:0/cb`、`http://127.1:0/cb`），即使與註冊的網址完全相同也不行。
 - 所有代碼、Token 與 client secret 只存雜湊。
 - 每日清理：啟動 5 分鐘後先跑一次，之後每天一次。整個授權已無可用憑證且結束滿 30 天時整組刪除；個人 Token 撤銷滿 30 天刪除；註冊滿 30 天且沒有任何憑證的用戶端刪除。分批執行（每批 50、單次最多 1,000；用戶端每批 5、單次最多 200，批次間隔 1 秒）。只在第二階段執行，設定 `CredentialCleanup__Enabled=false` 可停用，不受 `DisableWorker` 影響。
 

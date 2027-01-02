@@ -55,7 +55,7 @@
 | `GET`／`PUT`／`POST /api/inventory`、`/api/shopping` | 第一階段配對碼 | 需要 `x-household-code` 標頭，不符 `401`。`GET` 回整份清單；`PUT` 與 `POST` 以 JSON 陣列取代整份清單，成功 `204`，格式不符 `400`，`Content-Length` 超過 1 MiB `413`。第二階段一律 `404`。 |
 
 - `/api/auth/*` 進入端點處理的回應帶 `Cache-Control: no-store`；需要登入的端點在授權階段就被擋下的 `401` 不保證有這個標頭。第一階段只有 `GET /api/auth/config`。
-- 第二階段啟動時必須設定 `Auth__GoogleClientId`；第一階段必須設定 `HOUSEHOLD_CODE`。環境變數見 [README.md](../../README.md)。
+- 第二階段啟動時必須設定 `Auth:GoogleClientId`（環境變數寫成 `Auth__GoogleClientId`），空白時無法啟動。第一階段必須設定配對碼：後端先讀 `HouseholdCode`，沒有才讀 `HOUSEHOLD_CODE`，取得的值是空白時無法啟動（`HouseholdCode` 已設定時，即使是空字串也不會再讀 `HOUSEHOLD_CODE`）。兩個階段都必須設定 LINE 憑證（見 [line.md](line.md)）與資料庫連線字串 `ConnectionStrings__FreshDays`。環境變數見 [README.md](../../README.md)。
 
 ## 已知限制
 

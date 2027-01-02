@@ -30,7 +30,7 @@
 
 ### 使用者、家庭與稽核紀錄
 
-- 使用者清單可以搜尋 Email 或顯示名稱；家庭清單可以搜尋家庭名稱；每頁 20 筆，搜尋字與頁碼會放在網址上。清單依建立時間新到舊，後台上線前建立（沒有時間紀錄）的資料排在最後，標示「上線前」；沒有活動紀錄的標示「尚無活動紀錄」。
+- 使用者清單可以搜尋 Email 或顯示名稱；家庭清單可以搜尋家庭名稱；每頁 20 筆，搜尋字與頁碼會放在網址上。清單依建立時間新到舊，後台上線前建立（沒有時間紀錄）的資料排在最後，標示「上線前」；沒有活動紀錄時，桌機表格的「最後活躍」欄顯示「—」（畫面上的「—」對螢幕閱讀器隱藏，改朗讀「尚無活動紀錄」），手機卡片直接顯示「最後活躍 尚無活動紀錄」；表格下方的說明寫「—／尚無活動紀錄：上線後尚未偵測到登入或操作。」。
 - 點一列打開右側詳情：
   - 使用者：基本資料、所屬家庭與角色、登入 Session 數量與到期時間、有效的 MCP Token 與 OAuth 授權。可以「強制登出全部 Session」，以及撤銷 Token 或授權。
   - 家庭：基本資料、庫存與採買彙總（有效、即期、已過期、已消耗；待買、已購）、LINE 綁定狀態、成員、待處理邀請、有效的 MCP Token 與 OAuth 授權。可以撤銷邀請、Token 或授權。畫面註明「僅顯示數量；系統管理不提供食材或採買品項明細。」。
@@ -57,9 +57,9 @@
 | 方法與路徑 | 說明 |
 | --- | --- |
 | `GET /api/admin/overview?days=14\|30` | `days` 預設 14，其他值 `400`。回 `{ days, kpis, series, recentAuditLogs }`；`kpis` 含 `totalUsers`、`newUsers7d`、`newUsers30d`、`totalHouseholds`、`newHouseholds7d`、`newHouseholds30d`、`activeHouseholds7d`、`activeHouseholds30d`、`activeInventoryCount`、`expiringSoonInventoryCount`、`expiredInventoryCount`、`pendingShoppingCount`、`lineBoundHouseholdsCount`、`mcpEnabledHouseholdsCount`、`mcpActiveHouseholds7d`；`series` 每天一筆 `{ date, newUsers, newHouseholds, activeHouseholds }`。 |
-| `GET /api/admin/users?q=&page=&pageSize=` | `page` ≥ 1（預設 1），`pageSize` 1–50（預設 20），兩者都只接受不帶正負號的十進位整數、且只能出現一次；`q` 去前後空白後搜尋（空字串等於不搜尋），只能出現一次、不可含 `\u0000`；不合法 `400`。回 `{ items, total, page, pageSize }`，每筆含 `id`、`email`、`displayName`、`avatarId`、`createdAt`、`lastActiveAt`、`householdCount`、`activeSessionCount`、`activeMcpTokenCount`、`activeOAuthGrantCount`。 |
+| `GET /api/admin/users?q=&page=&pageSize=` | `page` 1–2,147,483,647（預設 1），`pageSize` 1–50（預設 20），兩者都只接受不帶正負號、前後不含空白的十進位整數，且只能出現一次，超出範圍 `400`；頁碼超過總頁數時回傳空的 `items`；`q` 去前後空白後搜尋（空字串等於不搜尋），只能出現一次、不可含 `\u0000`；不合法 `400`。回 `{ items, total, page, pageSize }`，每筆含 `id`、`email`、`displayName`、`avatarId`、`createdAt`、`lastActiveAt`、`householdCount`、`activeSessionCount`、`activeMcpTokenCount`、`activeOAuthGrantCount`。 |
 | `GET /api/admin/users/{userId}` | 不存在或格式錯誤 `404`。含 `sessions`（`activeCount`、`nextExpiresAt`、`latestExpiresAt`）、`households`、`mcpTokens`、`oauthGrants`。 |
-| `GET /api/admin/households?q=&page=&pageSize=` | 同上分頁規則。每筆含 `id`、`name`、`createdAt`、`lastActiveAt`、`memberCount`、`activeInventoryCount`、`expiringSoonCount`、`expiredCount`、`pendingShoppingCount`、`lineBound`、`pendingInvitationCount`。 |
+| `GET /api/admin/households?q=&page=&pageSize=` | 同上 `q`、`page`、`pageSize` 規則（不合法 `400`）。每筆含 `id`、`name`、`createdAt`、`lastActiveAt`、`memberCount`、`activeInventoryCount`、`expiringSoonCount`、`expiredCount`、`pendingShoppingCount`、`lineBound`、`pendingInvitationCount`。 |
 | `GET /api/admin/households/{householdId}` | 含 `inventory`（`activeCount`、`expiringSoonCount`、`expiredCount`、`consumedCount`）、`shopping`（`pendingCount`、`completedCount`）、`line`（`isBound`、`boundAt`、`bindingCount`）、`members`、`pendingInvitations`、`mcpTokens`、`oauthGrants`。 |
 | `GET /api/admin/audit-logs?page=&pageSize=` | 同上 `page`／`pageSize` 規則（不合法 `400`），沒有搜尋。依時間新到舊，每筆 `{ id, actorUserId, actorEmail, action, targetType, targetId, summary, createdAt }`。 |
 | `POST /api/admin/users/{userId}/revoke-sessions` | 刪除該使用者所有工作階段，回 `{ revokedCount }`（只算仍有效的）；使用者不存在 `404`。 |
@@ -73,7 +73,7 @@
 
 ## 已知限制
 
-- 後台上線前建立的使用者、家庭與清單項目沒有時間紀錄，不列入趨勢與近期新增。
+- 後台上線前建立的使用者、家庭與清單項目沒有回填時間紀錄：這些使用者與家庭不列入近期新增與「新增」趨勢；清單項目在上線前的新增與修改也不列入活躍家庭。上線後這些舊清單項目再被修改時，會記錄修改時間，計入修改當日的活躍家庭（建立時間仍是空的）。
 - 活躍家庭的統計只看目前仍存在的庫存與採買項目的建立時間與最後更新時間，沒有完整的活動歷史：項目被刪除後，它過去的活動從趨勢消失；項目再次更新後，前一次更新的日期不再計入。因此過去日期的活躍家庭數可能事後變少。
 - 只有四種支援操作；不能編輯或刪除使用者、家庭與清單內容。
 - 管理員名單改變需要重新設定環境變數並重啟後端。

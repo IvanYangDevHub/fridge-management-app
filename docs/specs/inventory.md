@@ -81,7 +81,7 @@
 ### 建議服務（後端）
 
 - 依序採用：
-  1. `history`：本家庭同名食材（名稱去前後空白、不分大小寫，包含已用完的）中 `createdAt` 最新的一筆，帶入它的儲存區與分類；它的 `createdAt`（換成台北日期）到 `expiresAt` 相差 1–730 天時才推算保存天數，否則不給日期。
+  1. `history`：本家庭同名食材（名稱去前後空白、不分大小寫，包含已用完的）中 `createdAt` 最新的一筆（`createdAt` 缺少或無效的排在所有有效的之後；時間相同，或全部無效時，取資料庫依 `id` 排序最前的一筆），帶入它的儲存區與分類；它的 `createdAt`（換成台北日期）到 `expiresAt` 相差 1–730 天時才推算保存天數，否則不給日期。
   2. `preset`：內建的台灣常見食材預設表，以關鍵字比對（最靠後、再比最長的關鍵字優先），另有冷凍、生鮮麵、熟食等修正規則。
   3. `none`：回傳冷藏、`other`，不猜日期。
 - 到期日＝基準日＋保存天數；基準日預設為台北今天。基準日加保存天數超過 `9999-12-31` 時，仍回傳 `shelfLifeDays`，但 `expiresAt` 為 `null`。
@@ -98,7 +98,7 @@
 | `DELETE /api/households/{householdId}/inventory/item?id={id}&version={version}` | 刪除一筆。`id` 不可全空白或含 `\u0000`，`version` 必須大於 0，否則 `400`；版本不符或項目不存在回 `409`；成功回 `204`。 |
 | `POST /api/households/{householdId}/inventory/suggestions` | 請求 `{ "names": [...], "baseDate"?: "yyyy-MM-dd" }`，`names` 1–50 個非空白字串，不可含 `\u0000`；請求上限 64 KiB。回傳依輸入順序的陣列，每筆含 `name`、`location`、`category`、`shelfLifeDays`（整數或 `null`）、`expiresAt`（或 `null`）、`source`（`history`／`preset`／`none`）。省略 `baseDate` 或傳 `null` 時以台北今天計算。格式不符回 `400`。 |
 
-- 家庭內任何成員（擁有者或成員）都可以讀寫庫存。
+- 家庭內任何成員（擁有者或成員）都可以讀寫庫存。不存在的家庭與非成員一樣回 `403`；路徑中的 `householdId` 不是 GUID 時不符合路由，回 `404`。
 - 每次成功寫入會更新家庭的最後活動時間，供管理後台統計（見 [admin.md](admin.md)）。
 - MCP 工具也可以讀寫庫存，家庭成員權限相同，欄位驗證規則也相同；但各工具的欄位與版本規則和 REST API 不同，例如修改時省略名稱會保留原名稱（REST API 回 `400`）、清除到期日要傳空字串（REST API 傳 `null`）、MCP 的用掉工具 `expectedVersion` 可以省略（REST API 的修改一定要帶 `version`）。詳見 [mcp.md](mcp.md)。
 - 第一階段（配對碼模式）的整份清單端點見 [auth.md](auth.md)。
