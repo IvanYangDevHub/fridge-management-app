@@ -11,7 +11,7 @@
 
 ### 家庭頁：「AI Agent 連線（MCP Token）」
 
-- 輸入「Token 名稱」（最多 50 字，用來分辨是哪個 Agent）後按「產生 Token」。成功後顯示「「名稱」的 Token 已產生」與警告「完整 Token 只會顯示這一次」，可以複製 Token、MCP 端點網址（`https://{網站}/mcp`），以及帶入 Token 的「連線設定範例」。按「我已複製，隱藏 Token」並確認後清除明碼。
+- 輸入「Token 名稱」（最多 50 字，用來分辨是哪個 Agent）後按「產生 Token」。成功後顯示「「名稱」的 Token 已產生」與警告「完整 Token 只會顯示這一次」，可以複製 Token、MCP 端點網址（`https://{網站}/mcp`），以及帶入 Token 的「連線設定範例」。按「我已複製，隱藏 Token」清除明碼：這次產生後已成功複製過 Token 或連線設定範例時直接隱藏；還沒成功複製過時（只複製 MCP 端點不算），先顯示「請確認你已備份 Token。隱藏後就無法再查看，只能撤銷後重新產生。」與「確認隱藏」「取消」，按「確認隱藏」才清除。隱藏後朗讀「已隱藏 Token」，焦點回到「Token 名稱」。
 - 「已建立的 Token」清單顯示「N／10 把」（達上限時接「・已達上限」）、名稱、前綴、建立時間與最後使用時間（或「尚未使用」）。每把可以「撤銷」，需再按「確認撤銷」；撤銷後 Agent 無法再用這把 Token 發出新請求，且無法復原。
 - 已有 10 把時顯示「已達 10 把上限。撤銷不再使用的 Token 後，才能產生新的。」。
 - 說明「Token 只屬於你，家人看不到，也無法替你撤銷。」。
@@ -20,14 +20,17 @@
 ### 家庭頁：「已授權的 AI 應用程式」
 
 - 顯示可以複製的「MCP 連線網址」與說明：在 App 新增 MCP 伺服器時貼上這個網址，App 會開啟鮮日子授權頁；不支援授權的工具改用 MCP Token。
-- 列出自己在這個家庭的授權：App 名稱、授權時間、最後使用時間，以及「授權有效，若 App 連續 30 天未換發憑證，授權將自動失效。」。每筆可以「撤銷」並「確認撤銷」。
+- 列出自己在這個家庭的授權：App 名稱、授權時間、最後使用時間（或「尚未使用」），以及失效時間：一般顯示「若 App 未再換發憑證，將於 {時間} 自動失效」（時間取自回應的 `expiresAt`）；畫面停留到超過這個時間時，名稱旁加上「已失效」標籤並改顯示「授權已失效，App 需要重新授權」；回應缺少 `expiresAt` 時才顯示「授權有效，若 App 連續 30 天未換發憑證，授權將自動失效。」。同名的 App 有多筆授權時，另外顯示「用戶端 {client id 前 8 碼}…」，仍無法區分時再加上授權識別碼。每筆可以「撤銷」並「確認撤銷」。
 - 說明「這裡只列出你本人的授權，家人看不到，也無法替你撤銷。」。
 
 ### 授權頁（`/oauth/authorize`）
 
 - 標題「授權 AI 應用程式」，顯示「以下應用程式要求連線到你的鮮日子：」與 App 名稱，並提醒「名稱由應用程式自行提供，鮮日子無法驗證。請確認是你剛才操作的 App。」。
 - 「它可以」：查看庫存、即將到期的食材與採買清單；新增、消耗與修改庫存食材；新增採買項目、勾選已買。「它不能」：永久刪除食材或採買項目；管理成員、邀請或家庭設定；存取你沒有選擇的其他家庭。
-- 「要授權哪個家庭？」：一次授權只能存取一個家庭。沒有家庭時顯示「還沒有可以授權的家庭」，可以在新分頁開啟家庭頁，回來後自動重新檢查。
+- 選擇家庭，一次授權只能存取一個家庭，依家庭數分成三種畫面：
+  - 沒有家庭：標題改為「還沒有可以授權的家庭」，說明「「{App 名稱}」需要存取一個家庭的庫存與採買清單。請先建立家庭，或接受家人的邀請。」。可以「在新分頁開啟家庭頁」，回到這個分頁時自動重新檢查，也可以按「重新檢查」；不想授權時按「拒絕並回到 App」。沒有「允許授權」按鈕。
+  - 一個家庭：自動選定，顯示「授權的家庭」與該家庭（名稱、「你是擁有者／成員」與「一次授權只能存取一個家庭」），沒有選項按鈕。
+  - 多個家庭：顯示「要授權哪個家庭？」與「一次授權只能存取一個家庭。」，用單選按鈕選擇；同名的家庭另外顯示家庭 ID。沒有選擇就按「允許授權」時提示「請先選擇要授權的家庭。」。
 - 按鈕：「允許授權」與「拒絕」；說明「若 App 連續 30 天未換發憑證，授權會自動失效。可隨時到「家庭」頁的「已授權的 AI 應用程式」撤銷。」；顯示「目前登入：…」與「切換帳號」。未登入時在同一頁顯示「登入以授權 AI 應用程式」與 Google 登入按鈕，登入後繼續同一個授權要求。
 - 參數無效、App 未註冊或返回網址不符時，顯示「無法處理這個授權要求」，不提供允許按鈕也不跳轉。授權頁被嵌在其他網站的框架中時拒絕顯示。第一階段或離線時顯示對應的說明。
 - 送出後登入帳號已變更時，要求重新確認帳號與家庭。
@@ -45,14 +48,14 @@
 | --- | --- |
 | `list_inventory` | 依 `storageLocation`、`category`（不分大小寫）、`query`（名稱關鍵字，不分大小寫）篩選；預設不含已用完，`includeConsumed` 可包含。回傳 `{ count, items }`。 |
 | `list_expiring_items` | `days` 0–365，預設 3；回傳 `{ count, items, today, days }`，每項多 `expiryStatus`（`expired`／`today`／`upcoming`）與 `daysUntilExpiry`，以台北日期計算。 |
-| `add_inventory_item` | 名稱必填；省略時數量 1、單位「份」、`fridge`、`other`。 |
+| `add_inventory_item` | 名稱必填，先去前後空白再套用庫存的欄位驗證（REST API 不會替名稱去空白）；省略時數量 1、單位「份」、`fridge`、`other`。 |
 | `consume_inventory_item` | 省略 `quantity` 時整項標成已用完；有 `quantity` 時扣減，扣到 0 以下即標成已用完（以十進位精確計算）。`expectedVersion` 可選。已用完的食材不能再用掉。 |
-| `update_inventory_item` | `version` 必填；只改有提供的欄位；`expiresAt` 傳空字串可清除。 |
+| `update_inventory_item` | `version` 必填；只改有提供的欄位（有提供名稱時同樣先去前後空白再驗證）；`expiresAt` 傳空字串可清除。 |
 | `list_shopping_items` | 回傳 `{ count, items }`。 |
 | `add_shopping_item` | 新增未買的項目，名稱去前後空白後 1–100 個 UTF-16 字元，不可含 `\u0000`。 |
 | `toggle_shopping_item` | `completed` 省略時切換；`expectedVersion` 可選。 |
 | `suggest_inventory_defaults` | `names` 1–50 個、`baseDate` 可選；回傳 `{ count, suggestions }`，規則同 [inventory.md](inventory.md)。 |
-| `convert_shopping_to_inventory` | 1–50 項；`shoppingItemVersion` 可選；省略 `location`、`category`、`expiresAt` 時套用建議（到期日只在最後儲存區等於建議儲存區時套用），`expiresAt` 明確傳 `null` 表示不設到期日；省略品名沿用採買項目名稱，有提供時先去前後空白。全部成功才寫入，並刪除對應的採買項目。 |
+| `convert_shopping_to_inventory` | 1–50 項；`shoppingItemVersion` 可選；省略 `location`、`category`、`expiresAt` 時套用建議（到期日只在最後儲存區等於建議儲存區時套用），`expiresAt` 明確傳 `null` 表示不設到期日；省略品名沿用採買項目名稱；有提供時先以原始字串檢查（不可全是空白、最多 100 個 UTF-16 字元，前後空白也計入長度），通過後才去前後空白。全部成功才寫入，並刪除對應的採買項目。 |
 
 - 規則錯誤（版本衝突、找不到、欄位不合法、成員資格失效）以 MCP 工具錯誤回報中文說明。
 - MCP 寫入後的單筆食材 JSON 超過 1,000,000 位元組時拒絕並回滾，讓網站之後仍能把整筆送回 REST API。
@@ -70,7 +73,7 @@
 - 換取 Token 時，授權碼一經取出就標記為已使用：用戶端、`redirect_uri` 或 `code_verifier` 與授權時不符而回 `invalid_grant` 時，這個授權碼也不能再用，要重新授權。
 - 重放已用過的授權碼，或使用已輪替或已撤銷的 Refresh Token，會撤銷整個授權（grant）的所有 Token。
 - `resource` 可省略；提供時必須是本站的 `/mcp`（可有結尾斜線）。授權時記錄的 resource 與本次請求不同時拒絕（`invalid_target`），不簽發也不輪替。
-- 動態註冊：全站每小時最多 200 個新用戶端（超過 `429`）；`redirect_uris` 1–10 個，每個是 1–2,000 個可列印 ASCII 字元（不可有空白、控制字元或 `#`，所以不能有 fragment），必須是絕對網址：https，或 loopback（`127.0.0.1`、`localhost`、`[::1]`）的 http，不可有帳密或 `code`／`error`／`state` 參數。埠號只受網址格式限制（超過 65535 無法解析），所以 http loopback 網址帶埠號 `0`（例如 `http://localhost:0/cb`）也能註冊成功，但授權時一律被拒絕（見下一條）。`client_name` 預設「MCP Client」，1–100 字元且不含控制字元。`token_endpoint_auth_method` 為 `none`（預設）或 `client_secret_post`；`grant_types` 只能包含 `authorization_code`、`refresh_token`；`response_types` 有提供時必須是 `["code"]`。
+- 動態註冊：全站每小時最多 200 個新用戶端（超過 `429`）；`redirect_uris` 1–10 個，每個是 1–2,000 個可列印 ASCII 字元（不可有空白、控制字元或 `#`，所以不能有 fragment），必須是絕對網址：https，或 loopback（`127.0.0.1`、`localhost`、`[::1]`）的 http，不可有帳密或 `code`／`error`／`state` 參數。埠號只受網址格式限制（超過 65535 無法解析），所以 http loopback 網址帶埠號 `0`（例如 `http://localhost:0/cb`）也能註冊成功，但授權時一律被拒絕（見下一條）。`client_name` 先去前後空白，再要求 1–100 個 UTF-16 字元且不含控制字元（前後空白不計入長度，全是空白時拒絕）；省略或傳 `null` 時才使用預設名稱「MCP Client」。`token_endpoint_auth_method` 為 `none`（預設）或 `client_secret_post`；`grant_types` 只能包含 `authorization_code`、`refresh_token`；`response_types` 有提供時必須是 `["code"]`。
 - 授權時的 `redirect_uri` 比對：原則上必須與註冊的網址完全相同；唯一例外是註冊的網址寫成 `http://127.0.0.1`、`http://localhost` 或 `http://[::1]`（小寫、可帶埠號，其後只能接 `/` 或 `?` 開頭的路徑）時，請求可以改用任何 1–65535 的埠號，主機與其後的路徑、查詢必須相同。https 網址一律完全比對（例如註冊 `https://localhost:0/cb` 時，請求同一字串可以通過）。http loopback 網址的埠號 0 一律拒絕：不論大小寫或主機寫法（例如 `HTTP://LOCALHOST:0/cb`、`http://127.1:0/cb`），即使與註冊的網址完全相同也不行。
 - 所有代碼、Token 與 client secret 只存雜湊。
 - 每日清理：啟動 5 分鐘後先跑一次，之後每天一次。整個授權已無可用憑證且結束滿 30 天時整組刪除；個人 Token 撤銷滿 30 天刪除；註冊滿 30 天且沒有任何憑證的用戶端刪除。分批執行（每批 50、單次最多 1,000；用戶端每批 5、單次最多 200，批次間隔 1 秒）。只在第二階段執行，設定 `CredentialCleanup__Enabled=false` 可停用，不受 `DisableWorker` 影響。
@@ -95,7 +98,7 @@
 
 - `…/mcp-tokens` 與 `…/oauth-grants` 需要登入工作階段（未登入 `401`），非該家庭成員或不存在的家庭回 `403`；路徑中的 id 不是 GUID 時不符合路由，回 `404`。
 - 以上端點只在第二階段提供。管理員可以從後台撤銷任何人的 Token 或授權，見 [admin.md](admin.md)。
-- 正式環境的 Caddy 會把 `/mcp`、`/.well-known/oauth-*`、`/oauth/register|token|revoke` 轉給後端（`/mcp` 不壓縮、立即串流），`/oauth/authorize` 由前端處理（見 [app-shell.md](app-shell.md)）。
+- 正式環境的 Caddy 會把 `/mcp`、`/mcp/*`、`/.well-known/oauth-protected-resource`、`/.well-known/oauth-protected-resource/*`、`/.well-known/oauth-authorization-server` 與 `/oauth/register|token|revoke` 轉給後端（`/mcp`、`/mcp/*` 不壓縮、立即串流）；其他 `/.well-known/*`（包括未列出的 OAuth 探索路徑，例如 `/.well-known/oauth-authorization-server/mcp`）回 `404`。`/oauth/authorize` 由前端處理（見 [app-shell.md](app-shell.md)）。
 
 ## 已知限制
 

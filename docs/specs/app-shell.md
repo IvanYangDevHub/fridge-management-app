@@ -16,7 +16,7 @@
 
 - 操作結果以底部提示條顯示，預設約 3 秒後消失；滑鼠移入或鍵盤焦點在提示條上時暫停倒數，移開後提示條重新計算完整的顯示時間。需要「復原」的提示（刪除、用掉）顯示 5 秒；刪除的提示暫停時，送出刪除的倒數也一起暫停，移開後依剩餘時間繼續，不重新計算（見 [inventory.md](inventory.md)）。
 - 焦點與朗讀：關閉加入／編輯、用掉或轉入庫存面板後，焦點回到打開它的按鈕；按鈕已不在畫面上時，轉入庫存面板改把焦點移到頁面標題。以鍵盤刪除食材後焦點移到提示條的「復原」。倒數結束、刪除成功後，焦點移到下一筆食材的「用掉」：下一筆依庫存資料原本的順序（未用完的食材）決定，不是畫面上依到期排序、搜尋或篩選後的順序；沒有下一筆時取前一筆；兩者都沒有，或該筆不在目前畫面上（例如被搜尋或篩選排除）時，移到「庫存」頁的搜尋框；搜尋框也不存在時不移動焦點，例如已不在「庫存」頁，或刪掉最後一筆食材且沒有搜尋字，庫存頁改為「冰箱還是空的」空白畫面。提前送出的刪除（例如接著刪除下一筆）不移動焦點。按「復原」後焦點移到復原的那筆食材的「用掉」；該筆被目前的搜尋或篩選排除時改移到搜尋框，搜尋框也不存在時不移動焦點。提示條是 `role="status"`；加入食材面板的建議出現、套用與復原會透過 `aria-live="polite"` 區域朗讀。
-- 一般儲存衝突時顯示「儲存衝突」橫幅與「清單已被其他成員更新，正在重新載入…」，重新載入後改為「清單已被其他成員更新，已重新載入。請確認後再操作。」，可以「關閉」。個別食材的衝突提示見 [inventory.md](inventory.md)。
+- 一般儲存衝突時顯示「儲存衝突」橫幅與「清單已被其他成員更新，正在重新載入…」，重新載入後改為「清單已被其他成員更新，已重新載入。請確認後再操作。」；重新載入失敗時改為「清單已被其他成員更新。暫時無法載入，請稍後再試。」。橫幅可以「關閉」。個別食材的衝突提示見 [inventory.md](inventory.md)。
 
 ### 同步
 
@@ -45,7 +45,7 @@
 - 離線判斷：瀏覽器的 `offline` 事件、啟動時 `navigator.onLine` 為 false，或請求到不了伺服器。離線中沒有寫入佇列，不會在恢復連線後自動補送（見 [#55](https://github.com/IvanYangDevHub/fridge-management-app/issues/55)）。
 - Service Worker 只預快取 App Shell（建置後的 HTML、JS、CSS、manifest 與 PNG 圖示），不快取任何 API；`/api/`、`/webhook/`、`/health`、`/mcp`、`/.well-known/`、`/oauth/register|token|revoke` 不走 SPA 的離線回退。系統管理後台的程式不預快取。
 - 新版 Service Worker 不會在開啟中的頁面自動接手（`registerType: 'prompt'`）：按「更新」時立刻接手並重新載入；沒有按（包括按了「稍後」）時，等所有使用舊版的視窗或分頁都關閉後，下一次開啟就會使用新版。
-- 正式環境由 Caddy 提供前端：`/api/*`、`/webhook/line`、`/health`、`/mcp`、OAuth 探索與 `/oauth/register|token|revoke` 轉給後端，其他路徑回傳 `index.html`；未知的 `/.well-known/*` 回 `404`。前端回應加上 `Content-Security-Policy: frame-ancestors 'none'`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`；`/sw.js` 與 `/manifest.webmanifest` 為 `Cache-Control: no-cache`。部署步驟見 [DEPLOY_DIGITALOCEAN.md](../../DEPLOY_DIGITALOCEAN.md)。
+- 正式環境由 Caddy 提供前端：`/api/*`、`/webhook/line`、`/health`、`/mcp`、`/mcp/*`、OAuth 探索（`/.well-known/oauth-protected-resource`、`/.well-known/oauth-protected-resource/*`、`/.well-known/oauth-authorization-server`）與 `/oauth/register|token|revoke` 轉給後端，其中 `/mcp`、`/mcp/*` 不壓縮並立即串流，其他回應以 zstd／gzip 壓縮；其他 `/.well-known/*`（包括未列出的 OAuth 探索路徑）回 `404`；其餘路徑找不到對應檔案時回傳 `index.html`。前端回應加上 `Content-Security-Policy: frame-ancestors 'none'`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`；`/sw.js` 與 `/manifest.webmanifest` 為 `Cache-Control: no-cache`。部署步驟見 [DEPLOY_DIGITALOCEAN.md](../../DEPLOY_DIGITALOCEAN.md)。
 
 ## API 與權限
 

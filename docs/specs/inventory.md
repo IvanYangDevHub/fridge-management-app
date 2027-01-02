@@ -66,7 +66,7 @@
 | 欄位 | 規則 |
 | --- | --- |
 | `id` | 後端產生（新增時請求裡的 `id` 會被忽略）。 |
-| `name` | 必填、不可全空白，最長 100 個 UTF-16 字元（前端輸入框限 60）。 |
+| `name` | 必填、不可全空白，最長 100 個 UTF-16 字元（前端輸入框限 60）。REST API 照原樣儲存、不替名稱去空白（前端送出前會去空白）；MCP 工具會先去空白，見 [mcp.md](mcp.md)。 |
 | `quantity` | 數字且大於 0。 |
 | `unit`、`category`、`createdAt` | 有提供時必須是字串。 |
 | `location` | `fridge`、`freezer` 或 `pantry`。 |

@@ -9,6 +9,7 @@
 ### 綁定（第二階段）
 
 - 「家庭」頁的「LINE 到期提醒」區塊按「產生 LINE 綁定指令」，畫面顯示一段 `綁定 …` 指令、「複製」按鈕，以及「請在 10 分鐘內將這段指令私訊給鮮日子 LINE 官方帳號。」。產生失敗時顯示「無法產生 LINE 綁定指令，請再試一次。」。
+- 按「複製」成功時按鈕改為「已複製」約 3 秒，焦點留在按鈕上，並透過 `aria-live="polite"` 區域朗讀「已複製 LINE 綁定指令」。瀏覽器不允許自動複製時，顯示並朗讀「無法自動複製，請手動複製。」，焦點移到指令欄位並選取整段文字，方便手動複製。
 - 在 LINE 私訊指令後收到「LINE 綁定完成。傳送「到期」可查詢，傳送「取消訂閱」可停止提醒。」；指令錯誤或過期時收到「綁定指令無效或已失效。請回鮮日子產生新的指令。」。
 - 家庭頁不顯示目前是否已綁定。
 
@@ -66,7 +67,7 @@
 | `POST /webhook/line` | LINE 平台（`x-line-signature` 簽章） | 簽章錯誤 `401`；JSON 無法解析，或根節點是物件但沒有 `events` 陣列（或 `events` 不是陣列）時 `400`；成功 `200`。根節點不是物件（例如 `[]`、`null`）的情況見「已知限制」。 |
 | `POST /api/households/{householdId}/line-binding` | 家庭成員（第二階段登入） | 回傳 `{ "command": "綁定 {指令}" }`；未登入 `401`；非成員與不存在的家庭 `403`；`householdId` 不是 GUID 時不符合路由，回 `404`。 |
 
-- 後端啟動時必須設定 LINE Channel secret 與 access token，兩者只放在後端或部署平台。後端依序讀取設定鍵，先讀到的就採用：secret 先讀 `Line:ChannelSecret`（環境變數寫成 `Line__ChannelSecret`），沒有才讀 `LINE_CHANNEL_SECRET`；access token 先讀 `Line:AccessToken`（`Line__AccessToken`），沒有才讀 `LINE_CHANNEL_ACCESS_TOKEN`。取得的值是空白時無法啟動；前面的鍵已設定（即使是空字串）就不會再讀後面的鍵。
+- 後端啟動時必須設定 LINE Channel secret 與 access token，兩者只放在後端或部署平台。後端依序讀取設定鍵，先讀到的就採用：secret 先讀 `Line:ChannelSecret`（環境變數寫成 `Line__ChannelSecret`），沒有才讀 `LINE_CHANNEL_SECRET`；access token 先讀 `Line:AccessToken`（`Line__AccessToken`），沒有才讀 `LINE_CHANNEL_ACCESS_TOKEN`。取得的值是空白時無法啟動；前面的鍵已設定（即使是空字串）就不會再讀後面的鍵。以附帶的 `compose.yaml` 部署時，容器只會收到 `LINE_CHANNEL_SECRET`、`LINE_CHANNEL_ACCESS_TOKEN`（`.env` 必須提供非空值），替代鍵不適用，見 [README.md](../../README.md)。
 - 設定 `DisableWorker=true` 會停用每日推送與舊訂閱者的重新綁定說明（不影響 MCP 憑證清理，見 [mcp.md](mcp.md)）。
 
 ## 已知限制

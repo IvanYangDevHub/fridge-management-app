@@ -58,17 +58,19 @@ docs/specs/                      各功能目前的實際行為
 
 | 變數 | 必填 | 說明 |
 | --- | --- | --- |
-| `LINE_CHANNEL_SECRET` | 是 | Messaging API Channel 的 secret，用來驗證 Webhook 簽章。也可改設 `Line__ChannelSecret`，兩者都設定時優先使用 `Line__ChannelSecret`。 |
-| `LINE_CHANNEL_ACCESS_TOKEN` | 是 | 後端呼叫 LINE Reply／Push API 的 token。也可改設 `Line__AccessToken`，兩者都設定時優先使用 `Line__AccessToken`。 |
+| `LINE_CHANNEL_SECRET` | 是 | Messaging API Channel 的 secret，用來驗證 Webhook 簽章。直接設定後端時也可改設 `Line__ChannelSecret`，兩者都設定時優先使用 `Line__ChannelSecret`；以附帶的 `compose.yaml` 部署時只能用 `LINE_CHANNEL_SECRET`（見表格下方說明）。 |
+| `LINE_CHANNEL_ACCESS_TOKEN` | 是 | 後端呼叫 LINE Reply／Push API 的 token。直接設定後端時也可改設 `Line__AccessToken`，兩者都設定時優先使用 `Line__AccessToken`；以 `compose.yaml` 部署時只能用 `LINE_CHANNEL_ACCESS_TOKEN`。 |
 | `ConnectionStrings__FreshDays` | 是 | Npgsql 連線字串，指向已建立的 PostgreSQL 資料庫。首次啟動所用的資料庫角色須能建立資料表。 |
 | `Product__PhaseTwo` | 否 | `true` 啟用第二階段（Google 登入、多家庭、逐筆 API）；未設定或 `false` 為第一階段配對碼模式。正式環境使用 `true`。 |
-| `HOUSEHOLD_CODE` | 第一階段必填 | 第一階段的家庭配對碼，用於網站連線與 LINE 訂閱；建議使用長且隨機的值。第二階段不使用。也可改設 `HouseholdCode`，兩者都設定時優先使用 `HouseholdCode`。 |
+| `HOUSEHOLD_CODE` | 第一階段必填 | 第一階段的家庭配對碼，用於網站連線與 LINE 訂閱；建議使用長且隨機的值。第二階段不使用。直接設定後端時也可改設 `HouseholdCode`，兩者都設定時優先使用 `HouseholdCode`；以 `compose.yaml` 部署時只能用 `HOUSEHOLD_CODE`。 |
 | `Auth__GoogleClientId` | 第二階段必填 | Google OAuth Web application 用戶端 ID。 |
 | `Auth__LegacyOwnerEmail` | 否 | 第二階段有權認領舊家庭的 Google Email。 |
 | `ADMIN_EMAILS` | 否 | 第二階段系統管理後台（`/api/admin/*`）的管理員 Google Email，以逗號分隔、不分大小寫並忽略空白；未設定或空值時沒有任何管理員。 |
 | `CredentialCleanup__Enabled` | 否 | 第二階段每天清理一次已結束滿 30 天的 MCP OAuth 授權、已撤銷滿 30 天的個人 MCP Token 與閒置的 OAuth client（啟動 5 分鐘後先跑一次）；預設啟用，設為 `false` 停用。以 Docker Compose 部署時，在 `.env` 設定 `CredentialCleanup__Enabled=false`，再執行 `docker compose up -d` 重建後端容器；`compose.yaml` 會把它轉給後端，未設定或空值時轉為 `true`。不受 LINE 提醒的 `DisableWorker` 影響。 |
 | `PORT` | 否 | 指定時後端監聽 `0.0.0.0` 的該埠；未指定時預設為 `http://localhost:3000`。 |
 | `ASPNETCORE_URLS` | 否 | 指定 ASP.NET Core 監聽網址；設定後優先於上述預設及 `PORT`。 |
+
+替代鍵 `Line__ChannelSecret`、`Line__AccessToken`、`HouseholdCode` 只適用於直接設定後端的環境變數（例如本機 `dotnet run` 或自行設定的部署平台）。附帶的 `compose.yaml` 在展開變數時要求 `.env`（或執行 `docker compose` 的 shell 環境）提供非空的 `LINE_CHANNEL_SECRET` 與 `LINE_CHANNEL_ACCESS_TOKEN`（缺少時 `docker compose` 直接報錯），並且只把 `HOUSEHOLD_CODE` 轉給後端；在 `.env` 改寫替代鍵不會傳進容器，所以 Compose 部署請使用原本的變數名稱。
 
 `.env.example` 是欄位範本，後端**不會自動載入 `.env`**。PowerShell 的 `$env:` 設定只存在於目前終端機工作階段。LINE token、secret 的取得與輪替方式見 [LINE_WEBHOOK.md](LINE_WEBHOOK.md)。
 
