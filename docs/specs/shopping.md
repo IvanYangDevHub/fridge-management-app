@@ -31,10 +31,13 @@
 
 - 後端維護的採買項目欄位只有 `id`、`name`、`completed`、`version`，App 與逐筆寫入的 API 都沒有數量、單位或分類。第一階段整份清單儲存時會把其他欄位原樣保存，第二階段讀取時也會一併回傳，所以舊資料的項目仍可能帶有 `quantity`、`unit` 等額外欄位；逐筆修改不會改動或移除這些欄位。
 - 名稱必填、不可全空白、最多 100 個 UTF-16 字元、不可含 `\u0000`。REST API 不會替名稱去空白（前端送出前會去空白）；MCP 的新增工具會去空白。
-- 後端依建立順序回傳清單，新項目排在最後。前端剛新增時：在採買頁手動新增的項目先顯示在最前面；從料理推薦加入的缺料附加在清單尾端。下一次重新讀取清單後都改依後端順序。
+- 排序：
+  - 第二階段：逐筆新增的項目由後端配置在最後一個位置，後端依此順序回傳清單。前端剛新增時：在採買頁手動新增的項目先顯示在最前面；從料理推薦加入的缺料附加在清單尾端。下一次重新讀取清單後都改依後端順序。
+  - 第一階段：整份清單一起送出，後端依送出陣列的順序保存與回傳；手動新增的項目放在陣列最前面，所以重新載入後仍在最前面。
 - 第一階段資料的 `completed` 可能是任何 JSON 值；讀取時 `null`、`false`、`0`、空字串視為未買，其他視為已買。
 - 轉入庫存：
   - 全部成功才寫入；任一項目不存在（包括其他家庭的項目）或版本不符時整批回滾。
+  - 每筆新增的庫存項目儲存後的 JSON 不可超過 1,000,000 位元組（UTF-8）；任一筆超過時，即使整份請求未超過 1 MiB，也整批回滾並回 `400`。
   - 每一項一律新增為獨立的新庫存批次，不會合併到既有的同名食材；轉入後刪除對應的採買項目，請求以外的採買項目不受影響。
   - 後端不檢查項目是否已勾選為已買；前端只送出已買項目。
   - REST API 省略的欄位套用庫存預設值：數量 1、單位「份」、冷藏、分類 `other`、沒有到期日；省略品名時沿用採買項目的名稱；有提供 `name` 時，先用原始字串套用庫存的名稱驗證（不可全是空白、最多 100 個 UTF-16 字元，前後空白也計入長度；例如 100 個字加一個結尾空白仍回 `400`），通過後才去前後空白並存入（和採買清單一般新增、修改的 API 不同，那些 API 不會替名稱去空白）。REST API 不會自動套用建議（前端已先把建議填進請求）。MCP 工具省略欄位時才會套用建議，見 [mcp.md](mcp.md)。
@@ -50,7 +53,7 @@
 | `POST /api/households/{householdId}/shopping` | 請求 `{ "name": string, "completed": boolean }`，兩者都必填，否則 `400`。請求上限 4 KiB。成功回 `201`、新項目，`Location` 標頭為 `{PathBase}/api/households/{householdId}/shopping/item?id={id}`。 |
 | `PUT /api/households/{householdId}/shopping/item?id={id}` | `id` 不可全空白或含 `\u0000`；請求 `{ "name", "completed", "version" }`，三者都必填且 `version` 大於 0，否則 `400`；版本不符或項目不存在回 `409`；成功回 `200` 與新項目。請求上限 4 KiB。 |
 | `DELETE /api/households/{householdId}/shopping/item?id={id}&version={version}` | `id` 不可全空白或含 `\u0000`，`version` 必須大於 0，否則 `400`；版本不符或項目不存在回 `409`；成功回 `204`。 |
-| `POST /api/households/{householdId}/shopping/convert-to-inventory` | 請求 `{ "items": [ { "shoppingItemId", "shoppingItemVersion", "name"?, "quantity"?, "unit"?, "location"?, "category"?, "expiresAt"? } ] }`，1–50 項，`shoppingItemId` 不可重複，`shoppingItemVersion` 必填且大於 0。請求上限 1 MiB。成功回 `200` 與 `{ "createdInventoryItems": [...], "deletedShoppingItemIds": [...] }`（依輸入順序）；衝突回 `409` 與 `{ "shoppingItemIds": [...] }`；格式或欄位不符回 `400`。 |
+| `POST /api/households/{householdId}/shopping/convert-to-inventory` | 請求 `{ "items": [ { "shoppingItemId", "shoppingItemVersion", "name"?, "quantity"?, "unit"?, "location"?, "category"?, "expiresAt"? } ] }`，1–50 項，`shoppingItemId` 不可重複，`shoppingItemVersion` 必填且大於 0。請求上限 1 MiB，每筆儲存後的庫存 JSON 另有 1,000,000 位元組上限（見上方規則）。成功回 `200` 與 `{ "createdInventoryItems": [...], "deletedShoppingItemIds": [...] }`（依輸入順序）；衝突回 `409` 與 `{ "shoppingItemIds": [...] }`；格式或欄位不符、或單筆儲存 JSON 超過上限回 `400`（整批回滾）。 |
 
 ## 已知限制
 

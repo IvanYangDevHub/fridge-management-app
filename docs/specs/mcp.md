@@ -20,7 +20,7 @@
 ### 家庭頁：「已授權的 AI 應用程式」
 
 - 顯示可以複製的「MCP 連線網址」與說明：在 App 新增 MCP 伺服器時貼上這個網址，App 會開啟鮮日子授權頁；不支援授權的工具改用 MCP Token。
-- 列出自己在這個家庭的授權：App 名稱、授權時間、最後使用時間（或「尚未使用」），以及失效時間：一般顯示「若 App 未再換發憑證，將於 {時間} 自動失效」（時間取自回應的 `expiresAt`）；畫面停留到超過這個時間時，名稱旁加上「已失效」標籤並改顯示「授權已失效，App 需要重新授權」；回應缺少 `expiresAt` 時才顯示「授權有效，若 App 連續 30 天未換發憑證，授權將自動失效。」。同名的 App 有多筆授權時，另外顯示「用戶端 {client id 前 8 碼}…」，仍無法區分時再加上授權識別碼。每筆可以「撤銷」並「確認撤銷」。
+- 列出自己在這個家庭的授權：App 名稱、授權時間、最後使用時間（或「尚未使用」），以及失效時間：一般顯示「若 App 未再換發憑證，將於 {時間} 自動失效」（時間取自回應的 `expiresAt`）；已載入的授權在畫面重新渲染時判斷是否已超過這個時間（沒有到期計時器），已超過時名稱旁加上「已失效」標籤並改顯示「授權已失效，App 需要重新授權」，重新取得清單後過期的授權不再列出；回應缺少 `expiresAt` 時才顯示「授權有效，若 App 連續 30 天未換發憑證，授權將自動失效。」。同名的 App 有多筆授權時，另外顯示「用戶端 {client id 前 8 碼}…」，仍無法區分時再加上授權識別碼。每筆可以「撤銷」並「確認撤銷」。
 - 說明「這裡只列出你本人的授權，家人看不到，也無法替你撤銷。」。
 
 ### 授權頁（`/oauth/authorize`）
@@ -73,7 +73,7 @@
 - 換取 Token 時，授權碼一經取出就標記為已使用：用戶端、`redirect_uri` 或 `code_verifier` 與授權時不符而回 `invalid_grant` 時，這個授權碼也不能再用，要重新授權。
 - 重放已用過的授權碼，或使用已輪替或已撤銷的 Refresh Token，會撤銷整個授權（grant）的所有 Token。
 - `resource` 可省略；提供時必須是本站的 `/mcp`（可有結尾斜線）。授權時記錄的 resource 與本次請求不同時拒絕（`invalid_target`），不簽發也不輪替。
-- 動態註冊：全站每小時最多 200 個新用戶端（超過 `429`）；`redirect_uris` 1–10 個，每個是 1–2,000 個可列印 ASCII 字元（不可有空白、控制字元或 `#`，所以不能有 fragment），必須是絕對網址：https，或 loopback（`127.0.0.1`、`localhost`、`[::1]`）的 http，不可有帳密或 `code`／`error`／`state` 參數。埠號只受網址格式限制（超過 65535 無法解析），所以 http loopback 網址帶埠號 `0`（例如 `http://localhost:0/cb`）也能註冊成功，但授權時一律被拒絕（見下一條）。`client_name` 先去前後空白，再要求 1–100 個 UTF-16 字元且不含控制字元（前後空白不計入長度，全是空白時拒絕）；省略或傳 `null` 時才使用預設名稱「MCP Client」。`token_endpoint_auth_method` 為 `none`（預設）或 `client_secret_post`；`grant_types` 只能包含 `authorization_code`、`refresh_token`；`response_types` 有提供時必須是 `["code"]`。
+- 動態註冊：全站每小時最多 200 個新用戶端（超過 `429`）；`redirect_uris` 1–10 個，每個是 1–2,000 個可列印 ASCII 字元（不可有空白、控制字元或 `#`，所以不能有 fragment），必須是絕對網址：https，或 loopback（`127.0.0.1`、`localhost`、`[::1]`）的 http，不可有帳密或 `code`／`error`／`state` 參數。埠號只受網址格式限制（超過 65535 無法解析），所以 http loopback 網址帶埠號 `0`（例如 `http://localhost:0/cb`）也能註冊成功，但授權時一律被拒絕（見下一條）。`client_name` 先去前後空白，再要求 1–100 個 UTF-16 字元且不含控制字元（前後空白不計入長度，全是空白時拒絕）；省略或傳 `null` 時才使用預設名稱「MCP Client」。`token_endpoint_auth_method` 為 `none`（預設）或 `client_secret_post`；`grant_types` 只能包含 `authorization_code`、`refresh_token`；`response_types` 可省略或傳 `null`，非 `null` 時必須是 `["code"]`。
 - 授權時的 `redirect_uri` 比對：原則上必須與註冊的網址完全相同；唯一例外是註冊的網址寫成 `http://127.0.0.1`、`http://localhost` 或 `http://[::1]`（小寫、可帶埠號，其後只能接 `/` 或 `?` 開頭的路徑）時，請求可以改用任何 1–65535 的埠號，主機與其後的路徑、查詢必須相同。https 網址一律完全比對（例如註冊 `https://localhost:0/cb` 時，請求同一字串可以通過）。http loopback 網址的埠號 0 一律拒絕：不論大小寫或主機寫法（例如 `HTTP://LOCALHOST:0/cb`、`http://127.1:0/cb`），即使與註冊的網址完全相同也不行。
 - 所有代碼、Token 與 client secret 只存雜湊。
 - 每日清理：啟動 5 分鐘後先跑一次，之後每天一次。整個授權已無可用憑證且結束滿 30 天時整組刪除；個人 Token 撤銷滿 30 天刪除；註冊滿 30 天且沒有任何憑證的用戶端刪除。分批執行（每批 50、單次最多 1,000；用戶端每批 5、單次最多 200，批次間隔 1 秒）。只在第二階段執行，設定 `CredentialCleanup__Enabled=false` 可停用，不受 `DisableWorker` 影響。
