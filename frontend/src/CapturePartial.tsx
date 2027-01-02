@@ -12,22 +12,17 @@ export type Outcome = {
   tone: 'ok' | 'info' | 'error'; icon: 'check' | 'alert' | 'wifiOff' | 'clock'; main: string; more?: string; retry?: SupplementKind;
 };
 
-function scrollParent(element: HTMLElement) {
+/** The scrolling ancestors of `element`, innermost first. */
+function scrollParents(element: HTMLElement) {
+  const scrollers: HTMLElement[] = [];
   for (let parent = element.parentElement; parent; parent = parent.parentElement) {
     const { overflowY } = getComputedStyle(parent);
-    if ((overflowY === 'auto' || overflowY === 'scroll') && parent.scrollHeight > parent.clientHeight + 1) return parent;
+    if ((overflowY === 'auto' || overflowY === 'scroll') && parent.scrollHeight > parent.clientHeight + 1) scrollers.push(parent);
   }
-  return null;
+  return scrollers;
 }
 
-/**
- * Scrolls the range from the top of `first` to the bottom of `last` into the nearest scrolling ancestor, inset by
- * `--s3` (#99 §8). A range already in view stays put; a range that fits is brought just into view; a taller one is
- * aligned to the top so its first line shows. Focus alone only promises the focused element itself.
- */
-export function revealRange(first: HTMLElement, last = first) {
-  const scroller = scrollParent(first);
-  if (!scroller) return;
+function revealIn(scroller: HTMLElement, first: HTMLElement, last: HTMLElement) {
   const margin = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--s3')) || 12;
   const top = scroller.getBoundingClientRect().top + scroller.clientTop + margin;
   const bottom = top - margin + scroller.clientHeight - margin;
@@ -35,6 +30,18 @@ export function revealRange(first: HTMLElement, last = first) {
   const rangeBottom = last.getBoundingClientRect().bottom;
   if (rangeTop >= top && rangeBottom <= bottom) return;
   scroller.scrollTop += rangeTop < top || rangeBottom - rangeTop > bottom - top ? rangeTop - top : rangeBottom - bottom;
+}
+
+/**
+ * Scrolls the range from the top of `first` to the bottom of `last` into the nearest scrolling ancestor, inset by
+ * `--s3` (#99 §8). A range already in view stays put; a range that fits is brought just into view; a taller one is
+ * aligned to the top so its first line shows. Focus alone only promises the focused element itself.
+ * With `every`, each scrolling ancestor does the same, innermost first, so a range inside nested scrollers (a compact
+ * panel's `.sheet-frame` around its `.sheet-body`) ends up on screen (#100).
+ */
+export function revealRange(first: HTMLElement, last = first, every = false) {
+  const scrollers = scrollParents(first);
+  for (const scroller of every ? scrollers : scrollers.slice(0, 1)) revealIn(scroller, first, last);
 }
 
 type Props = {

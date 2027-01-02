@@ -877,6 +877,30 @@ test('revealRange：沒有捲動區不動，讀取 --s3 內距', () => {
   expect(top).toBe(540 - 180);
 });
 
+test('revealRange：every 時每一層捲動區由內而外都捲到範圍（#100）', () => {
+  document.body.innerHTML = '<div id="outer"><div id="inner"><p id="first"></p><p id="last"></p></div></div>';
+  const element = (id: string) => document.getElementById(id)!;
+  const at = new Map([[element('outer'), 200], [element('inner'), 1000]]);
+  for (const [id, view] of [['outer', 500], ['inner', 300]] as const) {
+    element(id).style.overflowY = 'auto';
+    Object.defineProperties(element(id), { scrollHeight: { value: 2000 }, clientHeight: { value: view }, clientTop: { value: 0 },
+      scrollTop: { get: () => at.get(element(id)), set: value => { at.set(element(id), value); } } });
+  }
+  const innerTop = () => 100 - at.get(element('outer'))!;
+  const firstTop = () => innerTop() + 800 - at.get(element('inner'))!;
+  element('outer').getBoundingClientRect = () => ({ top: 0 }) as DOMRect;
+  element('inner').getBoundingClientRect = () => ({ top: innerTop() }) as DOMRect;
+  element('first').getBoundingClientRect = () => ({ top: firstTop() }) as DOMRect;
+  element('last').getBoundingClientRect = () => ({ bottom: firstTop() + 70 }) as DOMRect;
+  revealRange(element('first'), element('last'));
+  // Without `every` only the inner scroller moves, and the range is still above the outer one's view.
+  expect([at.get(element('outer')), at.get(element('inner'))]).toEqual([200, 788]);
+  expect(firstTop()).toBe(-88);
+  revealRange(element('first'), element('last'), true);
+  expect([at.get(element('outer')), at.get(element('inner'))]).toEqual([100, 788]);
+  expect(firstTop()).toBe(12);
+});
+
 test('發票 QR 碼無法解碼：自動送 AI，沒讀到時提示改拍交易明細', async () => {
   const { offline } = await open();
   read.mockResolvedValue({ status: 'unreadable', seen: true });

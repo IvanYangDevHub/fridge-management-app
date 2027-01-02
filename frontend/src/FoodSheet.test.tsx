@@ -734,6 +734,113 @@ test('#100 A8: a failed item put back with "放回表單修改" or its pill focu
   expect(addHeading()).toHaveFocus();
 });
 
+/**
+ * Lays out the add panel's two scrollers: the frame shows 0–500 and holds the body 100px down, the body shows 300px,
+ * and the name's label starts 800px into the body with its field ending 70px below. `body: false` is the compact
+ * layout, where only the frame scrolls. Returns the scroll positions.
+ */
+function layOut({ frame: frameAt, body: bodyAt }: { frame: number; body: number | false }) {
+  const frame = document.querySelector<HTMLElement>('.sheet-frame')!;
+  const body = document.querySelector<HTMLElement>('.sheet-body')!;
+  const at = new Map([[frame, frameAt], [body, bodyAt || 0]]);
+  const scrollers: [HTMLElement, number, number][] = bodyAt === false ? [[frame, 1400, 500]] : [[frame, 1400, 500], [body, 1300, 300]];
+  for (const [element, height, view] of scrollers) {
+    element.style.overflowY = 'auto';
+    Object.defineProperties(element, {
+      scrollHeight: { value: height }, clientHeight: { value: view }, clientTop: { value: 0 },
+      scrollTop: { get: () => at.get(element), set: (value: number) => { at.set(element, value); } },
+    });
+  }
+  const bodyTop = () => 100 - at.get(frame)!;
+  const label = () => bodyTop() + 800 - at.get(body)!;
+  const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const top = this === frame ? 0 : this === body ? bodyTop() : this.matches('.field-block') && this.contains(nameInput()) ? label()
+      : this.matches('.name-row') ? label() + 30 : 0;
+    return { top, bottom: top + (this === frame ? 500 : this === body ? 300 : 40) } as DOMRect;
+  });
+  return { frame: () => at.get(frame), body: () => at.get(body), scroll: (f: number, b: number) => { at.set(frame, f); at.set(body, b); }, restore: () => rect.mockRestore() };
+}
+
+test('#100 A7: the emptied form scrolls the body and the frame around it back to the name, with focus kept on the heading', () => {
+  setup();
+  const layout = layOut({ frame: 200, body: 1000 });
+  try {
+    fireEvent.change(nameInput(), { target: { value: '鮮奶' } });
+    submit();
+    expect(addHeading()).toHaveFocus();
+    // The body brings the label to 12px below its top (-88), then the frame brings that to 12px below its own top.
+    expect([layout.frame(), layout.body()]).toEqual([100, 788]);
+    inNoField();
+  } finally { layout.restore(); }
+});
+
+test('#100 A7: a compact panel, where only the frame scrolls, scrolls the frame back to the name', () => {
+  setup();
+  const layout = layOut({ frame: 1000, body: false });
+  try {
+    fireEvent.change(nameInput(), { target: { value: '鮮奶' } });
+    fireEvent.submit(nameInput());
+    expect(layout.frame()).toBe(888);
+    expect(addHeading()).toHaveFocus();
+  } finally { layout.restore(); }
+});
+
+test('#100 A8: a failed item put back from "放回表單修改" or its pill scrolls back to the restored name', () => {
+  const failed = (key: string, name: string): QueuedFood => ({ key, item: { ...item, name }, status: 'failed', retried: false });
+  setup('add', 'saved', [failed('k', '壞掉的牛奶')]);
+  let layout = layOut({ frame: 200, body: 1000 });
+  try {
+    fireEvent.click(getRole('button', { name: '放回表單修改' }));
+    expect(nameInput()).toHaveValue('壞掉的牛奶');
+    expect([layout.frame(), layout.body()]).toEqual([100, 788]);
+    expect(addHeading()).toHaveFocus();
+  } finally { layout.restore(); }
+  cleanup();
+  setup('add', 'saved', [failed('a', '蘋果'), failed('b', '香蕉')]);
+  layout = layOut({ frame: 0, body: 1000 });
+  try {
+    fireEvent.click(getRole('button', { name: '香蕉 沒加入' }));
+    expect(nameInput()).toHaveValue('香蕉');
+    expect([layout.frame(), layout.body()]).toEqual([0, 788]);
+    expect(addHeading()).toHaveFocus();
+  } finally { layout.restore(); }
+});
+
+test('#100 A7: while adds are sending, the name is shown again as they settle, until focus leaves the heading', () => {
+  const sending: QueuedFood = { key: 'k', item: { ...item, name: '雞蛋' }, status: 'sending', retried: false };
+  const added: QueuedFood = { ...sending, status: 'added' };
+  let { showQueue } = setup('add', 'saved', [sending]);
+  let layout = layOut({ frame: 0, body: 1000 });
+  try {
+    fireEvent.change(nameInput(), { target: { value: '鮮奶' } });
+    submit();
+    expect(layout.body()).toBe(788);
+    // The settled add's "已加入" line pushes the form down; the name is brought back once more.
+    layout.scroll(0, 1000);
+    showQueue([added]);
+    expect(layout.body()).toBe(788);
+    // Nothing is sending any more: later renders leave the scroll where the person put it.
+    layout.scroll(0, 1000);
+    showQueue([added]);
+    expect(layout.body()).toBe(1000);
+    expect(addHeading()).toHaveFocus();
+  } finally { layout.restore(); }
+  cleanup();
+  ({ showQueue } = setup('add', 'saved', [sending]));
+  layout = layOut({ frame: 0, body: 1000 });
+  try {
+    fireEvent.change(nameInput(), { target: { value: '鮮奶' } });
+    submit();
+    expect(layout.body()).toBe(788);
+    // The person taps a field: the form stays where it is, and stays there after the add settles.
+    nameInput().focus();
+    layout.scroll(0, 1000);
+    showQueue([added]);
+    showQueue([{ ...sending, key: 'k2' }]);
+    expect(layout.body()).toBe(1000);
+  } finally { layout.restore(); }
+});
+
 test('#100 B2, B3: a blank name or a bad quantity on submit still focuses the field to fix', () => {
   setup();
   submit();

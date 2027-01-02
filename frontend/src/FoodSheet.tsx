@@ -1,4 +1,5 @@
 import { CaptureEntry } from './CaptureEntry';
+import { revealRange } from './CapturePartial';
 import type { Availability } from './captureDraft';
 import { flushSync } from 'react-dom';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
@@ -125,6 +126,8 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close, captu
   const [live, setLive] = useState('');
   const announced = useRef(new Set<string>());
   const smartFocus = useRef<'undo' | 'apply' | null>(null);
+  /** Set when the form is emptied or refilled with focus on the heading: the name field is scrolled back into view. */
+  const revealName = useRef(false);
 
   useEffect(() => {
     // StrictMode mounts, cleans up and mounts again, so a remount must undo the cleanup.
@@ -225,6 +228,7 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close, captu
       setConfirming(null);
       // The emptied form disables "加入清單": focus goes to the heading, not into a field or the page (#100).
       title.current!.focus();
+      revealName.current = true;
       return;
     }
     // An edit panel starts from its item and only ever replaces it with the family's newer version.
@@ -291,6 +295,7 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close, captu
     setForm(fromItem(entry.item, form.home, today));
     // The pressed button leaves with the failed item or the question: focus goes to the heading (#100).
     title.current!.focus();
+    revealName.current = true;
   }
 
   // §4.3–§4.5: the household's suggestion only ever offers itself; it never writes a field by itself.
@@ -321,6 +326,17 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close, captu
     const button = document.getElementById(`${ids}-smart-${target}`);
     if (button) button.focus();
     else if (document.activeElement === document.body) title.current!.focus();
+  });
+  useLayoutEffect(() => {
+    if (!revealName.current) return;
+    // Focusing the name field used to scroll it into view; the heading sits above the scrolling form, so once the
+    // emptied or restored form is drawn, every scroller around the name is moved to show its label and field (#100).
+    // An add's "已加入" line only fills in when it settles, pushing the form down: the name is shown again then, until
+    // the person moves focus away from the heading.
+    revealName.current = document.activeElement === title.current && queue.entries.some((entry) => entry.status === 'sending');
+    if (document.activeElement !== title.current) return;
+    const name = nameField.current!;
+    revealRange(name.closest<HTMLElement>('.field-block')!, name.closest<HTMLElement>('.name-row')!, true);
   });
 
   function applySuggestion() {
