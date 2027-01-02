@@ -521,13 +521,18 @@ async function review(items: unknown[] = [egg]) {
 }
 const suggested = () => json([{ source: 'preset', location: 'freezer', category: 'vegetable', expiresAt: '2027-02-01' }]);
 
-test('UTF-16 字數、空白和焦點，只有送出時驗證', async () => {
+test('UTF-16 字數、空白和焦點：過長品名一開就提示，其他錯誤送出時才驗證', async () => {
   const name = '🥚'.repeat(50);
   const { offline } = await review([{ ...egg, name: name+'蛋', expiresAt: null }]);
   expect(screen.getByLabelText('品名')).toHaveValue(name+'蛋');
   expect(get('101／100 字')).toHaveClass('is-over');
-  expect(screen.queryByText(/品名超過/)).toBeNull();
+  expect(get('品名超過 100 字，請縮短後再入庫')).toBeVisible();
+  expect(screen.getByLabelText('品名')).toHaveAttribute('aria-invalid', 'true');
+  change('數量', '');
+  expect(screen.queryByText('數量要大於 0')).toBeNull();
   submit();
+  expect(get('數量要大於 0')).toBeVisible();
+  change('數量', '2');
   expect(get(/品名超過/)).toBeVisible();
   expect(screen.getByLabelText('品名')).toHaveFocus();
   change('品名',' ');

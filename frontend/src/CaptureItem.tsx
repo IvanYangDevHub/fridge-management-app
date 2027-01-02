@@ -76,7 +76,8 @@ export function CaptureItem({ row, householdId, date, locked, validate, rejected
         }}>{icons.refresh}重新取得建議</button>}</div>
     : row.updated && name === row.suggestedName && <p className="cap-suggest" role="status">{icons.preset}已依新品名更新建議；你改過的欄位不會變。</p>;
 
-  const errors = validate ? captureErrors(row) : {};
+  // A name over the limit can only come from recognition or an AI supplement; say so as soon as the editor opens.
+  const errors: RowErrors = validate ? captureErrors(row) : long ? { name: captureErrors(row).name } : {};
   const bad = Object.keys(errors).length > 0;
   const error = (field: keyof RowErrors) => errors[field] && <p className="field-error" id={id+field}>{icons.alert}<span>{errors[field]}</span></p>;
   const aria = (field: keyof RowErrors, description = '') => ({

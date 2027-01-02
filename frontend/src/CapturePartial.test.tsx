@@ -438,6 +438,50 @@ test.each([
   expect(submit()).toBeEnabled();
 });
 
+test('AI 補充帶回超過 100 字的品名：一加入就看得到品名錯誤，其他欄位等送出才驗證', async () => {
+  await partial();
+  const name = '牛'.repeat(101);
+  respond(json(result([food(name)], 'image')));
+  press(SAME);
+  await flush();
+  expect(screen.getByLabelText('品名')).toHaveValue(name);
+  expect(get('品名超過 100 字，請縮短後再入庫')).toBeVisible();
+  expect(screen.getByLabelText('品名')).toHaveAttribute('aria-invalid', 'true');
+  fireEvent.change(screen.getByLabelText('數量'), { target: { value: '0' } });
+  expect(screen.queryByText('數量要大於 0')).toBeNull();
+  fireEvent.click(submit());
+  expect(get('數量要大於 0')).toBeVisible();
+  expect(send).toHaveBeenCalledTimes(3);
+});
+
+test.each([
+  [{ quota: { ...quota, remaining: 0, used: 30 }, aiAvailable: true }, limit],
+  [{ quota, aiAvailable: false }, unavailable],
+])('補拍選圖期間不能用 AI 了：照片不送出，清單不變，結果區說明原因', async (status, text) => {
+  await partial();
+  const before = list();
+  const slow = deferred<Response>();
+  respond(deferred<Response>().promise, slow.promise);
+  press(SAME);
+  await flush();
+  press('取消補充');
+  expect(url()).toMatch(/recognition\/status$/);
+  press(PHOTO);
+  slow.resolve(json(status));
+  await flush();
+  vi.mocked(preparePhotoJpeg).mockClear();
+  choose([receipt]);
+  await flush();
+  expect(send).toHaveBeenCalledTimes(4);
+  expect(send.mock.calls.filter(([target]) => /recognition$/.test(String(target)))).toHaveLength(1);
+  expect(preparePhotoJpeg).not.toHaveBeenCalled();
+  expect(list()).toEqual(before);
+  expect(message().textContent).toBe(text+'清單維持原樣，可以手動加一項，或直接入庫。');
+  expect(message()).toHaveAttribute('role', 'alert');
+  expect(message()).toHaveFocus();
+  expect(actions()).not.toContain('cap-partial-retry');
+});
+
 test('初次狀態比 QR 結果晚回來：只補上 aiAvailable，不覆蓋較新的次數', async () => {
   const slow = deferred<Response>();
   const newer = { ...quota, remaining: 20, used: 10 };
