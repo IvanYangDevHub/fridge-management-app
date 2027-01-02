@@ -94,7 +94,9 @@ export function CaptureConfirm({ result, host, progress, denied, partial, photo,
         // Focus alone only reveals the target itself; the sentence above it must show too (#99 §8).
         reveal.current = false;
         target.focus({ preventScroll: true });
-        revealRange(target.closest<HTMLElement>('.cap-partial-work') ?? target, target);
+        // A new row's heading shows down to its name field, the heading first when both do not fit (#100 A10).
+        if (target.matches('.cap-name')) revealRange(target, target.closest('li')!.querySelector<HTMLElement>('input.field')!);
+        else revealRange(target.closest<HTMLElement>('.cap-partial-work') ?? target, target);
       } else target.focus();
     }
   });
@@ -195,7 +197,9 @@ export function CaptureConfirm({ result, host, progress, denied, partial, photo,
 
   function addManual() {
     const id = nextId.current++;
-    focus.current = '.cap-list > li:last-child input.field';
+    // The new row opens on its heading, not in its name field: the keyboard waits for the person (#100 A10).
+    focus.current = '.cap-list > li:last-child .cap-name';
+    reveal.current = true;
     setRows(current => [...current, manualRow(id)]);
   }
 

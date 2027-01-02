@@ -577,7 +577,8 @@ test('離線：補充鎖定寫著需要網路，手動加一項照常；補充�
   press(SAME);
   expect(send).toHaveBeenCalledTimes(2);
   press('手動加一項');
-  expect(screen.getByLabelText('品名')).toHaveFocus();
+  // #100 A10: the new row opens on its heading, not in its name field.
+  expect(document.querySelector('.cap-list > li:last-child .cap-name')).toHaveFocus();
   expect(submit()).toHaveAttribute('aria-disabled', 'true');
   offline(false);
   press('刪除 沒有品名的項目');
@@ -604,10 +605,18 @@ test('離線：補充鎖定寫著需要網路，手動加一項照常；補充�
   expect(send).toHaveBeenCalledTimes(4);
 });
 
-test('手動加一項：展開空白卡片、焦點在品名、空白品名擋下入庫、改名後查建議', async () => {
+test('手動加一項：展開空白卡片、焦點在新列標題、空白品名擋下入庫、改名後查建議', async () => {
   await partial();
   press('手動加一項');
   const field = screen.getByLabelText('品名');
+  // #100 A10: focus is on the new row's heading, which reads out "（沒有品名）"; no field takes it by itself.
+  const title = getRole('heading', { name: '（沒有品名）', level: 3 });
+  expect(title).toHaveFocus();
+  expect(title).toHaveAttribute('tabindex', '-1');
+  expect(title.closest('li')).toBe(field.closest('li'));
+  expect(document.activeElement).not.toBeInstanceOf(HTMLInputElement);
+  // The person taps the name field to type.
+  field.focus();
   expect(field).toHaveFocus();
   expect(field).toHaveValue('');
   expect(get('手動加入')).toBeVisible();
@@ -798,6 +807,35 @@ test('補充開始與結束照捲動規則露出狀態句與結果句', async ()
   await flush();
   expect(message()).toHaveFocus();
   expect(top).toBe(412 + 20 - 112);
+});
+
+test.each([
+  ['放得下：標題到品名欄都露出', 600, 700, 700 + 40 - 388],
+  ['放不下（320px、200% 字級、矮視窗）：標題對齊頂端', 600, 940, 600 - 112],
+  ['已經看得到：不捲動', 200, 300, 0],
+])('#100 A10 手動加一項：%s', async (_case, titleAt, fieldAt, scrolled) => {
+  await partial();
+  const scroller = document.querySelector<HTMLElement>('.sheet-body')!;
+  scroller.style.overflowY = 'auto';
+  let top = 0;
+  Object.defineProperties(scroller, {
+    scrollHeight: { value: 2000 }, clientHeight: { value: 300 }, clientTop: { value: 0 },
+    scrollTop: { get: () => top, set: value => { top = value; } },
+  });
+  // The scroller's visible range is 112 to 388 (12px inset from 100 to 400); only the new row is measured.
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const at = this === scroller ? 100 : this.matches('.cap-list > li:last-child .cap-name') ? titleAt
+      : this === document.querySelector('.cap-list > li:last-child input.field') ? fieldAt : 0;
+    return { top: at, bottom: at + (this === scroller ? 300 : 40) } as DOMRect;
+  });
+  const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+  press('手動加一項');
+  const title = document.querySelector('.cap-list > li:last-child .cap-name');
+  expect(title).toHaveFocus();
+  // Focus alone would only reveal the heading; the heading is focused without scrolling, then the range is revealed.
+  expect(focus.mock.contexts.at(-1)).toBe(title);
+  expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+  expect(top).toBe(scrolled);
 });
 
 test.each([

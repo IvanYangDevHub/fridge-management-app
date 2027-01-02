@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
 import { act, fireEvent, render, screen, cleanup, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { StrictMode } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { FoodSheet } from './FoodSheet';
@@ -75,11 +76,14 @@ test('failed queued entries can be retried, put back, replaced, kept, or discard
   fireEvent.click(getRole('button', { name: '放回表單修改' }));
   fireEvent.click(getRole('button', { name: '取代' }));
   expect(queue.remove).toHaveBeenCalledWith('k');
+  // #100 A8: "取代" goes with the question; focus goes to the heading, not into the restored name field.
+  expect(getRole('heading', { name: '加入食材' })).toHaveFocus();
   fireEvent.change(screen.getByLabelText('食材名稱'), { target: { value: '未存內容' } });
   expect(guard.current()).toBe(true);
   fireEvent.click(getRole('button', { name: '關閉' }));
   fireEvent.click(getRole('button', { name: '留下' }));
-  expect(screen.getByLabelText('食材名稱')).toHaveFocus();
+  // #100 B5: "留下" means "do not close", not "type": focus goes to the heading.
+  expect(getRole('heading', { name: '加入食材' })).toHaveFocus();
   fireEvent.click(getRole('button', { name: '關閉' }));
   fireEvent.click(getRole('button', { name: '放棄並關閉' }));
   expect(queue.discardFailed).toHaveBeenCalled();
@@ -466,6 +470,9 @@ test('with the keyboard open, the focused field is scrolled into the panel\'s vi
   Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: scrolled });
   try {
     setup();
+    // #100: the panel opens on its heading; the person taps the name field, which brings up the keyboard.
+    expect(getRole('heading', { name: '加入食材' })).toHaveFocus();
+    screen.getByLabelText('食材名稱').focus();
     move(538, 0);
     await waitFor(() => expect(scrolled).toHaveBeenCalled());
     expect(scrolled.mock.contexts.at(-1)).toContainElement(screen.getByLabelText('食材名稱'));
@@ -502,17 +509,22 @@ test('when the keyboard opens while focus is outside the panel, nothing on the p
 
 test('at 320px with the keyboard open, the name field is scrolled back into view once the "added" row pushes it down', async () => {
   // 320 × 568 (iPhone SE 1st gen) with a 300px keyboard: so little is visible that the new row pushes the name field
-  // under the "加入清單" bar. Focus never leaves the name field, so no focusin can bring it back.
+  // under the "加入清單" bar. Focus stays in the name field, so no focusin can bring it back.
   const { move } = phoneViewport(320, 568);
   const scrolled = vi.fn();
   Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: scrolled });
   try {
     const { showQueue } = setup();
+    const name = screen.getByLabelText('食材名稱');
+    // #100: the person taps the name field; the panel did not put focus there.
+    name.focus();
     move(268, 0);
     await waitFor(() => expect(scrolled).toHaveBeenCalled());
-    const name = screen.getByLabelText('食材名稱');
     fireEvent.change(name, { target: { value: '鮮奶' } });
     submit();
+    // #100 A7: the emptied form focuses the heading; the person taps the name field again for the next food.
+    expect(getRole('heading', { name: '加入食材' })).toHaveFocus();
+    name.focus();
     expect(name).toHaveFocus();
     scrolled.mockClear();
 
@@ -643,4 +655,115 @@ test('拍照／用說的入庫只在有家庭的新增面板顯示', () => {
   expect(screen.queryByText('拍照／用說的入庫')).toBeNull();
   rerender(<FoodSheet {...props} key="paired" lists={{ scope: { code: 'paired' } } as never} request={add} />);
   expect(screen.queryByText('拍照／用說的入庫')).toBeNull();
+});
+
+// #100: opening, emptying or restoring the form never puts focus in a field, so no keyboard pops up by itself.
+const addHeading = () => getRole('heading', { name: '加入食材' });
+const nameInput = () => screen.getByLabelText('食材名稱');
+const inNoField = () => {
+  expect(document.activeElement).not.toBe(document.body);
+  expect(document.activeElement).not.toBeInstanceOf(HTMLInputElement);
+  expect(document.activeElement).not.toBeInstanceOf(HTMLTextAreaElement);
+};
+
+test('#100 A1, A2, A4: the add and edit panels open on their heading, with or without a name filled in, also under StrictMode', () => {
+  setup();
+  expect(addHeading()).toHaveFocus();
+  expect(addHeading()).toHaveAttribute('tabindex', '-1');
+  inNoField();
+  cleanup();
+  setup('add', 'saved', [], [item], '鮮奶');
+  expect(nameInput()).toHaveValue('鮮奶');
+  expect(addHeading()).toHaveFocus();
+  cleanup();
+  setup('edit');
+  expect(getRole('heading', { name: '編輯食材' })).toHaveFocus();
+  expect(nameInput()).toHaveValue('鮮奶');
+  inNoField();
+  cleanup();
+  setup('add', 'saved', [], [item], undefined, item, true);
+  expect(addHeading()).toHaveFocus();
+});
+
+test('#100: a field the person taps takes focus and typing, and the heading stays out of the Tab order', async () => {
+  const user = userEvent.setup();
+  setup();
+  await user.click(nameInput());
+  expect(nameInput()).toHaveFocus();
+  await user.keyboard('蘋果');
+  expect(nameInput()).toHaveValue('蘋果');
+  // Shift+Tab from the first field never stops on the heading: it only takes focus from the panel itself.
+  await user.tab({ shift: true });
+  expect(addHeading()).not.toHaveFocus();
+});
+
+test('#100 A7: each of three adds empties the form and focuses the heading, also when sent with Enter from the name field', async () => {
+  const user = userEvent.setup();
+  const { queue } = setup();
+  const add = getRole('button', { name: '加入清單' });
+  await user.click(nameInput());
+  await user.keyboard('鮮奶');
+  await user.click(add);
+  expect(addHeading()).toHaveFocus();
+  expect(add).toBeDisabled();
+  await user.click(nameInput());
+  await user.keyboard('雞蛋');
+  await user.click(add);
+  expect(addHeading()).toHaveFocus();
+  await user.click(nameInput());
+  await user.keyboard('豆腐{Enter}');
+  expect(queue.add).toHaveBeenCalledTimes(3);
+  expect(nameInput()).toHaveValue('');
+  expect(add).toBeDisabled();
+  expect(addHeading()).toHaveFocus();
+  inNoField();
+});
+
+test('#100 A8: a failed item put back with "放回表單修改" or its pill focuses the heading', () => {
+  const failed = (key: string, name: string): QueuedFood => ({ key, item: { ...item, name }, status: 'failed', retried: false });
+  setup('add', 'saved', [failed('k', '壞掉的牛奶')]);
+  fireEvent.click(getRole('button', { name: '放回表單修改' }));
+  expect(nameInput()).toHaveValue('壞掉的牛奶');
+  expect(addHeading()).toHaveFocus();
+  cleanup();
+  setup('add', 'saved', [failed('a', '蘋果'), failed('b', '香蕉')]);
+  const pill = getRole('button', { name: '香蕉 沒加入' });
+  pill.focus();
+  fireEvent.click(pill);
+  expect(nameInput()).toHaveValue('香蕉');
+  expect(addHeading()).toHaveFocus();
+});
+
+test('#100 B2, B3: a blank name or a bad quantity on submit still focuses the field to fix', () => {
+  setup();
+  submit();
+  expect(nameInput()).toHaveFocus();
+  fireEvent.change(nameInput(), { target: { value: '蘋果' } });
+  fireEvent.change(screen.getByLabelText('數量'), { target: { value: '0' } });
+  submit();
+  expect(screen.getByLabelText('數量')).toHaveFocus();
+  cleanup();
+  setup('edit');
+  fireEvent.change(nameInput(), { target: { value: ' ' } });
+  submit();
+  expect(nameInput()).toHaveFocus();
+});
+
+test('#100: the focused add and edit headings show no outline, as before', () => {
+  const sheet = document.createElement('style');
+  sheet.textContent = styles;
+  document.head.append(sheet);
+  // jsdom computes no outline, so the rule is read from the stylesheet and its selector checked against the heading.
+  const outlineNone = (element: Element) => [...sheet.sheet!.cssRules].some((rule) => rule instanceof CSSStyleRule
+    && rule.selectorText.includes(':focus') && element.matches(rule.selectorText) && rule.style.getPropertyValue('outline') === 'none');
+  try {
+    setup();
+    expect(addHeading()).toHaveFocus();
+    expect(outlineNone(addHeading())).toBe(true);
+    cleanup();
+    setup('edit');
+    const heading = getRole('heading', { name: '編輯食材' });
+    expect(heading).toHaveFocus();
+    expect(outlineNone(heading)).toBe(true);
+  } finally { sheet.remove(); }
 });

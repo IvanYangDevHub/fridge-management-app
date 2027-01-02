@@ -65,7 +65,9 @@ test('the "+" opens the add panel on the current page and closing it returns foc
   expect(router.state.location.pathname).toBe('/today');
   expect(router.state.location.state).toEqual({ sheet: 'add' });
   expect(panel()).toBeInTheDocument();
-  expect(nameField()).toHaveFocus();
+  // #100 A1: the panel opens on its heading, not in the name field, so no keyboard pops up by itself.
+  expect(getRole('heading', { name: '加入食材' }, panel())).toHaveFocus();
+  expect(nameField()).not.toHaveFocus();
   expect(getRole('button', { name: '加入清單' })).toBeDisabled();
   expect(fab()).toHaveAttribute('hidden');
 

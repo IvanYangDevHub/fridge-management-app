@@ -19,7 +19,9 @@ export function CaptureItem({ row, householdId, date, locked, validate, rejected
   const label = name || '沒有品名的項目';
   const long = name.length > 100;
   const lock = useSheetLock();
-  const focus = useRef(false);
+  // What the next commit focuses: the name field (or the button standing for it), or the heading (#100).
+  const focus = useRef<'main' | 'heading' | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const main = useRef<HTMLInputElement>(null);
   const action = useRef<HTMLButtonElement>(null);
   const dateField = useRef<HTMLInputElement>(null);
@@ -31,7 +33,10 @@ export function CaptureItem({ row, householdId, date, locked, validate, rejected
   const edit = (patch: Partial<CaptureRow>) => change(current => ({ ...current, ...patch }));
   const focusMain = () => (main.current ?? action.current)!.focus();
   useLayoutEffect(() => {
-    if (focus.current) { focus.current = false; focusMain(); }
+    const target = focus.current;
+    focus.current = null;
+    if (target === 'heading') heading.current!.focus();
+    else if (target) focusMain();
   });
 
   // Only typing or an explicit retry starts work. Reconnection and unlocking can only cancel it.
@@ -64,7 +69,7 @@ export function CaptureItem({ row, householdId, date, locked, validate, rejected
   // A locked list (saving, or a 409 request_conflict) cannot be changed: restoring would also focus a field that is not there.
   if (!row.checked) return <li className="cap-removed" role="status"><span>已刪除「{label}」</span>
     {!locked && <button type="button" ref={action} className="btn ghost" aria-label={`復原 ${label}`}
-      onClick={() => { focus.current = true; edit({ checked: true, editing: false }); }}>{icons.undo}復原</button>}</li>;
+      onClick={() => { focus.current = 'main'; edit({ checked: true, editing: false }); }}>{icons.undo}復原</button>}</li>;
 
   const suggestion = categoryOnly ? null : loading ? <p className="cap-suggest" role="status"><span className="spinner" aria-hidden="true" />正在依新品名更新建議…</p>
     : stale ? <div className="cap-suggest-stale">
@@ -72,7 +77,8 @@ export function CaptureItem({ row, householdId, date, locked, validate, rejected
         <span key={String(lock.silent)}>{`${lock.readOnly ? '目前離線，' : ''}建議沒有更新，請自己確認放在哪裡和到期日。`}</span></p>
       {!locked && !long && <button type="button" className="btn secondary cap-suggest-retry" aria-label={`重新取得 ${name} 的建議`}
         {...lockProps({ ...lock, describedBy: id+'-sg' })} onClick={() => {
-          if (!lock.block()) { focusMain(); setRetry(retry + 1); }
+          // Editing, the button hides and the keyboard would cover the new suggestion: focus goes to the heading (#100).
+          if (!lock.block()) { (main.current ? heading.current! : action.current!).focus(); setRetry(retry + 1); }
         }}>{icons.refresh}重新取得建議</button>}</div>
     : row.updated && name === row.suggestedName && <p className="cap-suggest" role="status">{icons.preset}已依新品名更新建議；你改過的欄位不會變。</p>;
 
@@ -95,9 +101,9 @@ export function CaptureItem({ row, householdId, date, locked, validate, rejected
   const classes = ['cap-item', editing && 'is-editing', (bad || rejected) ? 'is-invalid' : row.defaulted && 'is-warn', added && 'is-new'];
   return <li className={classes.filter(Boolean).join(' ')}>
     <div className="cap-item-head">
-      <h3 className={name ? 'cap-name' : 'cap-name is-empty'} id={id+'-n'}>{long ? [...name].slice(0,40).join('')+'…' : name || '（沒有品名）'}</h3>
+      <h3 ref={heading} tabIndex={-1} className={name ? 'cap-name' : 'cap-name is-empty'} id={id+'-n'}>{long ? [...name].slice(0,40).join('')+'…' : name || '（沒有品名）'}</h3>
       {!locked && <button type="button" className="btn cap-del" aria-label={`刪除 ${label}`}
-        onClick={() => { focus.current = true; edit({ checked: false }); }}>{icons.trash}刪除</button>}
+        onClick={() => { focus.current = 'main'; edit({ checked: false }); }}>{icons.trash}刪除</button>}
     </div>
     {(row.spoken || added) && <div className="cap-tags">
       {row.spoken && <span className="source-tag is-spoken">{icons.mic}依你說的位置</span>}
@@ -113,7 +119,7 @@ export function CaptureItem({ row, householdId, date, locked, validate, rejected
       </dl>
       {suggestion}
       {!locked && <button type="button" ref={action} className="btn secondary cap-edit" aria-expanded="false" aria-describedby={id+'-n'}
-        onClick={() => { focus.current = true; edit({ editing: true }); }}>{icons.edit}修改</button>}
+        onClick={() => { focus.current = 'heading'; edit({ editing: true }); }}>{icons.edit}修改</button>}
     </> : <div className="cap-editor" id={id+'-ed'}>
       <div className="field-block">
         <div className="field-head"><label htmlFor={id}>品名</label>
@@ -159,7 +165,7 @@ export function CaptureItem({ row, householdId, date, locked, validate, rejected
         </div>{error('expiresAt')}
       </div>
       <button type="button" className="btn secondary block cap-edit" aria-expanded="true" aria-controls={id+'-ed'} aria-label={`改好了 ${label}`}
-        onClick={() => { focus.current = true; edit({ editing: false, defaulted: false }); }}>{icons.check}改好了</button>
+        onClick={() => { focus.current = 'main'; edit({ editing: false, defaulted: false }); }}>{icons.check}改好了</button>
     </div>}
   </li>;
 }

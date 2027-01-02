@@ -388,16 +388,16 @@ test('the add-food button opens the shared panel on the current page', async () 
   expect(fab).toHaveClass('fab');
   await user.click(fab);
   expect(heading('今天')).toBeInTheDocument();
-  expect(getRole('dialog', { name: '加入食材' })).toBeInTheDocument();
-  expect(getRole('textbox', { name: '食材名稱' })).toHaveFocus();
+  // #100 A1: the panel opens on its heading, so no keyboard pops up by itself.
+  expect(getRole('heading', { name: '加入食材' }, getRole('dialog', { name: '加入食材' }))).toHaveFocus();
   const [desktopAdd] = addFoodButtons();
   expect(desktopAdd).toHaveClass('desktop-only');
   await user.click(getRole('button', { name: '關閉' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   await user.click(desktopAdd);
   expect(heading('今天')).toBeInTheDocument();
-  expect(getRole('dialog', { name: '加入食材' })).toBeInTheDocument();
-  expect(getRole('textbox', { name: '食材名稱' })).toHaveFocus();
+  // #100 A1: the panel opens on its heading, so no keyboard pops up by itself.
+  expect(getRole('heading', { name: '加入食材' }, getRole('dialog', { name: '加入食材' }))).toHaveFocus();
 });
 
 test.each(['/today', '/inventory'])('an empty fridge on %s offers to add the first food', async (path) => {
@@ -407,8 +407,8 @@ test.each(['/today', '/inventory'])('an empty fridge on %s offers to add the fir
   const empty = (await findRole('heading', { name: '冰箱還是空的' })).parentElement!;
   await user.click(getRole('button', { name: '加入食材' }, empty));
   expect(heading(path === '/today' ? '今天' : '庫存')).toBeInTheDocument();
-  expect(getRole('dialog', { name: '加入食材' })).toBeInTheDocument();
-  expect(getRole('textbox', { name: '食材名稱' })).toHaveFocus();
+  // #100 A1: the panel opens on its heading, so no keyboard pops up by itself.
+  expect(getRole('heading', { name: '加入食材' }, getRole('dialog', { name: '加入食材' }))).toHaveFocus();
 });
 
 test('a save failure without a reason still tells the family to try again', async () => {

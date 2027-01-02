@@ -219,6 +219,8 @@ test.each([[201, '已加入 牛奶'], [500, '「牛奶」沒有加入']])('a que
   if (status === 500) {
     fireEvent.click(getRole('button', { name: '開啟' }));
     expect(await screen.findByLabelText('食材名稱')).toHaveValue('');
+    // #100 A3: the reopened panel starts on its heading.
+    expect(getRole('heading', { name: '加入食材' })).toHaveFocus();
   }
 });
 

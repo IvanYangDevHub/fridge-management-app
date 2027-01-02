@@ -107,6 +107,7 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close, captu
   const [saveFailed, setSaveFailed] = useState(false);
   const [editConflict, setEditConflict] = useState<FoodItem | null>(null);
   const [editDeleted, setEditDeleted] = useState(false);
+  const title = useRef<HTMLHeadingElement>(null);
   const nameField = useRef<HTMLInputElement>(null);
   const quantityField = useRef<HTMLInputElement>(null);
   const dateField = useRef<HTMLInputElement>(null);
@@ -127,8 +128,8 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close, captu
 
   useEffect(() => {
     // StrictMode mounts, cleans up and mounts again, so a remount must undo the cleanup.
+    // The panel opens on its heading (the Sheet focuses it), never in a field: the keyboard waits for the person (#100).
     mounted.current = true;
-    nameField.current!.focus();
     return () => { mounted.current = false; };
   }, []);
 
@@ -222,7 +223,8 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close, captu
       setForm(blank(form.location));
       setApplied(null);
       setConfirming(null);
-      nameField.current!.focus();
+      // The emptied form disables "加入清單": focus goes to the heading, not into a field or the page (#100).
+      title.current!.focus();
       return;
     }
     // An edit panel starts from its item and only ever replaces it with the family's newer version.
@@ -287,7 +289,8 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close, captu
     // The restored entry is another food: the earlier form's "套用" and its "復原" leave with it, even under the same name.
     setApplied(null);
     setForm(fromItem(entry.item, form.home, today));
-    nameField.current!.focus();
+    // The pressed button leaves with the failed item or the question: focus goes to the heading (#100).
+    title.current!.focus();
   }
 
   // §4.3–§4.5: the household's suggestion only ever offers itself; it never writes a field by itself.
@@ -314,16 +317,16 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close, captu
     // After "套用" there is a "復原" (it wrote at least one field), and after "復原" a "套用" again, unless the
     // suggestion changed in between (a new day, say). Then the pressed button is gone with it, and nothing new can be
     // shown in the same commit (a new key's answer only arrives in a later render), so focus that fell to the page
-    // goes to the name field; focus the person put somewhere else stays there.
+    // goes to the heading; focus the person put somewhere else stays there.
     const button = document.getElementById(`${ids}-smart-${target}`);
     if (button) button.focus();
-    else if (document.activeElement === document.body) nameField.current!.focus();
+    else if (document.activeElement === document.body) title.current!.focus();
   });
 
   function applySuggestion() {
     // `remote` is the suggestion for the last render's household, day and name; the day may have turned since (§4.2).
     if (!stillValid()) {
-      // The pressed button goes with the suggestion: its fallen focus goes to the name field.
+      // The pressed button goes with the suggestion: its fallen focus goes to the heading.
       smartFocus.current = 'apply';
       return;
     }
@@ -399,7 +402,7 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close, captu
     form.sources.expiresAt === 'suggested' && `${suggestion.days} 天後到期`,
   ].filter(Boolean);
 
-  return <Sheet title={editing ? '編輯食材' : '加入食材'} className={editing ? 'edit' : 'add'} onClose={requestClose}>
+  return <Sheet title={editing ? '編輯食材' : '加入食材'} className={editing ? 'edit' : 'add'} titleRef={title} onClose={requestClose}>
     <form className="sheet-form" onSubmit={(event) => void submit(event)} noValidate>
       <div className="sheet-body">
         {!editing && lists.scope?.householdId && <CaptureEntry status={status} open={() => {
@@ -532,7 +535,7 @@ export function FoodSheet({ request, lists, queue, moreOpen, guard, close, captu
               queue.discardFailed();
               if (switching) capture!(); else close();
             }}>放棄並關閉</button>
-            <button type="button" className="btn primary" onClick={() => { setConfirming(null); nameField.current!.focus(); }}>留下</button>
+            <button type="button" className="btn primary" onClick={() => { setConfirming(null); title.current!.focus(); }}>留下</button>
           </div>
         </div> : editing ? <div className="sheet-foot-actions">
           <button type="button" className="btn secondary" onClick={close}>取消編輯</button>

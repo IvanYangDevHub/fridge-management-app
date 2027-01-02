@@ -65,6 +65,7 @@
 - **離線改名**：離線或取得失敗時不更新建議，顯示「目前離線，建議沒有更新，請自己確認放在哪裡和到期日。」（連線中失敗時沒有「目前離線，」），並提供「重新取得建議」（離線時停用）。恢復連線不會自動重新取得，要按按鈕。
 - 入庫前會檢查：品名必填、數量要大於 0、日期有效（2000–2099 年）；有錯時展開有錯的項目並顯示「有 N 項需要修正，已標在清單上。」。清單是空的時「至少要有 1 項才能入庫」。平時底部顯示「保存期限僅供建議，請依包裝確認。」。
 - 離線時清單仍可修改，底部顯示「需要網路。清單會先留在這個畫面，連線後再按「全部入庫」；不會自動送出。」。
+- **焦點**：程式不會自動把焦點放進品名欄而叫出鍵盤，使用者自己點欄位才會聚焦。按「修改」展開後，焦點在該項的品名標題（念出品名）。編輯中按「重新取得建議」後，焦點也在該項的品名標題，鍵盤收起，才看得到下方更新的建議；沒在編輯時仍回到「修改」。部分品項按「手動加一項」後，焦點在新項目的標題「（沒有品名）」，並捲到從標題到品名欄都看得到；放不下時（例如 320px 寬、200% 字級或矮視窗）標題對齊頂端，品名欄可以在下方。按「全部入庫」有要修正的項目時，焦點仍在第一個有錯的欄位。
 
 ### 批次入庫
 
@@ -182,9 +183,9 @@
 
 ## 相關 Issue 和 PR
 
-- Issue：[#54](https://github.com/IvanYangDevHub/fridge-management-app/issues/54)、[#87](https://github.com/IvanYangDevHub/fridge-management-app/issues/87)、[#88](https://github.com/IvanYangDevHub/fridge-management-app/issues/88)、[#99](https://github.com/IvanYangDevHub/fridge-management-app/issues/99)
+- Issue：[#54](https://github.com/IvanYangDevHub/fridge-management-app/issues/54)、[#87](https://github.com/IvanYangDevHub/fridge-management-app/issues/87)、[#88](https://github.com/IvanYangDevHub/fridge-management-app/issues/88)、[#99](https://github.com/IvanYangDevHub/fridge-management-app/issues/99)、[#100](https://github.com/IvanYangDevHub/fridge-management-app/issues/100)
 - PR：[#91](https://github.com/IvanYangDevHub/fridge-management-app/pull/91)、[#93](https://github.com/IvanYangDevHub/fridge-management-app/pull/93)
 
 ## 最後更新日期
 
-2027-01-02
+2027-01-03

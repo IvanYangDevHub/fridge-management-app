@@ -618,7 +618,17 @@ test('UTF-16 字數、空白和焦點：過長品名一開就提示，其他錯�
 
 test('離線改名與手動位置保留、重查不搶焦點、異步舊建議失效', async () => {
   const { offline } = await review();
+  const edit = button('修改');
+  edit.focus();
   click('修改');
+  // #100 A9: the opened editor starts on the item's heading, not in its name field.
+  const heading = getRole('heading', { name: '雞蛋', level: 3 });
+  expect(heading).toHaveFocus();
+  expect(heading).toHaveAttribute('tabindex', '-1');
+  expect(screen.getByLabelText('品名')).not.toHaveFocus();
+  // The person taps the name field to type.
+  screen.getByLabelText('品名').focus();
+  expect(screen.getByLabelText('品名')).toHaveFocus();
   const pending = deferred<Response>();
   respond(pending.promise);
   change('品名','菠菜');
@@ -645,8 +655,11 @@ test('離線改名與手動位置保留、重查不搶焦點、異步舊建議�
   expect(button('修改')).toHaveFocus();
   await flush();
   click('修改');
+  screen.getByLabelText('品名').focus();
   press(retry);
-  expect(screen.getByLabelText('品名')).toHaveFocus();
+  // #100 B8: editing, the retry hides and focus goes to the item's heading so the keyboard does not cover the suggestion.
+  expect(getRole('heading', { name: '菜', level: 3 })).toHaveFocus();
+  expect(screen.getByLabelText('品名')).not.toHaveFocus();
   await flush();
   expect(get(/已依新品名/)).toBeVisible();
   expect(screen.getByLabelText('常溫')).toBeChecked();
@@ -913,6 +926,8 @@ test('Shell 新增入口、離線鎖、放棄手動輸入、工作階段限制�
   click('改用手動新增');
   expect(get(/今天的辨識次數已用完/)).toBeInTheDocument();
   expect(screen.getByLabelText('食材名稱')).toHaveValue('');
+  // #100 A5: the add panel that replaces the capture panel opens on its heading.
+  expect(getRole('heading', { name: '加入食材' })).toHaveFocus();
   status = noKey;
   change('數量','3');
   entry();

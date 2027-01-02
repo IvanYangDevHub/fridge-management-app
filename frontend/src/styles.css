@@ -258,6 +258,8 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; a
 .sheet-frame, .sheet-form { display: flex; flex-direction: column; min-height: 0; max-height: 92dvh; }
 .sheet-head { display: flex; align-items: center; justify-content: space-between; flex: none; min-height: 52px; padding: 0 max(var(--s4), var(--sar)) 0 max(var(--s4), var(--sal)); border-bottom: 1px solid var(--border); }
 .sheet-head h2 { font-size: var(--fs-lg); }
+/* #100 加入／編輯面板開啟時焦點在標題（只由程式聚焦，不顯示外框，畫面不變） */
+.sheet.add .sheet-head h2:focus, .sheet.edit .sheet-head h2:focus { outline: none; }
 .sheet-body { flex: 1; overflow: auto; padding: var(--s4) max(var(--s4), var(--sar)) var(--s4) max(var(--s4), var(--sal)); }
 /* The food form is compact: its blocks are spaced by one 12px gap instead of their own margins. */
 .sheet-form > .sheet-body { display: flex; flex-direction: column; gap: var(--s3); padding: var(--s3) max(var(--s4), var(--sar)) var(--s3) max(var(--s4), var(--sal)); }
@@ -1226,6 +1228,7 @@ input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; margin: 0; a
 .cap-item-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--s2); min-width: 0; }
 .cap-name { flex: 1 1 8rem; min-width: 0; margin: 0; padding-top: 4px; font-size: 1.5rem; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
 .cap-name.is-empty { color: var(--danger-text); font-size: var(--fs-lg); }
+.cap-name:focus { outline: none; }
 .cap-del { flex: none; margin-left: auto; padding-inline: var(--s3); color: var(--danger-text); background: transparent; border: 1px solid #e6c3bb; font-size: var(--fs-md); }
 .cap-del svg { width: 20px; height: 20px; }
 .cap-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: calc(-1 * var(--s1)); }
