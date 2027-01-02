@@ -56,11 +56,11 @@
 | 方法與路徑 | 說明 |
 | --- | --- |
 | `GET /api/admin/overview?days=14\|30` | `days` 預設 14，其他值 `400`。回 `{ days, kpis, series, recentAuditLogs }`；`kpis` 含 `totalUsers`、`newUsers7d`、`newUsers30d`、`totalHouseholds`、`newHouseholds7d`、`newHouseholds30d`、`activeHouseholds7d`、`activeHouseholds30d`、`activeInventoryCount`、`expiringSoonInventoryCount`、`expiredInventoryCount`、`pendingShoppingCount`、`lineBoundHouseholdsCount`、`mcpEnabledHouseholdsCount`、`mcpActiveHouseholds7d`；`series` 每天一筆 `{ date, newUsers, newHouseholds, activeHouseholds }`。 |
-| `GET /api/admin/users?q=&page=&pageSize=` | `page` ≥ 1（預設 1），`pageSize` 1–50（預設 20），`q` 只能出現一次；不合法 `400`。回 `{ items, total, page, pageSize }`，每筆含 `id`、`email`、`displayName`、`avatarId`、`createdAt`、`lastActiveAt`、`householdCount`、`activeSessionCount`、`activeMcpTokenCount`、`activeOAuthGrantCount`。 |
+| `GET /api/admin/users?q=&page=&pageSize=` | `page` ≥ 1（預設 1），`pageSize` 1–50（預設 20），兩者都只接受不帶正負號的十進位整數、且只能出現一次；`q` 去前後空白後搜尋（空字串等於不搜尋），只能出現一次、不可含 `\u0000`；不合法 `400`。回 `{ items, total, page, pageSize }`，每筆含 `id`、`email`、`displayName`、`avatarId`、`createdAt`、`lastActiveAt`、`householdCount`、`activeSessionCount`、`activeMcpTokenCount`、`activeOAuthGrantCount`。 |
 | `GET /api/admin/users/{userId}` | 不存在或格式錯誤 `404`。含 `sessions`（`activeCount`、`nextExpiresAt`、`latestExpiresAt`）、`households`、`mcpTokens`、`oauthGrants`。 |
 | `GET /api/admin/households?q=&page=&pageSize=` | 同上分頁規則。每筆含 `id`、`name`、`createdAt`、`lastActiveAt`、`memberCount`、`activeInventoryCount`、`expiringSoonCount`、`expiredCount`、`pendingShoppingCount`、`lineBound`、`pendingInvitationCount`。 |
 | `GET /api/admin/households/{householdId}` | 含 `inventory`（`activeCount`、`expiringSoonCount`、`expiredCount`、`consumedCount`）、`shopping`（`pendingCount`、`completedCount`）、`line`（`isBound`、`boundAt`、`bindingCount`）、`members`、`pendingInvitations`、`mcpTokens`、`oauthGrants`。 |
-| `GET /api/admin/audit-logs?page=&pageSize=` | 依時間新到舊，每筆 `{ id, actorUserId, actorEmail, action, targetType, targetId, summary, createdAt }`。 |
+| `GET /api/admin/audit-logs?page=&pageSize=` | 同上 `page`／`pageSize` 規則（不合法 `400`），沒有搜尋。依時間新到舊，每筆 `{ id, actorUserId, actorEmail, action, targetType, targetId, summary, createdAt }`。 |
 | `POST /api/admin/users/{userId}/revoke-sessions` | 刪除該使用者所有工作階段，回 `{ revokedCount }`（只算仍有效的）；使用者不存在 `404`。 |
 | `POST /api/admin/mcp-tokens/{tokenId}/revoke` | 回 `{ revoked: true, alreadyRevoked }`；不存在 `404`。 |
 | `POST /api/admin/oauth-grants/{grantId}/revoke` | 撤銷該授權的所有 Access Token、Refresh Token 與未使用的授權碼；回 `{ revoked: true, alreadyRevoked }`；不存在 `404`。 |
@@ -68,6 +68,7 @@
 
 - `GET /api/auth/session` 的 `isAdmin` 告訴前端是否顯示入口；真正的授權一律由後端判斷。
 - 稽核動作：`revoke_user_sessions`、`revoke_mcp_token`、`revoke_oauth_grant`、`revoke_invitation`。
+- 詳情與支援操作路徑裡的 id 不是 GUID 時回 `404`（不是 `400`）。
 
 ## 已知限制
 

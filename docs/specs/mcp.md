@@ -66,10 +66,10 @@
 
 ### OAuth 2.0
 
-- 授權碼 5 分鐘、只能用一次；Access Token 1 小時；Refresh Token 30 天，每次換發都輪替。唯一的 scope 是 `mcp`（對應「家庭日常操作」權限）。只支援 PKCE `S256`，`code_challenge` 與 `code_verifier` 為 43–128 個字元。
+- 授權碼 5 分鐘、只能用一次；Access Token 1 小時；Refresh Token 30 天，每次換發都輪替。唯一的 scope 是 `mcp`（對應「家庭日常操作」權限）。只支援 PKCE `S256`，`code_challenge` 與 `code_verifier` 為 43–128 個字元，且只能用英數字與 `-`、`.`、`_`、`~`。
 - 重放已用過的授權碼，或使用已輪替或已撤銷的 Refresh Token，會撤銷整個授權（grant）的所有 Token。
 - `resource` 可省略；提供時必須是本站的 `/mcp`（可有結尾斜線）。授權時記錄的 resource 與本次請求不同時拒絕（`invalid_target`），不簽發也不輪替。
-- 動態註冊：全站每小時最多 200 個新用戶端（超過 `429`）；`redirect_uris` 1–10 個，必須是 https，或 loopback（`127.0.0.1`、`localhost`、`[::1]`）的 http，不可有 fragment、帳密或 `code`／`error`／`state` 參數；loopback 網址比對時接受任何 1–65535 的埠號。`client_name` 預設「MCP Client」，1–100 字元且不含控制字元。`token_endpoint_auth_method` 為 `none`（預設）或 `client_secret_post`。
+- 動態註冊：全站每小時最多 200 個新用戶端（超過 `429`）；`redirect_uris` 1–10 個，每個是 1–2,000 個可列印 ASCII 字元（不可有空白、控制字元或 `#`，所以不能有 fragment），必須是絕對網址：https，或 loopback（`127.0.0.1`、`localhost`、`[::1]`）的 http，不可有帳密或 `code`／`error`／`state` 參數。授權時的 `redirect_uri` 原則上必須與註冊的網址完全相同；唯一例外是註冊的網址寫成 `http://127.0.0.1`、`http://localhost` 或 `http://[::1]`（小寫、可帶埠號，其後只能接 `/` 或 `?` 開頭的路徑）時，請求可以改用任何 1–65535 的埠號，主機與其後的路徑、查詢必須相同。https 網址一律完全比對，埠號 0 一律拒絕。`client_name` 預設「MCP Client」，1–100 字元且不含控制字元。`token_endpoint_auth_method` 為 `none`（預設）或 `client_secret_post`；`grant_types` 只能包含 `authorization_code`、`refresh_token`；`response_types` 有提供時必須是 `["code"]`。
 - 所有代碼、Token 與 client secret 只存雜湊。
 - 每日清理：啟動 5 分鐘後先跑一次，之後每天一次。整個授權已無可用憑證且結束滿 30 天時整組刪除；個人 Token 撤銷滿 30 天刪除；註冊滿 30 天且沒有任何憑證的用戶端刪除。分批執行（每批 50、單次最多 1,000；用戶端每批 5、單次最多 200，批次間隔 1 秒）。只在第二階段執行，設定 `CredentialCleanup__Enabled=false` 可停用，不受 `DisableWorker` 影響。
 
@@ -83,11 +83,11 @@
 | `DELETE /api/households/{householdId}/mcp-tokens/{tokenId}` | 成員（登入） | 撤銷自己的 Token，`204`；找不到或已撤銷 `404`。 |
 | `GET /.well-known/oauth-protected-resource`（也接受 `/mcp` 結尾） | 公開 | `{ resource, authorization_servers, scopes_supported: ["mcp"], bearer_methods_supported: ["header"] }`。 |
 | `GET /.well-known/oauth-authorization-server` | 公開 | 授權伺服器 metadata（authorize、token、register、revoke 端點等）。 |
-| `POST /oauth/register` | 公開 | JSON，上限 16 KiB；成功 `201`；錯誤以 `{ error, error_description }` 回應。 |
+| `POST /oauth/register` | 公開 | JSON，上限 16 KiB；成功 `201` 與 `{ client_id, client_id_issued_at, client_name, redirect_uris, token_endpoint_auth_method, grant_types: ["authorization_code", "refresh_token"], response_types: ["code"] }`，`client_secret_post` 另有 `client_secret` 與 `client_secret_expires_at: 0`（不會過期；secret 只在這次回應出現）。錯誤以 `{ error, error_description }` 回應：返回網址不合法 `invalid_redirect_uri`，其他欄位不合法 `invalid_client_metadata`（`400`），超過註冊頻率 `429 temporarily_unavailable`。 |
 | `POST /oauth/token` | 用戶端 | `application/x-www-form-urlencoded`，上限 16 KiB；`grant_type` 為 `authorization_code` 或 `refresh_token`；成功回 `{ access_token, token_type: "Bearer", expires_in: 3600, refresh_token, scope }`。會讀取的參數（`grant_type`、`client_id`、`client_secret`、`scope`、`resource`，以及授權碼流程的 `code`、`code_verifier`、`redirect_uri` 或換發流程的 `refresh_token`）重複出現時回 `invalid_request`；流程不會讀取的參數（例如換發流程裡的 `code`）重複不檢查。 |
-| `POST /oauth/revoke` | 用戶端 | 撤銷 Token 所屬的整個授權；不認得的 Token 仍回 `200`。 |
+| `POST /oauth/revoke` | 用戶端 | `application/x-www-form-urlencoded`，上限 16 KiB，`token` 必填。只有 Token 所屬的用戶端才能撤銷：機密用戶端（`client_secret_post`）的 Token 要帶該用戶端的 `client_id` 與正確的 `client_secret`；公開用戶端的 Token 可以帶自己的 `client_id` 或完全不帶用戶端資訊。撤銷成功時撤銷 Token 所屬的整個授權。提供的用戶端憑證錯誤（不存在的 `client_id`、secret 不符、公開用戶端卻帶了 secret、只帶 secret 沒帶 `client_id`）回 `401 invalid_client`；不認得的 Token、別的用戶端的 Token，或沒帶用戶端憑證的機密用戶端 Token，都回 `200` 但不撤銷任何東西。 |
 | `GET /api/oauth/authorize/context` | 授權頁 | 先驗證 OAuth 參數（錯誤 `400`，可跳轉時附 `redirectTo`），再檢查登入（`401`）；回 `{ userId, clientId, clientName, redirectUri, scopes, households, state }`。 |
-| `POST /api/oauth/authorize/decision` | 登入者 | JSON，上限 16 KiB，需要 `expectedUserId` 等欄位，鍵不可重複；登入帳號與 `expectedUserId` 不同 `409 account_changed`；拒絕回 `{ redirectTo }`（`error=access_denied`）；允許時缺少 `householdId` 回 `400 invalid_request`，提供的家庭不是自己所屬的家庭回 `403`，回 `{ redirectTo }`（含 `code` 與 `state`）。 |
+| `POST /api/oauth/authorize/decision` | 登入者 | JSON 物件，上限 16 KiB：`{ expectedUserId, approved, householdId, clientId, redirectUri, state, codeChallenge, codeChallengeMethod, scope, resource }`，其中 OAuth 參數與授權頁相同，會重新驗證（錯誤 `400`）；鍵不分大小寫也不可重複；`expectedUserId` 必須是 GUID；`approved` 只有為 `true` 才是允許，省略視為拒絕；登入帳號與 `expectedUserId` 不同 `409 account_changed`；拒絕回 `{ redirectTo }`（`error=access_denied`）；允許時缺少 `householdId` 回 `400 invalid_request`，提供的家庭不是自己所屬的家庭回 `403`，回 `{ redirectTo }`（含 `code` 與 `state`）。 |
 | `GET /api/households/{householdId}/oauth-grants` | 成員（登入） | 自己在此家庭仍可換發的授權：`[{ grantId, clientId, clientName, scopes, createdAt, lastUsedAt, expiresAt }]`。 |
 | `DELETE /api/households/{householdId}/oauth-grants/{grantId}` | 成員（登入） | 撤銷，`204`；找不到 `404`。 |
 
